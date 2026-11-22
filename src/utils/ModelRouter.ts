@@ -474,6 +474,12 @@ export class ModelRouter {
         const err = toError(error);
         lastError = err;
         if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
+        // A request-shaped 4xx is not a provider fault, so nothing above clears
+        // the half-open probe slot this attempt took. Left set, the circuit stays
+        // `half-open` with its only slot occupied, `getCandidateProviders` never
+        // re-arms it, and the provider is skipped forever — with one configured
+        // provider every later turn throws `AllProvidersOpenError`.
+        else this.releaseProviderProbe(provider.key);
         healthMetrics.recordLLMRequest(provider.name, latency, false);
         logger.warn({ provider: provider.name, err: err.message, latency }, '[ModelRouter] Provider failed, trying next');
       }
@@ -584,6 +590,10 @@ export class ModelRouter {
         const err = toError(error);
         lastError = err;
         if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
+        // Same half-open release as the envelope path: `settled = true` above
+        // keeps the `finally` from doing it, and a non-provider-fault failure
+        // would otherwise strand the probe slot.
+        else this.releaseProviderProbe(provider.key);
         healthMetrics.recordLLMRequest(provider.name, this.now() - start, false);
         // Same measure as above: fallback is only safe when nothing the user can
         // see has been yielded yet.

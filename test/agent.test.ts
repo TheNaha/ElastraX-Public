@@ -1143,6 +1143,26 @@ describe('handleIncomingMessage', () => {
       expect(final).not.toContain(OPEN);
     });
 
+    test('does not ship an unterminated think block on the non-streaming path', async () => {
+      // `AI_STREAMING` defaults to false, so this is the common path. The
+      // router's usefulness gate strips a partial reasoning tail, but the
+      // extractor only removed *closed* blocks, so the raw chain of thought was
+      // delivered and stored in history.
+      process.env.AI_STREAMING = 'false';
+      const OPEN = '<' + 'think>';
+      global.fetch = mock(async () => makeFetchResponse(
+        `Visible answer. ${OPEN}secret reasoning that never closes`,
+      )) as unknown as typeof global.fetch;
+
+      const ctx = makeCtx({ isGroup: false, text: 'Truncate mid-think' });
+      await handleIncomingMessage(ctx);
+
+      const [reply] = ctx.reply.mock.calls.at(-1) as [string];
+      expect(reply).toContain('Visible answer.');
+      expect(reply).not.toContain('secret reasoning');
+      expect(reply).not.toContain(OPEN);
+    });
+
     /**
      * `editMessage` grows a message by re-editing its head and posting the
      * remainder as *new* messages, so a preview past the platform limit re-posts

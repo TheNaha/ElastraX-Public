@@ -78,7 +78,7 @@ import { randomUUID } from 'node:crypto';
 import { isUsableProviderMessageId } from './messageId';
 import { retrieveRoomKnowledge, formatRoomKnowledge } from '../utils/roomKnowledge';
 import { sanitizeRawMessage } from '../utils/rawMessage';
-import { stripPartialThinkTags, stripThinkTags } from '../utils/textUtils';
+import { stripPartialThinkTags } from '../utils/textUtils';
 import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService';
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
@@ -473,12 +473,20 @@ async function executeRequestedToolCalls(
   return { toolResults, preferredTier };
 }
 
+/**
+ * The assistant text of one completion, with reasoning blocks removed.
+ *
+ * `stripPartialThinkTags`, not `stripThinkTags`: a provider that truncates a
+ * reply inside an open ` thinking` block still passes the router's usefulness
+ * gate (which also strips the partial tail), so a closed-only stripper left the
+ * raw chain of thought in the answer that is delivered and stored in history.
+ */
 function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
   // Keep content as unknown because some providers may return non-spec formats
   // (e.g., array-of-parts) even though the typed interface expects string|null.
   const content: unknown = aiMsgObj?.content;
   if (typeof content === 'string') {
-    return stripThinkTags(content);
+    return stripPartialThinkTags(content);
   }
 
   if (Array.isArray(content)) {
@@ -499,15 +507,15 @@ function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
       }
     }
     text = text.trim();
-    if (text) return stripThinkTags(text);
+    if (text) return stripPartialThinkTags(text);
   }
 
   if (typeof aiMsgObj?.refusal === 'string' && aiMsgObj.refusal.trim()) {
-    return stripThinkTags(aiMsgObj.refusal);
+    return stripPartialThinkTags(aiMsgObj.refusal);
   }
 
   if (typeof aiMsgObj?.output_text === 'string' && aiMsgObj.output_text.trim()) {
-    return stripThinkTags(aiMsgObj.output_text);
+    return stripPartialThinkTags(aiMsgObj.output_text);
   }
 
   return '';

@@ -229,7 +229,7 @@ export class EmbeddingService {
     return results;
   }
 
-  static async embed(texts: string[]): Promise<Float32Array[]> {
+  static async embed(texts: string[]): Promise<(Float32Array | null)[]> {
     const config = this.readConfig();
     if (!config) {
       throw new Error('EmbeddingService is not configured (set EMBEDDING_API_URL and EMBEDDING_MODEL).');
@@ -292,7 +292,12 @@ export class EmbeddingService {
       });
     }
 
-    return results.map(result => result ?? new Float32Array(0));
+    // A blank input is never sent, so it has no vector. Returning an empty
+    // `Float32Array` made it look like a real (zero-length) embedding: consumers
+    // that only test truthiness stored it, and the chunk became unretrievable
+    // because its byte length can never match a space's dimension. `null` says
+    // "no vector" the same way `tryEmbed` does.
+    return results.map(result => result ?? null);
   }
 
   static async tryEmbed(text: string): Promise<Float32Array | null> {
