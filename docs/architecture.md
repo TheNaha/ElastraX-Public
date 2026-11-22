@@ -45,7 +45,7 @@ Every provider exposes `status` (`stopped`, `starting`, `running`, `backoff`, `n
 - WhatsApp reconnects on every disconnect reason except `DisconnectReason.loggedOut` (`401`), with 1,500 ms doubling backoff capped at 300,000 ms. `401` is terminal and requires re-pairing.
 - Discord enters `backoff` on a gateway reconnect and returns to `running` on `shardResume`/`shardReady` as well as `clientReady`, so a transient reconnect does not remove it from delivery for the life of the process.
 - Telegram stops its poller and schedules a reconnect if its boot-settle guard times out, so a slow API at startup does not leave an orphaned `getUpdates` loop behind.
-- `stop()` awaits each provider's socket/poller shutdown; `AppRuntime.teardown` bounds each stop with a 10 s timeout and logs a failure instead of hanging shutdown.
+- `stop()` awaits each provider's socket/poller shutdown; `AppRuntime.teardown` bounds each stop with a 10 s timeout and logs a failure instead of hanging shutdown. Every teardown phase is isolated, so a failing queue or outbox drain cannot skip provider shutdown, and the scheduler/digest passes are drained (bounded) before the database closes.
 
 ### 4. The Agent Loop (`src/agent/index.ts`)
 The `handleIncomingMessage` function is the single entry point for all normalized messages. It resolves the room, the sender's roles and the room config, then runs this pipeline in order:
@@ -75,7 +75,7 @@ ElastraX v8.0.1 (migration `0022_room_keys`) stores a canonical `room:<platform>
 ### 7. Multi-Provider AI Router (`ModelRouter.ts`)
 The AI layer features a highly resilient Failover Router:
 - Allows configuration of multiple providers (e.g., Modal, Gemini, Ollama, Cloudflare).
-- If the primary tier fails (HTTP 5xx, timeout, or rate-limit), the router circuit-breaks and silently falls back to a lower tier without dropping the user's message.
+- If the primary tier fails (HTTP 5xx, timeout, or rate-limit), the router circuit-breaks and silently falls back to a lower tier without dropping the user's message. A request-shaped 4xx (400/413/422…) also fails over to the next provider but is not counted against any provider's circuit, because the request — not the provider — is what failed; see [Error Handling](./error-handling.md).
 - "Empty" means no usable text: a response that holds only a reasoning block — including one a truncated stream left open — counts as empty on both the streaming and non-streaming paths. That is what makes a reasoning-only answer a failure worth retrying, and a mid-stream fallback calls the consumer's `onRestart` hook so the abandoned provider's chunks are dropped instead of being glued onto the next answer.
 - A half-open circuit admits one probe. If the caller abandons that stream (turn abort, or a throw inside its `for await`), a `finally` releases the probe without recording a provider failure. Otherwise one abandoned turn would leave the provider skipped for the rest of the process, and a single-provider deployment would fail every later turn.
 - AI clients are constructed when the `ModelRouter` is built (not lazily). Service-health checks are run by `src/utils/HealthMonitor.ts`; `src/utils/HealthMetrics.ts` records request, latency, and token metrics.

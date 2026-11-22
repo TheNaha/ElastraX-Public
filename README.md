@@ -1,6 +1,6 @@
 # ElastraX
 
-ElastraX is a Bun/TypeScript AI agent for WhatsApp, Discord, and Telegram. It supports OpenAI-compatible and Google AI providers, a persisted tool/flow system, scheduled jobs, media handling, inbound webhooks, and SQLite.
+ElastraX is a Bun/TypeScript AI agent for WhatsApp, Discord, and Telegram. It talks to any OpenAI-compatible chat endpoint (OpenAI, Google AI Studio, Cloudflare Workers AI, and self-hosted vLLM/Ollama all work — see `.env.example`), with a multi-provider failover router, a persisted tool/flow system, scheduled jobs, media handling, inbound webhooks, and SQLite.
 
 ## Runtime
 

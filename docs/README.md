@@ -21,3 +21,12 @@
 - [Canary Runbook](./canary-runbook.md) — digest-pinned single-instance deployment, verification, and rollback.
 - [Open PR Triage](./open-pr-triage.md) — read-only inventory of duplicate, superseded, obsolete, and security-sensitive proposals.
 - [Room Identity Migration](./room-identity-migration.md) — canonical room keys, backfill, dual reads/writes, and rollback rules.
+
+## Doc layout
+
+Everything above is a living document: it describes the code at the current commit and is edited when the code changes. Two subdirectories hold point-in-time records instead, and nothing in them is kept current:
+
+- [`maintenance/`](./maintenance/) — code audits written by the maintenance passes (`audit-YYYY-MM-DD.md`), including deferred decisions.
+- [`.audit/`](./.audit/) — documentation audits (`docs-audit-YYYY-MM-DD.md`): what was stale, what was changed, and what could not be verified.
+
+The project map for agents is at [`.agent/project-map.md`](./.agent/project-map.md). It records the commit it was written at, so re-verify against the code once HEAD has moved.

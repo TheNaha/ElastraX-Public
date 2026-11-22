@@ -38,7 +38,7 @@ ElastraX runs several long-lived services and timers inside the single bot proce
 7. Start the webhook server (`Bun.serve`), the scheduler (30 s poll), the digest service (60 s poll), and the health monitor (60 s pings).
 8. Start background timers (see below).
 
-`stop()` is idempotent and single-flight: every caller during a teardown awaits the same in-flight promise, and once shutdown completes a later `stop()` is a no-op. (Answering late callers immediately used to let bootstrap close the database and exit while providers and the outbox drain were still using the handle.) `start()` awaits an in-flight teardown before rebuilding, re-arms the message queue (`MessageQueue.resume()`), and observes `stopRequested` at every await boundary so a SIGTERM mid-boot unwinds instead of binding the HTTP listener against a closed database.
+`stop()` is idempotent and single-flight: every caller during a teardown awaits the same in-flight promise, and once shutdown completes a later `stop()` is a no-op. (Answering late callers immediately used to let bootstrap close the database and exit while providers and the outbox drain were still using the handle.) `start()` is single-flight too — two overlapping calls share one boot, so a second caller cannot re-arm the queue, re-register flows or overwrite the background timers while the first boot is still connecting providers — it awaits an in-flight teardown before rebuilding, re-arms the message queue (`MessageQueue.resume()`), and observes `stopRequested` at every await boundary so a SIGTERM mid-boot unwinds instead of binding the HTTP listener against a closed database. `teardown` runs each phase under its own error guard, so a failing drain cannot skip provider shutdown, and it drains the scheduler and digest passes (`stopAndDrain`, bounded) before their senders are unregistered and before bootstrap closes the database.
 
 ### Background timers (started by `startBackgroundTasks`)
 
@@ -48,7 +48,7 @@ ElastraX runs several long-lived services and timers inside the single bot proce
 | Outbox worker | 1 s | `OutboxService.claim` + delivery, concurrency 10 (only when a durable store is present) |
 | Outbox prune | 1 h | `OutboxService.prune` removes terminal rows older than `MEDIA_RETENTION_HOURS` |
 | Inbox recovery | 1 h | `InboxService.recoverStranded(24 h)` fails never-claimed rows older than 24 h and re-queues expired-lease rows |
-| Flow-session TTL prune | 1 h | `FlowHandler.pruneAllExpired` (24 h local TTL) |
+| Flow-session TTL prune | 1 h | `FlowHandler.pruneAllExpired` (24 h local TTL); tracked and awaited at shutdown like the other background tasks |
 | Media cleanup | startup + `MEDIA_CLEANUP_INTERVAL_MS` (default 6 h) | `MediaCleanup.pruneOldFiles` deletes files older than `MEDIA_RETENTION_HOURS` |
 | Retention maintenance | startup + 24 h (durable store only) | `runRetentionMaintenance` (dry-run unless `RETENTION_DRY_RUN=false`) |
 | Startup coverage scan | once, 5 s after boot | `runStartupCoverageScan` over at most 2 000 stored messages; wired by the default bootstrap and non-fatal on error |

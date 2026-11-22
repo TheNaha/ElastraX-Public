@@ -64,7 +64,7 @@ Global (single-provider or no-prefix) equivalents: `AI_TIER`, `AI_SUPPORTS_IMAGE
 | `AI_MAX_TOOL_RESULT_BYTES` | integer | `1048576` (1 MB) | no | Largest single tool result, in bytes. Range 1,024–10,485,760. |
 | `AI_MAX_TOOL_RESULT_BYTES_TOTAL` | integer | `4194304` (4 MB) | no | Largest sum of tool results in one turn. Range 1,024–41,943,040. |
 | `AI_OPERATIONAL_CONTEXT_LIMIT` | integer | `1000` | no | Cap used for operational/tool context trimming. Range 1–10,000. |
-| `AI_MAX_RESPONSE_BYTES` | integer | `2097152` (2 MB) | no | Reject an LLM response body larger than this. The built-in guard is 2 MB. |
+| `AI_MAX_RESPONSE_BYTES` | integer | `2097152` (2 MB) | no | Reject an LLM response body larger than this, on the non-streaming envelope path and on the streaming path (total bytes received). The built-in guard is 2 MB. |
 | `AI_STREAMING` | boolean | `false` | no | Enable real-time streaming updates using message editing. |
 | `STREAMING_EDIT_INTERVAL_WA` | integer | `1500` | no | Milliseconds between WhatsApp edits (prevents rate limits). Range 100–30,000. |
 | `STREAMING_EDIT_INTERVAL_DC` | integer | `500` | no | Milliseconds between Discord edits. Range 100–30,000. |
@@ -197,7 +197,7 @@ Each media route fails closed with HTTP 503 until its own 24+ byte secret is set
 | `SEERR_WEBHOOK_SECRET` | string | *(unset)* | no | Seerr webhook secret (24+ bytes). |
 | `JELLYFIN_API_URL` | URL | *(unset)* | no | Jellyfin API base URL. Plain http is accepted on any host (self-hosted installs often have no TLS). |
 | `JELLYFIN_API_KEY` | string | *(unset)* | no | Jellyfin API key / user identifier. |
-| `JELLYFIN_EXTERNAL_URL` | URL | *(unset)* | no | User-facing URL for watch links (must use https unless loopback). |
+| `JELLYFIN_EXTERNAL_URL` | URL | *(unset)* | no | User-facing URL for watch links (must use https unless loopback or a literal private address; a public address or DNS name needs `ALLOW_INSECURE_HTTP_ENDPOINTS=true`). |
 | `JELLYFIN_URL` | string | *(unset)* | no | HealthMonitor fallback URL for Jellyfin. |
 | `JELLYFIN_WEBHOOK_SECRET` | string | *(unset)* | no | Jellyfin webhook secret (24+ bytes). |
 | `JELLYFIN_PUBLIC_LIBRARY` / `MEDIA_PUBLIC_LIBRARY` / `ENABLE_MEDIA_LIBRARY` / `JELLYFIN_PUBLIC_MODE` | boolean | `false` (each) | no | Aliases for the same switch: if **any** is true, `/library` allows browsing without a bound Jellyfin user. |
@@ -246,7 +246,7 @@ On-demand digests are always available in-chat via `/digest [hours]` (1–168).
 
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
-| `BACKUP_DIR` | string | `./data/backups` | no | `bun run db:backup` snapshot directory. |
+| `BACKUP_DIR` | string | `./data/backups` | no | `bun run db:backup` snapshot directory. A relative value resolves against the project root (as `ELASTRAX_DB_PATH` does), not the shell's cwd. |
 | `BACKUP_KEEP` | integer | `7` | no | Number of backups to retain. |
 
 ## 19. Runtime
@@ -294,7 +294,7 @@ Each flag governs exactly one tool; unset means the tool is not registered at al
 | `ADMIN_COOKIE_INSECURE` | boolean | `false` | Allow insecure cookies for local/admin dev (sets cookie `Secure=false`). Only for loopback over plain HTTP. |
 | `FIXTURE_DUMP_DIR` | string | `./test/fixtures/wa_messages` | Fixture output directory. |
 | `ALLOW_FIXTURE_DUMP` | boolean | `false` | Set `true` only for `bun run fixtures:dump`. Disabled in production. |
-| `DB_BACKUP_PATH` / `DB_RESTORE_PATH` | string | *(unset)* | Runtime-internal overrides for `scripts/dbBackup.ts` (not in `.env.example`). |
+| `DB_BACKUP_PATH` / `DB_RESTORE_PATH` | string | *(unset)* | Runtime-internal overrides for `scripts/dbBackup.ts` (not in `.env.example`). Relative values resolve against the project root, like `ELASTRAX_DB_PATH`. |
 
 ## 25. Message Queue
 

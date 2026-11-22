@@ -8,7 +8,7 @@ Release under test: ElastraX `v8.0.1`. Runtime: Bun `1.3.14`. `bun.lock` is the 
 
 - One operator, one verifier, one written record. The record holds: commit SHA, image digest, backup path and manifest, every probe result, and the go/no-go decision.
 - Verified locally before touching the host: `bun install --frozen-lockfile && bun run check`.
-- Known external blocker: GitHub Actions is currently not executing any step, so CI cannot be the gate. Local `bun run check` plus a successful image build is the gate. See [ci-diagnostics](./ci-diagnostics.md).
+- Possible external blocker: as recorded on 2026-11-15, GitHub Actions was not executing any step, so CI could not gate a release. Re-check with `bun run ci:diagnose` before relying on a green CI run; local `bun run check` plus a successful image build is the floor either way. See [ci-diagnostics](./ci-diagnostics.md).
 
 ## 1. Backup (mandatory, before any change)
 
@@ -115,7 +115,7 @@ Rules:
 
 ## 4. One-instance deploy
 
-1. Announce the window and stop the bot. `docker compose stop bot` sends SIGTERM and waits the configured 30 s grace period so in-flight replies and the media queue drain.
+1. Announce the window and stop the bot. `docker compose stop bot` sends SIGTERM and waits the configured 75 s grace period (queue drain ≤15 s, outbox drain ≤15 s, provider stop ≤10 s per provider in parallel, scheduler/digest drains ≤10 s each) so in-flight replies and the media queue drain.
 2. Confirm it is fully stopped before starting anything: `docker compose ps -a bot` shows no running container, and no second process holds the data volume.
 3. Start the new image:
 
