@@ -263,6 +263,15 @@ export class Scheduler {
   private static timer: ReturnType<typeof setInterval> | null = null;
   private static processing = false;
   private static stopped = false;
+  /**
+   * The in-flight `processReminders()` run, if any.
+   *
+   * `stop()` used to be synchronous, so it cleared the timer and returned while a
+   * run was still awaiting provider sends and DB writes. Bootstrap closes the
+   * database as soon as shutdown resolves, so those writes landed on a closed
+   * handle. `stopAndDrain()` lets the runtime wait (bounded) for the run.
+   */
+  private static inflight: Promise<void> | null = null;
 
   static registerSender(platform: string, fn: SendFn): void {
     this.senders.set(platform, fn);
@@ -324,9 +333,9 @@ export class Scheduler {
   static start(): void {
     if (this.timer) return;
     this.stopped = false;
-    void this.processReminders().catch(logReminderProcessingError);
+    this.runOnce();
     this.timer = setInterval(() => {
-      void this.processReminders().catch(logReminderProcessingError);
+      this.runOnce();
     }, 30_000);
     this.timer.unref?.();
   }
@@ -337,6 +346,35 @@ export class Scheduler {
       clearInterval(this.timer);
       this.timer = null;
     }
+  }
+
+  /**
+   * Stop the timer and wait (bounded) for a run that is already in flight, so a
+   * shutdown does not close the database underneath it.
+   */
+  static async stopAndDrain(graceMs = 10_000): Promise<void> {
+    this.stop();
+    const inflight = this.inflight;
+    if (!inflight) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        inflight.catch(() => undefined),
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, Math.max(1, graceMs));
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private static runOnce(): void {
+    if (this.processing || this.inflight) return;
+    this.inflight = this.processReminders()
+      .catch(logReminderProcessingError)
+      .finally(() => { this.inflight = null; });
   }
 
   private static async processReminders(): Promise<void> {

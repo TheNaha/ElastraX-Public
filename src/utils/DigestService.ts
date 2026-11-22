@@ -390,6 +390,14 @@ export class DigestService {
   private static senders = new Map<string, SendFn>();
   private static timer: ReturnType<typeof setInterval> | null = null;
   private static running = false;
+  /**
+   * Set by `stop()`. Without it an in-flight pass kept going after the runtime
+   * had unregistered every sender, so each remaining room's delivery threw "no
+   * sender registered" and was charged to that room's marker budget — three
+   * shutdowns overlapping the digest window silently parked the day's digest.
+   */
+  private static stopped = false;
+  private static inflight: Promise<void> | null = null;
   /** Cached rollup, keyed by the week window it was resolved for. */
   private static mediaCache: { weekStart: string; items: JellyfinMediaItem[] } | null = null;
 
@@ -408,27 +416,52 @@ export class DigestService {
     const cfg = readDigestConfig();
     if (!cfg.enabled && !cfg.mediaEnabled) return;
     if (this.timer) return;
+    this.stopped = false;
     this.timer = setInterval(() => {
-      this.processDue().catch(err => {
-        log.error({ err }, '[DigestService] Error in digest loop');
-      });
+      if (this.inflight) return;
+      this.inflight = this.processDue()
+        .catch(err => {
+          log.error({ err }, '[DigestService] Error in digest loop');
+        })
+        .finally(() => { this.inflight = null; });
     }, 60_000);
     this.timer?.unref?.();
     log.info('[DigestService] Started (checking every 60s)');
   }
 
   static stop(): void {
+    this.stopped = true;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
   }
 
+  /** Stop the timer and wait (bounded) for an in-flight pass. */
+  static async stopAndDrain(graceMs = 10_000): Promise<void> {
+    this.stop();
+    const inflight = this.inflight;
+    if (!inflight) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        inflight.catch(() => undefined),
+        new Promise<void>(resolve => {
+          timer = setTimeout(resolve, Math.max(1, graceMs));
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   private static async processDue(): Promise<void> {
-    if (this.running) return;
+    if (this.running || this.stopped) return;
     this.running = true;
     try {
       await this.runDailyDigests();
+      if (this.stopped) return;
       await this.runWeeklyMediaDigest();
     } finally {
       this.running = false;
@@ -454,6 +487,9 @@ export class DigestService {
 
     let sent = 0;
     for (const configuredRoom of cfg.rooms) {
+      // A shutdown mid-pass must not keep delivering after the runtime has
+      // unregistered its senders (see `stopped`).
+      if (this.stopped) break;
       // Room config/markers/messages use the canonical key; delivery uses the
       // raw provider room id. Resolution and the marker claim live inside the
       // per-room guard: a `SQLITE_BUSY` while claiming one room must not skip
@@ -550,6 +586,7 @@ export class DigestService {
     let sent = 0;
 
     for (const room of rooms) {
+      if (this.stopped) break;
       const marker = `digest:media:${room.roomKey}:${wk}`;
       try {
         if (!claimMarker(marker)) continue;

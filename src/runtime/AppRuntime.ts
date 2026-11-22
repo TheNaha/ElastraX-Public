@@ -49,6 +49,8 @@ type SenderRegistry = {
   registerSender(platform: string, send: SenderFn): void | (() => void);
   start(): void;
   stop(): void;
+  /** Optional: wait (bounded) for an in-flight pass before the DB closes. */
+  stopAndDrain?(graceMs?: number): Promise<void>;
   registerReadinessCheck?(check: WebhookReadinessCheck): () => void;
   registerEnqueuer?(enqueuer: WebhookEnqueuer): () => void;
   unregisterSender?(platform: string): void;
@@ -630,8 +632,15 @@ export class AppRuntime {
     // the runtime stopped, so a retry was a no-op and the leak lasted until the
     // process exited.
     await this.runTeardownStep('background tasks', () => this.stopBackgroundTasks());
-    await this.runTeardownStep('digest service', () => this.digestService.stop());
-    await this.runTeardownStep('scheduler', () => this.scheduler.stop());
+    // Drain the schedulers before anything closes the database: `stop()` alone
+    // returned while a reminder/digest pass was still writing. Bounded, because a
+    // long agent task can legitimately run for minutes.
+    await this.runTeardownStep('digest service', () => (
+      this.digestService.stopAndDrain ? this.digestService.stopAndDrain(10_000) : this.digestService.stop()
+    ));
+    await this.runTeardownStep('scheduler', () => (
+      this.scheduler.stopAndDrain ? this.scheduler.stopAndDrain(10_000) : this.scheduler.stop()
+    ));
     await this.runTeardownStep('webhook server', () => this.webhookServer.stop());
     await this.runTeardownStep('health monitor', () => this.healthMon.stop());
     await this.runTeardownStep('message queue', () => (

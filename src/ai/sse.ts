@@ -37,6 +37,11 @@ export class SSEDecoder {
 
   push(chunk: string): SSEEvent[] {
     if (!chunk) return [];
+    // A single leading U+FEFF at the very start of the stream is a byte-order
+    // mark and must be ignored (SSE spec). Left in place it became part of the
+    // first field name, so `\uFEFFdata: {...}` was not recognised as `data` and
+    // the first event — for a one-frame stream, the only event — was dropped.
+    if (this.buffer.length === 0 && chunk.charCodeAt(0) === 0xfeff) chunk = chunk.slice(1);
     // Drain before enforcing the cap: `drain` consumes every complete event, so
     // the steady-state buffer is tiny. Checking first rejected a single read
     // that happened to deliver more than the cap of *complete* events — a long

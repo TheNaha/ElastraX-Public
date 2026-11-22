@@ -266,7 +266,14 @@ export class FlowHandler {
     }).values(values);
     const upsert = builder.onConflictDoUpdate;
     if (typeof upsert === 'function') {
-      const result = upsert.call(builder, { target: flowSessions.id, set: { data: serialized, updated_at: new Date() } });
+      // The conflict branch must write `room_key` too. It only wrote data and
+      // updated_at, so a session that `setSessionInternal` bound to room X stayed
+      // `room_key IS NULL` while its JSON said otherwise, and the room-key
+      // coverage report permanently under-counted it.
+      const updateSet = roomKeyColumn && roomKey
+        ? { data: serialized, updated_at: new Date(), roomKey }
+        : { data: serialized, updated_at: new Date() };
+      const result = upsert.call(builder, { target: flowSessions.id, set: updateSet });
       if (result && typeof (result as { run?: unknown }).run === 'function') await (result as { run: () => Promise<unknown> }).run();
       else await result;
       return;

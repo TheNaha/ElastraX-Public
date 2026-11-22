@@ -162,6 +162,14 @@ describe('SSE decoder', () => {
     expect(decoder.finish()).toEqual([{ data: 'final' }]);
   });
 
+  test('strips a leading byte-order mark from the first chunk', () => {
+    // A proxy that prepends U+FEFF used to make the first field name
+    // `\uFEFFdata`, which is not `data`, so the only event of a one-frame stream
+    // was dropped and the turn failed as `empty_stream`.
+    const decoder = new SSEDecoder();
+    expect(decoder.push('\uFEFFdata: hello\n\n')).toEqual([{ data: 'hello' }]);
+  });
+
   test('enforces buffer and event bounds', () => {
     expect(() => new SSEDecoder({ maxBufferBytes: 8 }).push('data: too-long')).toThrow(AIProtocolError);
     expect(() => new SSEDecoder({ maxEventBytes: 8 }).push('data:1234\n')).toThrow(AIProtocolError);

@@ -98,6 +98,24 @@ function ensureDirectory(path: string): void {
   if (!existsSync(path)) mkdirSync(path, { recursive: true, mode: 0o700 });
 }
 
+/**
+ * Run a synchronous file-creating call under a restrictive umask.
+ *
+ * Backup snapshots contain WhatsApp credential rows and service tokens, and both
+ * `VACUUM INTO` and `copyFileSync` create their target with the default mode, so
+ * the file was readable by any local user until the `chmod` that followed. The
+ * umask makes it 0600 from the first byte. Synchronous only: the process-wide
+ * umask is restored immediately.
+ */
+function withRestrictiveUmask<T>(fn: () => T): T {
+  const previous = process.umask(0o077);
+  try {
+    return fn();
+  } finally {
+    process.umask(previous);
+  }
+}
+
 function temporarySibling(path: string, suffix: string): string {
   return join(dirname(path), `.${basename(path)}.${randomUUID()}${suffix}`);
 }
@@ -337,10 +355,16 @@ export async function backupDatabase(options: BackupOptions): Promise<BackupResu
     const manifestTarget = `${target}.manifest.json`;
     temporaryDatabase = temporarySibling(target, '.tmp');
     temporaryManifest = temporarySibling(manifestTarget, '.tmp');
+    const vacuumTarget = temporaryDatabase;
 
     const source = new Database(options.dbPath, { readonly: true, strict: true });
     try {
-      source.exec(`VACUUM INTO ${quoteSqlString(temporaryDatabase)}`);
+      // `VACUUM INTO` creates the file itself (it refuses an existing target), so
+      // it was world-readable until the chmod below — seconds for a large
+      // database, on a file that holds WhatsApp credentials and service tokens. A
+      // restrictive umask makes it 0600 from creation. `exec` is synchronous, so
+      // the process-wide umask is not observable by anything else.
+      withRestrictiveUmask(() => source.exec(`VACUUM INTO ${quoteSqlString(vacuumTarget)}`));
     } finally {
       source.close();
     }
@@ -412,7 +436,8 @@ export async function restoreDatabase(options: RestoreOptions): Promise<RestoreR
 
     ensureDirectory(dirname(options.destination));
     temporaryPath = temporarySibling(options.destination, '.tmp');
-    copyFileSync(options.backupPath, temporaryPath, 1);
+    const copyTarget = temporaryPath;
+    withRestrictiveUmask(() => copyFileSync(options.backupPath, copyTarget, 1));
     chmodSync(temporaryPath, 0o600);
     const actualHash = await sha256File(temporaryPath);
     if (actualHash !== manifest.snapshot.sha256) throw new Error('Backup SHA-256 does not match its manifest');

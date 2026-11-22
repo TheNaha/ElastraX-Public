@@ -113,6 +113,16 @@ export abstract class BaseHttpClient {
       if (timedOut) {
         throw new HttpClientError(service, method, path, 'TIMEOUT', `${service} request timed out after ${timeoutMs}ms.`, { retryable: true, cause: error });
       }
+      // A caller abort is not a network failure: reporting it as
+      // `NETWORK_ERROR` with `retryable: true` made a deliberate cancel
+      // indistinguishable from an upstream outage, so retry logic retried work
+      // the caller had cancelled and the log blamed the network.
+      if (options.signal?.aborted) {
+        throw new HttpClientError(service, method, path, 'ABORTED', `${service} request was aborted.`, {
+          retryable: false,
+          cause: error,
+        });
+      }
       throw new HttpClientError(service, method, path, 'NETWORK_ERROR', `${service} request failed: ${safeErrorMessage(error)}`, {
         retryable: true,
         cause: error,
