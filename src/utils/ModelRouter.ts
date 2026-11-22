@@ -1,7 +1,7 @@
 import { logger } from './logger';
 import { AIClient } from '../ai/client';
 import type { AIChatMessage, AIContentPart } from '../ai/client';
-import { AIProtocolError, AllProvidersOpenError } from '../ai/errors';
+import { AIHttpError, AIProtocolError, AllProvidersOpenError } from '../ai/errors';
 import type { AIStreamChunk, ChatCompletionEnvelope } from '../ai/types';
 import type { ToolDefinition } from '../tools/BaseTool';
 import type { ChatCompletionMessage, ModelTier } from '../types/ai';
@@ -295,6 +295,20 @@ export class ModelRouter {
     return created;
   }
 
+  /**
+   * Whether a failed call should be charged to the provider's circuit.
+   *
+   * A request-shaped 4xx (400 bad parameter, 413 payload too large, 422
+   * unprocessable, context length exceeded) is our own mistake: the provider is
+   * healthy, and counting it opened every circuit after five such turns, which
+   * turned one oversized request into a total AI outage for the cooldown window.
+   * Anything that is not an HTTP response at all (network error, protocol error,
+   * empty answer) still counts, as do 401/403 and the retryable statuses.
+   */
+  private isProviderFault(error: Error): boolean {
+    return !(error instanceof AIHttpError) || error.providerFault;
+  }
+
   private getCandidateProviders(tier?: ModelTier): ResolvedProvider[] {
     const orderedProviders = this.getProvidersByTier(tier);
     const now = this.now();
@@ -363,8 +377,21 @@ export class ModelRouter {
     }
   }
 
+  /**
+   * Snapshot of a provider's circuit, for health/admin views.
+   *
+   * Reads without creating: `getCircuit()` inserts the key it is given, so this
+   * getter used to grow `circuits` without bound for any caller that passed an
+   * operator-supplied string. An unknown key reports a closed circuit, which is
+   * what it would be if it existed.
+   */
   getProviderCircuit(providerKey: string): ProviderCircuitSnapshot {
-    const circuit = this.getCircuit(providerKey);
+    const circuit = this.circuits.get(providerKey) ?? {
+      state: 'closed' as const,
+      failures: 0,
+      openUntil: 0,
+      probeInFlight: false,
+    };
     return {
       key: providerKey,
       state: circuit.state,
@@ -446,7 +473,7 @@ export class ModelRouter {
         const latency = this.now() - start;
         const err = toError(error);
         lastError = err;
-        this.markProviderFailure(provider.key);
+        if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
         healthMetrics.recordLLMRequest(provider.name, latency, false);
         logger.warn({ provider: provider.name, err: err.message, latency }, '[ModelRouter] Provider failed, trying next');
       }
@@ -556,7 +583,7 @@ export class ModelRouter {
         recordUsage();
         const err = toError(error);
         lastError = err;
-        this.markProviderFailure(provider.key);
+        if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
         healthMetrics.recordLLMRequest(provider.name, this.now() - start, false);
         // Same measure as above: fallback is only safe when nothing the user can
         // see has been yielded yet.

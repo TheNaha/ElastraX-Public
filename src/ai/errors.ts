@@ -21,6 +21,41 @@ export class AIProtocolError extends Error {
   }
 }
 
+/**
+ * A non-2xx HTTP response from an LLM provider.
+ *
+ * The status used to be flattened into a plain `Error` message, so the only
+ * consumer (the router) could not tell a client-side mistake from an outage and
+ * charged every 4xx to the provider's circuit breaker. `retryable` follows the
+ * same convention as `BaseHttpClient`: a timeout, a rate limit or a server error
+ * is worth another attempt, a malformed request is not.
+ */
+export class AIHttpError extends Error {
+  readonly status: number;
+  readonly retryable: boolean;
+  /** Seconds requested by a `Retry-After` header, when the provider sent one. */
+  readonly retryAfterSeconds?: number;
+
+  constructor(status: number, message: string, retryAfterSeconds?: number) {
+    super(message);
+    this.name = 'AIHttpError';
+    this.status = status;
+    this.retryable = status === 408 || status === 429 || status >= 500;
+    if (retryAfterSeconds !== undefined && Number.isFinite(retryAfterSeconds)) {
+      this.retryAfterSeconds = retryAfterSeconds;
+    }
+  }
+
+  /**
+   * True when the status blames the provider's own availability or credentials,
+   * so a circuit should count it. A request-shaped 4xx (bad parameter, context
+   * length, payload too large) says nothing about the provider.
+   */
+  get providerFault(): boolean {
+    return this.retryable || this.status === 401 || this.status === 403;
+  }
+}
+
 export class AINoChoiceError extends AIProtocolError {
   readonly responseId?: string;
 

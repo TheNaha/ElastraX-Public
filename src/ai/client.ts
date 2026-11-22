@@ -11,7 +11,7 @@ import type {
 } from '../types/ai';
 import { getAIRequestConfig } from '../config/runtime';
 import { resolveLLMProviders } from '../config/llm';
-import { AIProtocolError, AINoChoiceError } from './errors';
+import { AIHttpError, AIProtocolError, AINoChoiceError } from './errors';
 import { SSEDecoder, type SSEDecoderOptions } from './sse';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { timeoutSignal } from '../utils/withTimeout';
@@ -269,7 +269,10 @@ export class AIClient {
       } else if (opts.warn5xx && status >= 500 && status < 600) {
         log.warn({ status }, opts.warn5xx);
       }
-      throw new Error(`LLM API returned ${response.status}: request failed`);
+      const retryAfterSeconds = retryAfter === null ? undefined : Number(retryAfter);
+      // Typed, so the router can tell a request-shaped 4xx from a provider
+      // outage instead of opening a circuit for both (see AIHttpError).
+      throw new AIHttpError(status, `LLM API returned ${status}: request failed`, retryAfterSeconds);
     }
     return response;
   }
@@ -389,6 +392,17 @@ export class AIClient {
     if (!isPlainObject(value)) {
       throw new AIProtocolError('invalid_chunk', 'SSE data must be an object.');
     }
+    // OpenAI-compatible gateways (OpenRouter, LiteLLM, several vLLM frontends)
+    // report an upstream failure as `data: {"error":{…}}` while keeping HTTP 200.
+    // Without this the frame normalized into a chunk with no choices, the stream
+    // then ended without a finish reason, and the operator got `incomplete_stream`
+    // instead of the provider's own explanation.
+    if (value.error !== undefined && value.error !== null) {
+      const described = isPlainObject(value.error)
+        ? (typeof value.error.message === 'string' ? value.error.message : JSON.stringify(value.error))
+        : String(value.error);
+      throw new AIProtocolError('invalid_chunk', `Provider reported an error mid-stream: ${described.slice(0, 200)}`);
+    }
     // OpenAI-compatible gateways end a stream with a usage-only chunk
     // (`{"usage":{...}}`, no `choices`) when usage reporting is requested. It is
     // not malformed and it arrives *after* the text has been yielded, so
@@ -399,33 +413,42 @@ export class AIClient {
     }
 
     const choices: ChatCompletionChunkChoice[] = (rawChoices ?? []).map((entry): ChatCompletionChunkChoice => {
-      if (!isPlainObject(entry) || !isPlainObject(entry.delta)) {
-        throw new AIProtocolError('invalid_chunk', 'SSE choice is missing its delta object.');
+      if (!isPlainObject(entry)) {
+        throw new AIProtocolError('invalid_chunk', 'SSE choice must be an object.');
       }
       const choiceIndex = entry.index;
       if (typeof choiceIndex !== 'number' || !Number.isInteger(choiceIndex)) {
         throw new AIProtocolError('invalid_chunk', 'SSE choice index must be an integer.');
       }
+      // The terminal chunk of several OpenAI-compatible servers omits `delta`
+      // (or sends `null`) while carrying `finish_reason`. Rejecting it threw
+      // *after* the text had been yielded, so a finished answer was delivered as
+      // truncated text plus an error. A delta that is present but not an object
+      // is still a protocol error.
+      const entryDelta = entry.delta === undefined || entry.delta === null ? {} : entry.delta;
+      if (!isPlainObject(entryDelta)) {
+        throw new AIProtocolError('invalid_chunk', 'SSE choice is missing its delta object.');
+      }
       const delta: ChatCompletionChunkChoice['delta'] = {};
-      if (entry.delta.role !== undefined) {
-        if (entry.delta.role !== 'assistant') {
+      if (entryDelta.role !== undefined) {
+        if (entryDelta.role !== 'assistant') {
           throw new AIProtocolError('invalid_chunk', 'SSE delta role must be assistant.');
         }
         delta.role = 'assistant';
       }
-      if (entry.delta.content !== undefined && entry.delta.content !== null) {
-        if (typeof entry.delta.content !== 'string') {
+      if (entryDelta.content !== undefined && entryDelta.content !== null) {
+        if (typeof entryDelta.content !== 'string') {
           throw new AIProtocolError('invalid_chunk', 'SSE delta content must be a string or null.');
         }
-        delta.content = entry.delta.content;
-      } else if (entry.delta.content === null) {
+        delta.content = entryDelta.content;
+      } else if (entryDelta.content === null) {
         delta.content = null;
       }
-      if (entry.delta.tool_calls !== undefined) {
-        if (!Array.isArray(entry.delta.tool_calls)) {
+      if (entryDelta.tool_calls !== undefined) {
+        if (!Array.isArray(entryDelta.tool_calls)) {
           throw new AIProtocolError('invalid_chunk', 'SSE tool_calls must be an array.');
         }
-        delta.tool_calls = entry.delta.tool_calls.map((fragment): StreamingToolCallDelta => {
+        delta.tool_calls = entryDelta.tool_calls.map((fragment): StreamingToolCallDelta => {
           if (!isPlainObject(fragment)) {
             throw new AIProtocolError('invalid_chunk', 'SSE tool-call fragment must be an object.');
           }
@@ -535,13 +558,24 @@ export class AIClient {
     const reader = response.body.getReader();
     const textDecoder = new TextDecoder();
     const sseDecoder = new SSEDecoder(this.sseOptions);
+    // `AI_MAX_RESPONSE_BYTES` was only enforced on the envelope path; a stream
+    // had just the per-event SSE cap (1 MiB), so a runaway provider could keep
+    // the turn alive and the accumulator growing indefinitely. Count the raw
+    // bytes, which also bounds the decoded text they turn into.
+    const maxStreamBytes = getAIRequestConfig(process.env, true).maxResponseBytes;
+    let receivedBytes = 0;
     let previous: AIStreamChunk | undefined;
     let sawChunk = false;
     let sawFinish = false;
     let sawDone = false;
 
-    const decodeEvents = (events: ReturnType<SSEDecoder['push']>): AIStreamChunk[] => {
-      const chunks: AIStreamChunk[] = [];
+    // A generator, not an array builder: when a later event failed validation
+    // the array was discarded and the chunks before it were never yielded even
+    // though they were valid and already received — a block of the answer
+    // vanished from the middle of the text.
+    const normalizeChunk = (value: unknown, before: AIStreamChunk | undefined): AIStreamChunk =>
+      this.normalizeStreamChunk(value, before, requestId);
+    const decodeEvents = function* (events: ReturnType<SSEDecoder['push']>): Generator<AIStreamChunk> {
       for (const event of events) {
         if (event.data.trim() === '[DONE]') {
           sawDone = true;
@@ -556,13 +590,12 @@ export class AIClient {
             cause: safeErrorMessage(error),
           });
         }
-        const chunk = this.normalizeStreamChunk(parsed, previous, requestId);
+        const chunk = normalizeChunk(parsed, previous);
         previous = chunk;
         sawChunk = true;
         if (chunk.choices.some(choice => choice.finish_reason !== null)) sawFinish = true;
-        chunks.push(chunk);
+        yield chunk;
       }
-      return chunks;
     };
 
     try {
@@ -575,6 +608,13 @@ export class AIClient {
           }
           for (const chunk of decodeEvents(sseDecoder.finish())) yield chunk;
           break;
+        }
+        receivedBytes += value.byteLength;
+        if (receivedBytes > maxStreamBytes) {
+          throw new AIProtocolError(
+            'response_too_large',
+            `LLM stream exceeded the ${maxStreamBytes}-byte response limit.`,
+          );
         }
         const decoded = textDecoder.decode(value, { stream: true });
         if (decoded) {

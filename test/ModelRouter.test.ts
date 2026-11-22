@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { AllProvidersOpenError } from '../src/ai/errors';
+import { AllProvidersOpenError, AIHttpError } from '../src/ai/errors';
 import {
   adaptChatRequest,
   ModelRouter,
@@ -137,6 +137,50 @@ describe('ModelRouter', () => {
     await router.chatCompletion([{ role: 'user', content: 'after open' }]);
     expect(primarySpy).toHaveBeenCalledTimes(5);
     expect(fallbackSpy).toHaveBeenCalledTimes(6);
+    primarySpy.mockRestore();
+    fallbackSpy.mockRestore();
+  });
+
+  /**
+   * A request-shaped 4xx is our own mistake (bad parameter, oversized payload,
+   * context length). It used to be charged to every provider's circuit, so five
+   * such turns opened all of them and every AI turn failed with
+   * `AllProvidersOpenError` for the cooldown window.
+   */
+  test('a non-retryable 4xx never opens a circuit and still fails over', async () => {
+    configureTwoProviders();
+    const router = new ModelRouter({ random: () => 0.5 });
+    const providers = providersOf(router);
+    const primarySpy = spyOn(providers[0]!.client, 'chatCompletionEnvelope')
+      .mockRejectedValue(new AIHttpError(400, 'LLM API returned 400: request failed'));
+    const fallbackSpy = spyOn(providers[1]!.client, 'chatCompletionEnvelope')
+      .mockResolvedValue(envelope('fallback ok'));
+
+    for (let index = 0; index < 6; index++) {
+      const result = await router.chatCompletion([{ role: 'user', content: `message ${index}` }]);
+      expect(result.content).toBe('fallback ok');
+    }
+
+    expect(router.getProviderCircuit('llm:primary').state).toBe('closed');
+    expect(router.getProviderCircuit('llm:primary').failures).toBe(0);
+    primarySpy.mockRestore();
+    fallbackSpy.mockRestore();
+  });
+
+  test('a retryable 5xx still counts towards the circuit', async () => {
+    configureTwoProviders();
+    const router = new ModelRouter({ random: () => 0.5 });
+    const providers = providersOf(router);
+    const primarySpy = spyOn(providers[0]!.client, 'chatCompletionEnvelope')
+      .mockRejectedValue(new AIHttpError(503, 'LLM API returned 503: request failed'));
+    const fallbackSpy = spyOn(providers[1]!.client, 'chatCompletionEnvelope')
+      .mockResolvedValue(envelope('fallback ok'));
+
+    for (let index = 0; index < 5; index++) {
+      await router.chatCompletion([{ role: 'user', content: `message ${index}` }]);
+    }
+
+    expect(router.getProviderCircuit('llm:primary').state).toBe('open');
     primarySpy.mockRestore();
     fallbackSpy.mockRestore();
   });

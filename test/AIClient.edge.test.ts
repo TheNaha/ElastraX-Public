@@ -1,6 +1,6 @@
 import { describe, expect, test, mock, beforeEach, afterEach } from 'bun:test';
 import { AIClient } from '../src/ai/client';
-import { AIProtocolError } from '../src/ai/errors';
+import { AIHttpError, AIProtocolError } from '../src/ai/errors';
 
 type ClientInternals = {
   baseUrl: string;
@@ -250,12 +250,142 @@ describe('AIClient – edge cases', () => {
     expect((error as Error).name).toBe('AIProtocolError');
   });
 
-  test('chatCompletionStream throws on non-OK responses', async () => {
+  /**
+   * The decoder used to build an array and return it only after every event in
+   * the batch had been validated, so one malformed frame dropped the valid text
+   * the provider had already sent ahead of it.
+   */
+  test('chatCompletionStream yields the chunks decoded before a malformed event', async () => {
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
+
+    assignFetch(async () => new Response(
+      'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"kept"},"finish_reason":null}]}\n\n' +
+      'data: not-json\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+
+    const seen: string[] = [];
+    const error = await (async () => {
+      try {
+        for await (const chunk of client.chatCompletionStream([{ role: 'user', content: 'hi' }])) {
+          seen.push(chunk.choices[0]?.delta?.content ?? '');
+        }
+        return null;
+      } catch (caught: unknown) {
+        return caught;
+      }
+    })();
+
+    expect(seen).toEqual(['kept']);
+    expect((error as { code?: string }).code).toBe('invalid_sse');
+  });
+
+  test('chatCompletionStream bounds the total stream size with AI_MAX_RESPONSE_BYTES', async () => {
+    process.env.AI_MAX_RESPONSE_BYTES = '64';
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
+    const encoder = new TextEncoder();
+    const frame = 'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"x"},"finish_reason":null}]}\n\n';
+
+    assignFetch(async () => new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let index = 0; index < 10; index++) controller.enqueue(encoder.encode(frame));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+
+    const error = await (async () => {
+      try {
+        for await (const streamed of client.chatCompletionStream([{ role: 'user', content: 'hi' }])) {
+          expect(streamed.model).toBe('m');
+        }
+        return null;
+      } catch (caught: unknown) {
+        return caught;
+      }
+    })();
+
+    expect(error).toBeInstanceOf(AIProtocolError);
+    expect((error as AIProtocolError).code).toBe('response_too_large');
+  });
+
+  test('chatCompletionStream surfaces an in-stream provider error frame', async () => {
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
+
+    assignFetch(async () => new Response(
+      'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"par"},"finish_reason":null}]}\n\n' +
+      'data: {"error":{"message":"quota exhausted","code":402}}\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+
+    const seen: string[] = [];
+    const error = await (async () => {
+      try {
+        for await (const chunk of client.chatCompletionStream([{ role: 'user', content: 'hi' }])) {
+          seen.push(chunk.choices[0]?.delta?.content ?? '');
+        }
+        return null;
+      } catch (caught: unknown) {
+        return caught;
+      }
+    })();
+
+    expect(seen).toEqual(['par']);
+    expect((error as Error).message).toContain('quota exhausted');
+  });
+
+  /**
+   * Several OpenAI-compatible servers end the stream with a `finish_reason`
+   * chunk that carries no `delta` (or `"delta": null`). Rejecting it threw after
+   * the text had been yielded, so a complete answer arrived as truncated text
+   * plus an error.
+   */
+  test('chatCompletionStream accepts a terminal chunk without a delta', async () => {
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
+
+    assignFetch(async () => new Response(
+      'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"done"},"finish_reason":null}]}\n\n' +
+      'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"finish_reason":"stop"}]}\n\n' +
+      'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":null,"finish_reason":"stop"}]}\n\n' +
+      'data: [DONE]\n\n',
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+
+    const chunks = [];
+    for await (const chunk of client.chatCompletionStream([{ role: 'user', content: 'hi' }])) {
+      chunks.push(chunk);
+    }
+
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]?.choices[0]?.delta?.content).toBe('done');
+    expect(chunks[1]?.choices[0]?.finish_reason).toBe('stop');
+    expect(chunks[2]?.choices[0]?.finish_reason).toBe('stop');
+  });
+
+  test('chatCompletion rejects a non-2xx response with a typed HTTP error', async () => {
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
+    assignFetch(async () => new Response('bad request', { status: 400, headers: { 'retry-after': '7' } }));
+
+    const error = await client.chatCompletion([{ role: 'user', content: 'hi' }]).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AIHttpError);
+    expect((error as AIHttpError).status).toBe(400);
+    expect((error as AIHttpError).retryable).toBe(false);
+    expect((error as AIHttpError).providerFault).toBe(false);
+    expect((error as AIHttpError).retryAfterSeconds).toBe(7);
+  });
+
+  test('chatCompletionStream throws a typed HTTP error on non-OK responses', async () => {
     const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
     assignFetch(async () => new Response('bad gateway', { status: 502 }));
 
     const iterator = client.chatCompletionStream([{ role: 'user', content: 'hi' }]);
-    await expect(iterator.next()).rejects.toThrow('LLM API returned 502: request failed');
+    const error = await iterator.next().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AIHttpError);
+    expect((error as AIHttpError).status).toBe(502);
+    expect((error as AIHttpError).retryable).toBe(true);
+    expect((error as AIHttpError).providerFault).toBe(true);
   });
 
   test('chatCompletionStream throws when response body is null', async () => {
