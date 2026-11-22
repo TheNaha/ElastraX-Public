@@ -93,15 +93,17 @@ export async function runRestore(): Promise<number> {
     console.error('[db:restore] DB_BACKUP_PATH and DB_RESTORE_PATH are required');
     return 2;
   }
-  if (resolve(backupPath) === resolve(destination)) {
-    console.error('[db:restore] Destination must be a different, new file');
-    return 2;
-  }
   // Resolved against the project root, like `ELASTRAX_DB_PATH`
   // (`resolveDatabasePath`). Resolving against `cwd` meant running `db:restore`
   // from another directory wrote the database outside the deployment.
   const sourcePath = resolveUserPath(backupPath);
   const destinationPath = resolveUserPath(destination);
+  // Compare the resolved paths, not the raw strings: the cwd-based check above
+  // passed for `data/bot.db` vs `/app/data/bot.db` from another directory.
+  if (sourcePath === destinationPath) {
+    console.error('[db:restore] Destination must be a different, new file');
+    return 2;
+  }
   const migrationsFolder = getMigrationsFolder();
   const maxSchemaVersion = readMigrationJournal(migrationsFolder).at(-1)?.when;
   const result = await restoreDatabase({

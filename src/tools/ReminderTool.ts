@@ -209,7 +209,7 @@ function formatTime(date: Date): string {
 export function pickReminderToCancel<T extends { id: number }>(
   active: readonly T[],
   rawNumber: unknown,
-): { reminder: T; n: number } | undefined {
+): { reminder: T; n: number; byPosition: boolean } | undefined {
   const raw = String(rawNumber ?? '').trim();
   const wantsId = raw.startsWith('#');
   const normalized = raw.replace(/^#/, '').trim();
@@ -217,8 +217,9 @@ export function pickReminderToCancel<T extends { id: number }>(
   const n = Number(normalized);
   if (!Number.isSafeInteger(n) || n < 1) return undefined;
   const byPosition = !wantsId && n <= active.length ? active[n - 1] : undefined;
-  const target = byPosition ?? active.find(r => r.id === n);
-  return target ? { reminder: target, n } : undefined;
+  if (byPosition) return { reminder: byPosition, n, byPosition: true };
+  const byId = active.find(r => r.id === n);
+  return byId ? { reminder: byId, n, byPosition: false } : undefined;
 }
 
 export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'reminder';
@@ -353,14 +354,16 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
 
       const selection = pickReminderToCancel(active, number);
       if (!selection) return t(lang, 'reminder.cancel_invalid');
-      const { reminder: target, n } = selection;
+      const { reminder: target, n, byPosition } = selection;
 
       db.delete(reminders).where(eq(reminders.id, target.id)).run();
       // Drop the scheduler's in-memory retry counter for this row; otherwise a
       // reminder that failed at least once keeps an entry after cancellation.
       Scheduler.forgetReminder(target.id);
       log.info({ senderId: ctx.senderId, reminderId: target.id }, 'Reminder cancelled');
-      return t(lang, 'reminder.cancel', { n: String(n) });
+      // Echo what the user actually selected: a position is reported as the list
+      // number, an id as `#id` (which is how the list prints it).
+      return t(lang, 'reminder.cancel', { n: byPosition ? String(n) : `#${target.id}` });
     }
 
     // ── SET ────────────────────────────────────────────────────────────────────

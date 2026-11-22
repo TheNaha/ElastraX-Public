@@ -73,6 +73,27 @@ describe('MediaSearchTool', () => {
     expect(result).toContain('No tv results found');
   });
 
+  test('discover and recommend ask for a concrete media type instead of guessing', async () => {
+    // `media_type` defaults to `all`, and `all` used to fall into the movies
+    // branch, so the documented default silently excluded TV.
+    const discoverMovies = mock(async () => ({ page: 1, totalPages: 1, totalResults: 0, results: [] }));
+    const discoverTv = mock(async () => ({ page: 1, totalPages: 1, totalResults: 0, results: [] }));
+    const movieRecommendations = mock(async () => ({ page: 1, totalPages: 1, totalResults: 0, results: [] }));
+    MediaService.createSeerrClient = () => ({
+      isConfigured: true,
+      discoverMovies,
+      discoverTv,
+      getMovieRecommendations: movieRecommendations,
+    }) as any;
+
+    const tool = new MediaSearchTool();
+    expect(await tool.execute({ action: 'discover' }, createMockCtx())).toContain('media_type');
+    expect(await tool.execute({ action: 'recommend', media_id: 5 }, createMockCtx())).toContain('media_type');
+    expect(discoverMovies).not.toHaveBeenCalled();
+    expect(discoverTv).not.toHaveBeenCalled();
+    expect(movieRecommendations).not.toHaveBeenCalled();
+  });
+
   test('returns a friendly error when discovery calls fail', async () => {
     MediaService.createSeerrClient = () => ({
       isConfigured: true,

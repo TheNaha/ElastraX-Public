@@ -269,10 +269,9 @@ export class AIClient {
       } else if (opts.warn5xx && status >= 500 && status < 600) {
         log.warn({ status }, opts.warn5xx);
       }
-      const retryAfterSeconds = retryAfter === null ? undefined : Number(retryAfter);
       // Typed, so the router can tell a request-shaped 4xx from a provider
       // outage instead of opening a circuit for both (see AIHttpError).
-      throw new AIHttpError(status, `LLM API returned ${status}: request failed`, retryAfterSeconds);
+      throw new AIHttpError(status, `LLM API returned ${status}: request failed`);
     }
     return response;
   }

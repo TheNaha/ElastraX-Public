@@ -103,12 +103,16 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
           return [t(ctx.language, 'kb.list_header'), ...lines].join('\n');
         }
         case 'remove': {
-          const documentId = typeof args.document_id === 'string' ? args.document_id.trim() : '';
-          // An *omitted* `document_id` means "clear the whole room knowledge base"
-          // and stays that way. A present-but-blank id used to collapse into the
-          // same branch, so a model that emitted `""` for "remove that one" wiped
-          // every indexed document with no confirmation. Refuse it instead.
-          if (typeof args.document_id === 'string' && documentId === '') {
+          const rawDocumentId = args.document_id as unknown;
+          // An *omitted* `document_id` (undefined, or JSON `null`) means "clear
+          // the whole room knowledge base" and stays that way. Anything present is
+          // coerced to a string: a present-but-blank id is refused, because it used
+          // to collapse into the "omitted" branch and wipe every document — and a
+          // number (a model sending `document_id: 5`) used to do the same through
+          // `typeof !== 'string'`.
+          const omitted = rawDocumentId === undefined || rawDocumentId === null;
+          const documentId = omitted ? '' : String(rawDocumentId).trim();
+          if (!omitted && documentId === '') {
             return t(ctx.language, 'kb.usage');
           }
           const removed = await removeRoomDocument(ctx.roomKey, documentId || undefined);

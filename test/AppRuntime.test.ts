@@ -263,6 +263,105 @@ describe('AppRuntime', () => {
     expect(provider.stop).toHaveBeenCalledTimes(1);
   });
 
+  test('a failing teardown step does not prevent provider shutdown', async () => {
+    // Teardown used to be one try around the whole ordered sequence: a throw from
+    // the queue drain skipped provider.stop() entirely and the sockets stayed open.
+    const provider = createProvider('whatsapp');
+    const messageQueue = {
+      enqueue: mock(() => {}),
+      stop: mock(() => {}),
+      resume: mock(() => {}),
+      closeAndDrain: mock(async () => { throw new Error('queue drain failed'); }),
+    };
+    const webhookServer = {
+      registerSender: mock((_platform: string, _fn: RegisteredSender) => {}),
+      start: mock(() => {}),
+      stop: mock(() => {}),
+    };
+    const scheduler = {
+      registerSender: mock((_platform: string, _fn: RegisteredSender) => {}),
+      start: mock(() => {}),
+      stop: mock(() => {}),
+    };
+    const timers = {
+      setInterval: mock(() => ({ id: 'interval' } as FakeTimerHandle)),
+      clearInterval: mock(() => {}),
+      setTimeout: mock(() => ({ id: 'timeout' } as FakeTimerHandle)),
+      clearTimeout: mock(() => {}),
+    };
+    const runtime = new AppRuntime({
+      providers: [provider],
+      messageQueue,
+      webhookServer,
+      scheduler,
+      timers: timers as unknown as AppRuntimeDeps['timers'],
+    });
+
+    await runtime.start();
+    await runtime.stop();
+
+    expect(messageQueue.closeAndDrain).toHaveBeenCalledTimes(1);
+    expect(provider.stop).toHaveBeenCalledTimes(1);
+  });
+
+  test('two overlapping start() calls share one boot', async () => {
+    // `started` is only set after providers connect, so a second call used to pass
+    // the guard and boot everything twice: queue resumed twice, flows registered
+    // twice, providers connected twice, and the first set of background timers
+    // overwritten and unreachable.
+    let releaseStart!: () => void;
+    const provider = createProvider('whatsapp');
+    provider.start = mock(() => new Promise<void>(resolve => { releaseStart = resolve; }));
+    const enqueue = mock((_roomId: string, task: () => Promise<void>) => { void task(); return true; });
+    const messageQueue = { enqueue, stop: mock(() => {}), resume: mock(() => {}) };
+    const webhookServer = {
+      registerSender: mock((_platform: string, _fn: RegisteredSender) => {}),
+      start: mock(() => {}),
+      stop: mock(() => {}),
+    };
+    const scheduler = {
+      registerSender: mock((_platform: string, _fn: RegisteredSender) => {}),
+      start: mock(() => {}),
+      stop: mock(() => {}),
+    };
+    const timers = {
+      setInterval: mock(() => ({ id: 'interval' } as FakeTimerHandle)),
+      clearInterval: mock(() => {}),
+      setTimeout: mock(() => ({ id: 'timeout' } as FakeTimerHandle)),
+      clearTimeout: mock(() => {}),
+    };
+    const runtime = new AppRuntime({
+      providers: [provider],
+      messageQueue,
+      webhookServer,
+      scheduler,
+      timers: timers as unknown as AppRuntimeDeps['timers'],
+    });
+
+    const first = runtime.start();
+    // Wait until the first boot is inside `provider.start()`.
+    for (let i = 0; i < 200 && provider.start.mock.calls.length === 0; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    expect(provider.start).toHaveBeenCalledTimes(1);
+
+    const second = runtime.start();
+    let secondSettled = false;
+    void second.then(() => { secondSettled = true; });
+    await Promise.resolve();
+    // The second caller must wait for the real boot, not get a resolved promise
+    // while the webhook server and background timers are still starting.
+    expect(secondSettled).toBe(false);
+
+    releaseStart();
+    await Promise.all([first, second]);
+    expect(provider.start).toHaveBeenCalledTimes(1);
+    expect(messageQueue.resume).toHaveBeenCalledTimes(1);
+    expect(scheduler.start).toHaveBeenCalledTimes(1);
+
+    await runtime.stop();
+  });
+
   test('a restart after stop() re-arms the queue and accepts messages', async () => {
     const provider = createProvider('whatsapp');
     const resume = mock(() => {});

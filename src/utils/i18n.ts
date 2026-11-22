@@ -757,7 +757,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'help.param.reminder.action': '"set" to create a reminder, "list" to view active reminders, "cancel" to delete one by number.',
     'help.param.reminder.time': 'When to fire the reminder. Examples: "in 30 minutes", "tomorrow at 3pm", "at 18:00". Required for action=set.',
     'help.param.reminder.message': 'What to remind the user about. Required for action=set.',
-    'help.param.reminder.number': 'The reminder number to cancel (from the "list" output). Required for action=cancel.',
+    'help.param.reminder.number': 'Which reminder to cancel: the list position (1, 2, …) or the stable id shown as #<id>. Required for action=cancel.',
     'help.param.reminder.recurrence': 'Optional recurrence pattern for repeating reminders. Examples: "daily", "weekly", "monthly", "hourly", "every 30m", "every 2h", "every 7d". Omit for one-shot reminders.',
   },
   id: {
@@ -1444,7 +1444,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'help.param.reminder.action': '"set" untuk membuat pengingat, "list" untuk melihat pengingat aktif, "cancel" untuk menghapus berdasarkan nomor.',
     'help.param.reminder.time': 'Kapan pengingat berbunyi. Contoh: "dalam 30 menit", "besok jam 3 sore", "pukul 18:00". Wajib untuk action=set.',
     'help.param.reminder.message': 'Apa yang diingatkan kepada pengguna. Wajib untuk action=set.',
-    'help.param.reminder.number': 'Nomor pengingat yang dibatalkan (dari keluaran "list"). Wajib untuk action=cancel.',
+    'help.param.reminder.number': 'Pengingat yang dibatalkan: posisi di daftar (1, 2, …) atau id tetap yang tampil sebagai #<id>. Wajib untuk action=cancel.',
     'help.param.reminder.recurrence': 'Pola pengulangan opsional untuk pengingat berulang. Contoh: "daily", "weekly", "monthly", "hourly", "every 30m", "every 2h", "every 7d". Kosongkan untuk pengingat sekali jalan.',
     // ── Argument validation ────────────────────────────────────────────────
     'validation.const': 'Nilai tidak cocok dengan konstanta yang diwajibkan',

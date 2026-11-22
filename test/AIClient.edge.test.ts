@@ -373,7 +373,6 @@ describe('AIClient – edge cases', () => {
     expect((error as AIHttpError).status).toBe(400);
     expect((error as AIHttpError).retryable).toBe(false);
     expect((error as AIHttpError).providerFault).toBe(false);
-    expect((error as AIHttpError).retryAfterSeconds).toBe(7);
   });
 
   test('chatCompletionStream throws a typed HTTP error on non-OK responses', async () => {

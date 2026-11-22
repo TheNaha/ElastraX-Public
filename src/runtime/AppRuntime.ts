@@ -313,8 +313,13 @@ export class AppRuntime {
   }
 
   async start(): Promise<void> {
-    if (this.started) return;
+    // Check the in-flight promise *first*: `started` is set before the webhook
+    // server, schedulers and background timers finish starting, so a second caller
+    // arriving in that window used to get an already-resolved promise while boot
+    // was still running — and if that boot then failed and tore down, the caller
+    // believed the runtime was up.
     if (this.startPromise) return this.startPromise;
+    if (this.started) return;
     this.startPromise = (async () => {
       try {
         await this.startInternal();

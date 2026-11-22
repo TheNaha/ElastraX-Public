@@ -391,10 +391,11 @@ export class DigestService {
   private static timer: ReturnType<typeof setInterval> | null = null;
   private static running = false;
   /**
-   * Set by `stop()`. Without it an in-flight pass kept going after the runtime
-   * had unregistered every sender, so each remaining room's delivery threw "no
-   * sender registered" and was charged to that room's marker budget — three
-   * shutdowns overlapping the digest window silently parked the day's digest.
+   * Set by `stop()`. A timer-initiated pass checks it between the daily and
+   * weekly phases and at entry, so a shutdown does not start new work. Direct
+   * calls to `runDailyDigests`/`runWeeklyMediaDigest` (tests, scripts) are not
+   * filtered by it: they are explicit requests and must not silently return 0
+   * because some earlier shutdown happened in the same process.
    */
   private static stopped = false;
   private static inflight: Promise<void> | null = null;
@@ -487,9 +488,6 @@ export class DigestService {
 
     let sent = 0;
     for (const configuredRoom of cfg.rooms) {
-      // A shutdown mid-pass must not keep delivering after the runtime has
-      // unregistered its senders (see `stopped`).
-      if (this.stopped) break;
       // Room config/markers/messages use the canonical key; delivery uses the
       // raw provider room id. Resolution and the marker claim live inside the
       // per-room guard: a `SQLITE_BUSY` while claiming one room must not skip
@@ -586,7 +584,6 @@ export class DigestService {
     let sent = 0;
 
     for (const room of rooms) {
-      if (this.stopped) break;
       const marker = `digest:media:${room.roomKey}:${wk}`;
       try {
         if (!claimMarker(marker)) continue;

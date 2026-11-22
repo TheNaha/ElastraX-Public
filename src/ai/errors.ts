@@ -33,17 +33,12 @@ export class AIProtocolError extends Error {
 export class AIHttpError extends Error {
   readonly status: number;
   readonly retryable: boolean;
-  /** Seconds requested by a `Retry-After` header, when the provider sent one. */
-  readonly retryAfterSeconds?: number;
 
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  constructor(status: number, message: string) {
     super(message);
     this.name = 'AIHttpError';
     this.status = status;
     this.retryable = status === 408 || status === 429 || status >= 500;
-    if (retryAfterSeconds !== undefined && Number.isFinite(retryAfterSeconds)) {
-      this.retryAfterSeconds = retryAfterSeconds;
-    }
   }
 
   /**
