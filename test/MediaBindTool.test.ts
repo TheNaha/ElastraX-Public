@@ -86,6 +86,28 @@ describe('MediaBindTool', () => {
     expect(unsubscribe).toHaveBeenCalledWith('user-1', 'whatsapp', 'all', 'chat-1', expect.objectContaining({ roomVerified: true }));
   });
 
+  test('notify here ignores a room_id and subscribes the current chat', async () => {
+    // `notify_action: here` means "this chat". A room_id that came along with it
+    // used to subscribe the *other* room while replying "notifications will be sent
+    // to this chat" — and a non-owner was refused for an action that did not
+    // target that room at all.
+    const subscribe = mock(async (..._args: unknown[]) => {});
+    MediaService.bindingService = { unbind: mock(async () => false), getBindings: mock(async () => []) } as any;
+    MediaService.notificationService = {
+      subscribe,
+      unsubscribe: mock(async () => true),
+      getSubscriptions: mock(async () => []),
+    } as any;
+
+    const result = await new MediaBindTool().execute(
+      { action: 'notify', notify_action: 'here', room_id: 'room-2' },
+      createMockCtx({ checkPermissions: mock(async () => false) }),
+    );
+    expect(result).toContain('now receive media notifications');
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe.mock.calls[0]?.[0]).toMatchObject({ chatRoomId: 'chat-1', roomVerified: true });
+  });
+
   test('notify remove requires an explicit room id instead of guessing a target', async () => {
     const unsubscribe = mock(async (..._args: unknown[]) => true);
     MediaService.bindingService = { unbind: mock(async () => false), getBindings: mock(async () => []) } as any;

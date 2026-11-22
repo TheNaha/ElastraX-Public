@@ -289,7 +289,12 @@ export class MediaBindTool extends BaseTool {
     const currentRoomKey = getCanonicalRoomKey(ctx);
     const requestedRoom = args.room_id?.trim();
     let foreignAuthorized = false;
-    const isForeignRoom = requestedRoom ? !isCurrentRoom(ctx, requestedRoom) : false;
+    // `notify_action: here` means "this chat", so a `room_id` that came along
+    // with it is ignored. It used to subscribe the *other* room while replying
+    // "notifications will be sent to this chat", and a non-owner passing a foreign
+    // room_id there was refused for an action that does not target that room.
+    const targetsAnotherRoom = notifyAction !== 'here' && Boolean(requestedRoom) && !isCurrentRoom(ctx, requestedRoom ?? '');
+    const isForeignRoom = targetsAnotherRoom;
 
     if ((notifyAction === 'add' || notifyAction === 'remove') && !requestedRoom) {
       return notifyAction === 'add'
@@ -297,13 +302,13 @@ export class MediaBindTool extends BaseTool {
         : t(ctx.language, 'media.notify_not_found');
     }
 
-    if (requestedRoom && isForeignRoom) {
-      const authorized = await authorizeNotificationDestination(ctx as NotificationDestinationContext, requestedRoom);
+    if (targetsAnotherRoom) {
+      const authorized = await authorizeNotificationDestination(ctx as NotificationDestinationContext, requestedRoom!);
       foreignAuthorized = authorized;
       if (!authorized) return t(ctx.language, 'media.foreign_room_not_allowed');
     }
 
-    const roomId = requestedRoom || currentRoom;
+    const roomId = notifyAction === 'here' ? currentRoom : (requestedRoom || currentRoom);
     switch (notifyAction) {
       case 'here':
       case 'add':

@@ -84,7 +84,7 @@ export class MediaSearchTool extends BaseTool {
             media_type: {
               type: 'string',
               enum: ['movie', 'tv', 'all'],
-              description: 'Filter by media type. Default: all.',
+              description: 'Filter by media type. Default: all. discover and recommend require movie or tv.',
             },
             media_id: {
               type: 'integer',
