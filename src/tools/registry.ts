@@ -253,20 +253,19 @@ function getToolMetadata(tool: BaseTool): ToolMetadata {
 }
 
 /**
- * The definition as it should be advertised to a model: `additionalProperties`
- * closed. `validateToolArguments` enforces this server-side regardless, so the
- * risk of skipping it is spurious "Additional properties are not allowed"
- * failures rather than an injection hole — but the model should never be told
- * that unknown keys are acceptable.
- */
-/**
  * Secured definitions, memoised per tool instance.
  *
- * `secureDefinition` used to run for every tool the caller could see, on every
- * inbound message, and `tool.definition` allocates a fresh nested JSON-schema
- * object each call. The shape cannot change after construction (a reload builds
- * new instances, which is a new WeakMap key), and no caller mutates the returned
- * object.
+ * The definition is advertised to a model with `additionalProperties` closed:
+ * `validateToolArguments` enforces this server-side regardless, so skipping it
+ * risks spurious "Additional properties are not allowed" failures rather than an
+ * injection hole — but the model should never be told that unknown keys are
+ * acceptable.
+ *
+ * Memoised because `secureDefinition` used to run for every tool the caller could
+ * see, on every inbound message, and `tool.definition` allocates a fresh nested
+ * JSON-schema object each call. The shape cannot change after construction (a
+ * reload builds new instances, which is a new WeakMap key), and no caller mutates
+ * the returned object.
  */
 const secureDefinitionCache = new WeakMap<BaseTool, ToolDefinition>();
 
