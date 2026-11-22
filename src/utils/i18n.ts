@@ -118,6 +118,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'media_search.pending': '⏳ Pending',
     'media_search.not_available': '❌ Not Available',
     'media_search.no_media_id': 'Please provide a media_id (TMDB ID) to get recommendations.',
+    'media_search.specify_type': 'Set media_type to "movie" or "tv" for this action.',
     'media_search.invalid_action': 'Available actions: search, trending, discover, recommend',
     'media_search.failed': '❌ Search failed: {msg}',
 
@@ -909,6 +910,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'media_search.pending': '⏳ Tertunda',
     'media_search.not_available': '❌ Tidak Tersedia',
     'media_search.no_media_id': 'Mohon berikan media_id (TMDB ID) untuk mendapatkan rekomendasi.',
+    'media_search.specify_type': 'Tetapkan media_type ke "movie" atau "tv" untuk aksi ini.',
     'media_search.invalid_action': 'Aksi yang tersedia: search, trending, discover, recommend',
     'media_search.failed': '❌ Pencarian gagal: {msg}',
 

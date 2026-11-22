@@ -166,6 +166,22 @@ describe('RoleTool', () => {
     expect(AuthService.setPrivilegeOverride).toHaveBeenCalledWith('premium', 'contextLimit', 50);
   });
 
+  test('action=setpriv rejects a blank value instead of writing 0', async () => {
+    // `Number('')` and `Number('   ')` are both 0 and pass `Number.isInteger`, so
+    // an empty value silently wrote an override of 0 (e.g. a rate limit of 0).
+    accessProfileSpy.mockResolvedValue({
+      roles: ['owner'],
+      privileges: { maxMessagesPerWindow: -1, rateLimitWindowSec: 60, contextLimit: 100, maxDownloadMb: -1 },
+    });
+    const ctx = createMockCtx({ resolveRoles: mock(async () => ['owner']) });
+    for (const value of ['', '   ']) {
+      const result = await tool.execute({ action: 'setpriv', role: 'premium', field: 'contextLimit', value }, ctx);
+      const text = typeof result === 'string' ? result : result.text;
+      expect(text).toContain('must be a number');
+    }
+    expect(AuthService.setPrivilegeOverride).not.toHaveBeenCalled();
+  });
+
   test('action=resetpriv with owner clears privilege overrides', async () => {
     accessProfileSpy.mockResolvedValue({
       roles: ['owner'],

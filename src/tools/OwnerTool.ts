@@ -95,7 +95,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
     };
   }
 
-  async execute(args: OwnerArgs, ctx: MessageContext): Promise<string> {
+  async execute(args: OwnerArgs, ctx: MessageContext, signal?: AbortSignal): Promise<string> {
     const { action, message } = args;
     const lang = ctx.language ?? 'en';
     const cmd = String(args.__command || '').toLowerCase();
@@ -108,7 +108,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
       // puts the user's text in `message`. Re-joining `action` into the body —
       // as this did — prefixed the literal word "broadcast" to every owner
       // broadcast, silently, on the exact path an earlier fix had just repaired.
-      return this.handleBroadcast(message || undefined, ctx, lang);
+      return this.handleBroadcast(message || undefined, ctx, lang, signal);
     }
     if ((cmd === 'leave' || cmd === 'botleave') && !['broadcast', 'system_info', 'pinout'].includes(String(action))) {
       return this.handleLeave(ctx, lang);
@@ -116,7 +116,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
 
     switch (action) {
       case 'broadcast':
-        return this.handleBroadcast(message, ctx, lang);
+        return this.handleBroadcast(message, ctx, lang, signal);
       case 'leave':
         return this.handleLeave(ctx, lang);
       case 'pinout':
@@ -128,14 +128,20 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
     }
   }
 
-    private async handleBroadcast(message: string | undefined, ctx: MessageContext, lang: string): Promise<string> {
+    private async handleBroadcast(message: string | undefined, ctx: MessageContext, lang: string, signal?: AbortSignal): Promise<string> {
     if (!message?.trim()) {
       return t(lang, 'owner.broadcast_no_message');
     }
 
-    // Full rows are selected so the canonical `room_key` column is read when it
-    // exists; delivery still uses the raw provider room id below.
-    const rooms = db.select().from(chatRooms).where(eq(chatRooms.platform, ctx.platform)).all();
+    // Projected columns: the only fields the loop needs are the identity and the
+    // language. Selecting whole rows also read every room's `systemPrompt` (up to
+    // 20 000 chars), i.e. tens of MB on a large deployment for data that was
+    // immediately discarded.
+    const rooms = db.select({
+      id: chatRooms.id,
+      roomKey: chatRooms.roomKey,
+      language: chatRooms.language,
+    }).from(chatRooms).where(eq(chatRooms.platform, ctx.platform)).all();
 
     if (rooms.length === 0) {
       return t(lang, 'owner.broadcast_no_rooms');
@@ -148,6 +154,16 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
     log.info({ roomCount: rooms.length, platform: ctx.platform }, 'Broadcast initiated');
 
     for (const room of rooms) {
+      // The agent bounds every tool call with `AI_TOOL_TIMEOUT_MS` (30 s by
+      // default) and that timeout only rejects the *caller*: it does not stop
+      // this loop. A broadcast to enough rooms outlived the tool call, so the user
+      // was told it failed while messages kept going out with no way to cancel.
+      // Honour the signal the agent hands every tool instead (its own timeout,
+      // the turn's abort, or a shutdown).
+      if (signal?.aborted) {
+        log.warn({ sent, failed, skipped, remaining: rooms.length - sent - failed - skipped }, 'Broadcast aborted by the caller');
+        break;
+      }
       // Never broadcast into the room the command came from. The comparison is
       // canonical so a stored room key and a raw chat id both match.
       if (isSameRoom(ctx.platform, room.roomKey ?? room.id, ctx.chatId)) {

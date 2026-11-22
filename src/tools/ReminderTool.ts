@@ -195,8 +195,33 @@ function formatTime(date: Date): string {
   });
 }
 
-export class ReminderTool extends BaseTool<ReminderArgs> {
-  readonly name = 'reminder';
+/**
+ * Pick the reminder a `cancel` argument refers to.
+ *
+ * The list prints a 1-based position and a stable `(#id)`. The two used to be
+ * indistinguishable: the leading `#` was stripped and an id match then won over
+ * the position, so `/remind cancel 1` on a list whose first row had id 5 (and
+ * whose second row had id 1) deleted the *second* reminder while confirming
+ * "cancelled 1". An explicit `#<id>` selects the id; a bare number selects the
+ * position, falling back to an id when the number is past the end of the list
+ * (so a copied id without its marker still works).
+ */
+export function pickReminderToCancel<T extends { id: number }>(
+  active: readonly T[],
+  rawNumber: unknown,
+): { reminder: T; n: number } | undefined {
+  const raw = String(rawNumber ?? '').trim();
+  const wantsId = raw.startsWith('#');
+  const normalized = raw.replace(/^#/, '').trim();
+  if (!/^\d+$/.test(normalized)) return undefined;
+  const n = Number(normalized);
+  if (!Number.isSafeInteger(n) || n < 1) return undefined;
+  const byPosition = !wantsId && n <= active.length ? active[n - 1] : undefined;
+  const target = byPosition ?? active.find(r => r.id === n);
+  return target ? { reminder: target, n } : undefined;
+}
+
+export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'reminder';
   readonly description = 'Set, list, or cancel reminders. Supports natural time parsing and recurring schedules.';
   readonly aliases = ['remind', 'reminder'];
   readonly category = 'utility';
@@ -313,12 +338,6 @@ export class ReminderTool extends BaseTool<ReminderArgs> {
 
     // ── CANCEL ─────────────────────────────────────────────────────────────────
     if (action === 'cancel') {
-      // Accept either the list position or the stable reminder id shown as "(#<id>)".
-      const normalizedNumber = String(number || '').replace(/^#/, '').trim();
-      if (!/^\d+$/.test(normalizedNumber)) return t(lang, 'reminder.cancel_invalid');
-      const n = Number(normalizedNumber);
-      if (!Number.isSafeInteger(n) || n < 1) return t(lang, 'reminder.cancel_invalid');
-
       const active = collectRows(
         db.select()
           .from(reminders)
@@ -332,10 +351,9 @@ export class ReminderTool extends BaseTool<ReminderArgs> {
         MAX_ACTIVE_REMINDERS,
       ) as ActiveReminder[];
 
-      // Exact id match wins (stable across list changes); fall back to position.
-      const target = active.find(r => r.id === n)
-        ?? (n <= active.length ? active[n - 1] : undefined);
-      if (!target) return t(lang, 'reminder.cancel_invalid');
+      const selection = pickReminderToCancel(active, number);
+      if (!selection) return t(lang, 'reminder.cancel_invalid');
+      const { reminder: target, n } = selection;
 
       db.delete(reminders).where(eq(reminders.id, target.id)).run();
       // Drop the scheduler's in-memory retry counter for this row; otherwise a

@@ -5,6 +5,7 @@
  */
 
 import type { MessageContext } from '../core/MessageContext';
+import type { ToolAccessContext } from '../tools/access';
 import { ServiceBindingService } from './ServiceBindingService';
 
 /** True when a stored binding belongs to a different platform than the message. */
@@ -43,4 +44,40 @@ export async function resolveSenderHasBinding(
  * the context exposes no permission check function. */
 export async function hasPermission(ctx: MessageContext, required: string): Promise<boolean> {
   return typeof ctx.checkPermissions !== 'function' || (await ctx.checkPermissions(required));
+}
+
+/**
+ * Build the access context every visibility surface filters with.
+ *
+ * `MenuTool` and `FindToolsTool` each carried a byte-for-byte copy of this, and
+ * both had separately to grow the `hasBinding` fallback after the same bug
+ * ("an unbound user was shown media tools"). One helper keeps them in step.
+ *
+ * `/menu` and `/find_tools` run on the slash path, which resolves tools before
+ * the agent computes the binding flag, so a missing `ctx.hasBinding` is filled by
+ * a lookup — paid only when one of `tools` is actually binding-gated.
+ */
+export async function buildToolAccessContext(
+  ctx: MessageContext,
+  tools: Iterable<{ requiresBinding: boolean }>,
+): Promise<ToolAccessContext> {
+  const roles = typeof ctx.resolveRoles === 'function' ? await ctx.resolveRoles() : [];
+  let hasBinding = ctx.hasBinding;
+  if (hasBinding === undefined) {
+    let bindingGated = false;
+    for (const tool of tools) {
+      if (tool.requiresBinding) {
+        bindingGated = true;
+        break;
+      }
+    }
+    hasBinding = bindingGated ? await resolveSenderHasBinding(ctx.senderId, ctx.platform) : undefined;
+  }
+  return {
+    roles,
+    isGroup: ctx.isGroup,
+    isOwner: roles.includes('owner'),
+    platform: ctx.platform,
+    hasBinding,
+  };
 }

@@ -152,6 +152,12 @@ export class MediaSearchTool extends BaseTool {
         }
 
         case 'discover': {
+          // `media_type` defaults to `all`, and `all` fell into the movies branch,
+          // so the documented default silently excluded TV. Discover and recommend
+          // need a concrete type, so ask for one instead of guessing.
+          if (mediaType !== 'movie' && mediaType !== 'tv') {
+            return t(lang, 'media_search.specify_type');
+          }
           const results = mediaType === 'tv'
             ? await seerr.discoverTv(page)
             : await seerr.discoverMovies(page);
@@ -165,7 +171,10 @@ export class MediaSearchTool extends BaseTool {
 
         case 'recommend': {
           if (!args.media_id) return t(lang, 'media_search.no_media_id');
-          const mt = mediaType === 'tv' ? 'tv' : 'movie';
+          if (mediaType !== 'movie' && mediaType !== 'tv') {
+            return t(lang, 'media_search.specify_type');
+          }
+          const mt = mediaType;
           const results = mt === 'tv'
             ? await seerr.getTvRecommendations(args.media_id, page)
             : await seerr.getMovieRecommendations(args.media_id, page);

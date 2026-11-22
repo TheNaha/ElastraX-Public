@@ -104,6 +104,13 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
         }
         case 'remove': {
           const documentId = typeof args.document_id === 'string' ? args.document_id.trim() : '';
+          // An *omitted* `document_id` means "clear the whole room knowledge base"
+          // and stays that way. A present-but-blank id used to collapse into the
+          // same branch, so a model that emitted `""` for "remove that one" wiped
+          // every indexed document with no confirmation. Refuse it instead.
+          if (typeof args.document_id === 'string' && documentId === '') {
+            return t(ctx.language, 'kb.usage');
+          }
           const removed = await removeRoomDocument(ctx.roomKey, documentId || undefined);
           log.info({ chatId: ctx.chatId, documentId: documentId || '(all)', removed }, 'Removed room knowledge');
           return documentId

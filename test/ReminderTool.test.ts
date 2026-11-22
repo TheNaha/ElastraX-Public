@@ -2,7 +2,7 @@ import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { db } from '../src/db';
 import { reminders, chatRooms } from '../src/db/schema';
 import { eq } from 'drizzle-orm';
-import { ReminderTool, parseRelativeTime } from '../src/tools/ReminderTool';
+import { ReminderTool, parseRelativeTime, pickReminderToCancel } from '../src/tools/ReminderTool';
 import { MessageContext } from '../src/core/MessageContext';
 
 const TEST_CHAT_ROOM_ID = 'reminder-chat-1';
@@ -271,6 +271,67 @@ describe('ReminderTool', () => {
     const ctx = createMockCtx();
     const result = await tool.execute({ action: 'cancel', number: '0' }, ctx);
     expect(result).toContain('Invalid reminder number');
+  });
+
+  /**
+   * The list prints both a 1-based position and a stable `(#id)`. `#` used to be
+   * stripped before parsing and an id match then won over the position, so a bare
+   * "1" could delete a different row than the first one shown.
+   */
+  test('pickReminderToCancel: bare number is a position, #<n> is an id', () => {
+    const rows = [{ id: 9 }, { id: 1 }];
+    expect(pickReminderToCancel(rows, '1')?.reminder.id).toBe(9);
+    expect(pickReminderToCancel(rows, '2')?.reminder.id).toBe(1);
+    expect(pickReminderToCancel(rows, '#1')?.reminder.id).toBe(1);
+    expect(pickReminderToCancel(rows, '#9')?.reminder.id).toBe(9);
+    // Past the end of the list, a bare number may still be a copied id.
+    expect(pickReminderToCancel(rows, '9')?.reminder.id).toBe(9);
+    expect(pickReminderToCancel(rows, '0')).toBeUndefined();
+    expect(pickReminderToCancel(rows, 'abc')).toBeUndefined();
+    expect(pickReminderToCancel([], '1')).toBeUndefined();
+  });
+
+  test('action=cancel with a bare number cancels the first row by time', async () => {
+    await db.insert(reminders).values({
+      chatRoomId: TEST_CHAT_ROOM_ID,
+      platform: 'whatsapp',
+      roomKey: TEST_ROOM_KEY,
+      senderId: 'user-1',
+      senderName: 'User',
+      message: 'first by time',
+      remindAt: new Date(Date.now() + 30 * 60 * 1000),
+      isSent: false,
+      language: 'en',
+      recurrence: null,
+      created_at: new Date(),
+    });
+    await db.insert(reminders).values({
+      chatRoomId: TEST_CHAT_ROOM_ID,
+      platform: 'whatsapp',
+      roomKey: TEST_ROOM_KEY,
+      senderId: 'user-1',
+      senderName: 'User',
+      message: 'second by time',
+      remindAt: new Date(Date.now() + 60 * 60 * 1000),
+      isSent: false,
+      language: 'en',
+      recurrence: null,
+      created_at: new Date(),
+    });
+
+    const ctx = createMockCtx();
+    const rows = await db.select().from(reminders).where(eq(reminders.roomKey, TEST_ROOM_KEY));
+    const firstByTime = rows[0]!;
+    const secondByTime = rows[1]!;
+
+    await tool.execute({ action: 'cancel', number: '1' }, ctx);
+    const remaining = await db.select().from(reminders).where(eq(reminders.roomKey, TEST_ROOM_KEY));
+    expect(remaining.map(row => row.id)).toEqual([secondByTime.id]);
+    expect(remaining.map(row => row.id)).not.toContain(firstByTime.id);
+
+    // `#<id>` is the explicit id, regardless of position.
+    await tool.execute({ action: 'cancel', number: `#${secondByTime.id}` }, ctx);
+    expect(await db.select().from(reminders).where(eq(reminders.roomKey, TEST_ROOM_KEY))).toHaveLength(0);
   });
 
   test('action=set with recurrence parameter inserts with recurrence', async () => {

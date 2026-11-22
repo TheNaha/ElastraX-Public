@@ -431,7 +431,13 @@ export class ParameterValidator {
 
     const tokens = parseCommandString(argsStr);
     const inferred = commandAction(tool.name, normalizedCommand);
-    const actionProperty = keys.length > 0 ? properties[keys[0]] : undefined;
+    // Resolve the action discriminator by name, not by declaration order. Every
+    // core tool happens to declare `action` first, so `keys[0]` worked, but
+    // nothing enforces that for a plugin: one that declared `{ query, action }`
+    // had its action enum read from `query`, so its actions were never recognised
+    // by the slash parser and `parseActionSpecific` never ran.
+    const actionKey = properties.action ? 'action' : keys[0];
+    const actionProperty = actionKey ? properties[actionKey] : undefined;
     const actionValues = actionProperty?.enum?.map((value) => String(value).toLowerCase()) ?? [];
     let effectiveInferred = inferred;
     // `mem` is an alias of the memory *tool*, not an action: the action is the

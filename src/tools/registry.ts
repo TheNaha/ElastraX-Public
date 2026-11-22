@@ -197,7 +197,8 @@ function checkToolAdmission(tool: BaseTool, context: ToolAccessContext & { userI
   return { allowed: true, cost, remaining: Math.max(0, limit - state.cost) };
 }
 
-startRateWindowCleanup();
+// The cleanup timer is started once at module load (line ~93); a second call here
+// was a no-op guarded by `if (rateWindowCleanupTimer) return`.
 
 export function resetToolRateLimits(): void {
   rateWindows.clear();
@@ -258,9 +259,22 @@ function getToolMetadata(tool: BaseTool): ToolMetadata {
  * failures rather than an injection hole — but the model should never be told
  * that unknown keys are acceptable.
  */
+/**
+ * Secured definitions, memoised per tool instance.
+ *
+ * `secureDefinition` used to run for every tool the caller could see, on every
+ * inbound message, and `tool.definition` allocates a fresh nested JSON-schema
+ * object each call. The shape cannot change after construction (a reload builds
+ * new instances, which is a new WeakMap key), and no caller mutates the returned
+ * object.
+ */
+const secureDefinitionCache = new WeakMap<BaseTool, ToolDefinition>();
+
 export function secureDefinition(tool: BaseTool): ToolDefinition {
+  const cached = secureDefinitionCache.get(tool);
+  if (cached) return cached;
   const definition = tool.definition;
-  return {
+  const secured: ToolDefinition = {
     ...definition,
     function: {
       ...definition.function,
@@ -270,6 +284,8 @@ export function secureDefinition(tool: BaseTool): ToolDefinition {
       },
     },
   };
+  secureDefinitionCache.set(tool, secured);
+  return secured;
 }
 
 export function getToolCatalog(context?: ToolAccessContext): ToolCatalogEntry[] {

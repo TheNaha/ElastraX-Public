@@ -224,16 +224,24 @@ export class RoleTool extends BaseTool {
         return t(lang, 'role.list_empty', { scope: scopeLabel });
       }
 
+      // Resolved concurrently. `resolveUserTag` hits the identity tables with no
+      // cache, and the loop awaited it twice per row, so a group with 100 role
+      // assignments made up to ~600 sequential queries inside one `/role list`.
+      const resolved = await Promise.all(visibleRoles.map(async r => {
+        const [userRes, byRes] = await Promise.all([
+          resolveUserTag(r.userId),
+          resolveUserTag(r.grantedBy ?? 'unknown'),
+        ]);
+        return { role: r.role, userRes, byRes };
+      }));
+
       const mentions: string[] = [];
       const itemLines: string[] = [];
 
-      for (let i = 0; i < visibleRoles.length; i++) {
-        const r = visibleRoles[i];
-        const userRes = await resolveUserTag(r.userId);
-        const byRes = await resolveUserTag(r.grantedBy ?? 'unknown');
+      for (const { role: roleName, userRes, byRes } of resolved) {
         if (userRes.mentionJid) mentions.push(userRes.mentionJid);
         if (byRes.mentionJid) mentions.push(byRes.mentionJid);
-        itemLines.push(` • *\`${r.role}\`* — ${userRes.tag} (by ${byRes.tag})`);
+        itemLines.push(` • *\`${roleName}\`* — ${userRes.tag} (by ${byRes.tag})`);
       }
 
       const text = t(lang, 'role.list', { scope: scopeLabel, items: itemLines.join('\n\n') });
@@ -267,6 +275,14 @@ export class RoleTool extends BaseTool {
       if (!role) return t(lang, 'role.setpriv_no_role');
       if (!isPrivilegeField(field)) {
         return t(lang, 'role.setpriv_invalid_field', { fields: PRIVILEGE_FIELDS.join(', ') });
+      }
+      // `Number('')` and `Number('   ')` are both 0 and both pass
+      // `Number.isInteger`, so a blank value silently wrote an override of 0
+      // (e.g. `maxMessagesPerWindow = 0`, which blocks the role entirely) instead
+      // of being rejected. The schema allows an empty string, so this is reachable
+      // from both the model and `/perm setpriv role field ""`.
+      if (value !== null && typeof value !== 'number' && String(value).trim() === '') {
+        return t(lang, 'role.setpriv_invalid_value');
       }
       const numericValue = value === 'null' || value === undefined ? null : Number(value);
       const numValue = numericValue === null || Number.isInteger(numericValue) ? numericValue : NaN;

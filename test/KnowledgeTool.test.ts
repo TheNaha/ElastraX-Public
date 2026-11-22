@@ -95,6 +95,26 @@ describe('KnowledgeTool', () => {
     expect(result).toContain('admin');
   });
 
+  /**
+   * An *omitted* `document_id` means "clear the whole knowledge base" and stays
+   * that way, but a present-but-blank id used to collapse into the same branch —
+   * a model that emitted `""` for "remove that one" wiped every document.
+   */
+  test('remove with a blank document_id refuses instead of clearing everything', async () => {
+    const tool = new KnowledgeTool();
+    const ctx = createMockCtx({
+      roomKey: 'room:whatsapp:chat-1',
+      isGroup: true,
+      checkPermissions: mock(async () => true),
+    });
+    for (const documentId of ['', '   ']) {
+      const result = await tool.execute({ action: 'remove', document_id: documentId }, ctx);
+      expect(result).toBeString();
+      expect(result).toContain('Use action index');
+      expect(result).not.toContain('Cleared');
+    }
+  });
+
   // `/kb remove <id>` used to bind the id to `query` and leave `document_id`
   // undefined, and `removeRoomDocument(roomKey, undefined)` deletes every chunk
   // in the room. This is the most destructive slash-command bug in the tool.

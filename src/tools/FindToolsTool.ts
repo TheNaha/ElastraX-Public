@@ -14,7 +14,7 @@ import { MessageContext } from '../core/MessageContext';
 import { ToolSearchIndex } from '../agent/ToolSearchIndex';
 import { isToolAccessible } from './access';
 import { t } from '../utils/i18n';
-import { resolveSenderHasBinding } from '../utils/toolAccess';
+import { buildToolAccessContext } from '../utils/toolAccess';
 
 interface FindToolsArgs extends ToolArgs {
   query: string;
@@ -72,17 +72,7 @@ export class FindToolsTool extends BaseTool<FindToolsArgs> {
     }
 
     const candidates = searchIndex.search(query, 1000);
-    const roles = typeof ctx.resolveRoles === 'function' ? await ctx.resolveRoles() : [];
-    const hasBinding = ctx.hasBinding ?? (candidates.some(candidate => candidate.tool.requiresBinding)
-      ? await resolveSenderHasBinding(ctx.senderId, ctx.platform)
-      : undefined);
-    const accessContext = {
-      roles,
-      isGroup: ctx.isGroup,
-      isOwner: roles.includes('owner'),
-      platform: ctx.platform,
-      hasBinding,
-    };
+    const accessContext = await buildToolAccessContext(ctx, candidates.map(candidate => candidate.tool));
     const results = [];
     for (const candidate of candidates) {
       const tool = candidate.tool;
