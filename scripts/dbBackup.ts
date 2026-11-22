@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { resolveDatabasePath } from '../src/config/database';
+import { resolveDatabasePath, getProjectRoot } from '../src/config/database';
 import { backupDatabase, restoreDatabase } from '../src/db/backup';
 import { createDatabase, ensureDatabaseSchema } from '../src/db';
 import {
@@ -17,11 +17,23 @@ function integerEnv(name: string, fallback: number): number {
   return Number.isSafeInteger(value) && value > 0 ? value : fallback;
 }
 
+/**
+ * Resolve an operator-supplied path the way `ELASTRAX_DB_PATH` is resolved:
+ * relative to the project root, not the shell's cwd.
+ *
+ * `resolve()` made `DB_RESTORE_PATH=data/bot.db` write outside the deployment
+ * when the command ran from another directory, and a relative `BACKUP_DIR`
+ * scattered snapshots per cwd (each with its own `BACKUP_KEEP` set).
+ */
+function resolveUserPath(value: string): string {
+  return isAbsolute(value) ? value : resolve(getProjectRoot(), value);
+}
+
 export async function runBackup(): Promise<number> {
   const databasePath = resolveDatabasePath();
   const configuredBackupDir = process.env.BACKUP_DIR?.trim();
   const backupDir = configuredBackupDir
-    ? isAbsolute(configuredBackupDir) ? configuredBackupDir : resolve(configuredBackupDir)
+    ? resolveUserPath(configuredBackupDir)
     : resolve(dirname(databasePath), 'backups');
   const result = await backupDatabase({
     dbPath: databasePath,
@@ -85,11 +97,16 @@ export async function runRestore(): Promise<number> {
     console.error('[db:restore] Destination must be a different, new file');
     return 2;
   }
+  // Resolved against the project root, like `ELASTRAX_DB_PATH`
+  // (`resolveDatabasePath`). Resolving against `cwd` meant running `db:restore`
+  // from another directory wrote the database outside the deployment.
+  const sourcePath = resolveUserPath(backupPath);
+  const destinationPath = resolveUserPath(destination);
   const migrationsFolder = getMigrationsFolder();
   const maxSchemaVersion = readMigrationJournal(migrationsFolder).at(-1)?.when;
   const result = await restoreDatabase({
-    backupPath: resolve(backupPath),
-    destination: resolve(destination),
+    backupPath: sourcePath,
+    destination: destinationPath,
     // A snapshot from an older release is the normal rollback case: validate it
     // structurally here, then migrate the copy forward below. Only a *newer*
     // schema than this build understands is refused.
@@ -102,7 +119,7 @@ export async function runRestore(): Promise<number> {
   }
   // Bring the restored copy up to the current schema, exactly as boot would, so
   // the file is usable as-is and the contract is verified afterwards.
-  const handle = createDatabase({ path: resolve(destination) });
+  const handle = createDatabase({ path: destinationPath });
   try {
     // `VACUUM INTO` copies the source's `database_leases` row, whose runtime
     // lease may still be inside its TTL when the snapshot was taken from a live

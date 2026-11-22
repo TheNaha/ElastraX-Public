@@ -31,7 +31,16 @@ env:
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # A `workflow_run` job executes with this repository's token and secrets but
+    # checks out `head_sha` from the triggering run. Only runs whose head
+    # repository is this repository may be built: otherwise a pull request whose
+    # head branch is named `main` satisfies `branches: [main]` (which matches the
+    # *head* branch for `workflow_run`) and gets untrusted code built and pushed
+    # with `packages: write`.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

@@ -35,11 +35,35 @@ interface Options {
 }
 
 function parseOptions(argv: string[]): Options {
+  const usage = 'Usage: bun run db:room-keys [--json] [--limit N] [--record-conflicts]';
   const limitIndex = argv.indexOf('--limit');
-  const parsedLimit = limitIndex >= 0 ? Number(argv[limitIndex + 1]) : Number.NaN;
+  let limit = 20;
+  if (limitIndex >= 0) {
+    const rawLimit = argv[limitIndex + 1];
+    const parsedLimit = rawLimit === undefined ? Number.NaN : Number(rawLimit);
+    // A typo used to fall back to 20 silently and exit 0, so an operator
+    // auditing collisions saw "… more (raise --limit to see them)" on a report
+    // that had already reported success.
+    if (!Number.isSafeInteger(parsedLimit) || parsedLimit <= 0) {
+      console.error(`Invalid --limit value: ${rawLimit ?? '(missing)'}. Expected a positive integer.\n${usage}`);
+      process.exit(2);
+    }
+    limit = parsedLimit;
+  }
+  const known = new Set(['--json', '--limit', '--record-conflicts']);
+  for (let index = 0; index < argv.length; index++) {
+    if (argv[index] === '--limit') {
+      index++; // its value was handled above
+      continue;
+    }
+    if (!known.has(argv[index]!)) {
+      console.error(`Unknown argument: ${argv[index]}\n${usage}`);
+      process.exit(2);
+    }
+  }
   return {
     json: argv.includes('--json'),
-    limit: Number.isSafeInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : 20,
+    limit,
     recordConflicts: argv.includes('--record-conflicts'),
   };
 }

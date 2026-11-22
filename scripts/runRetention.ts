@@ -1,7 +1,33 @@
 import { existsSync } from 'node:fs';
 import { resolveDatabasePath } from '../src/config/database';
 
-const apply = process.argv.includes('--apply');
+/**
+ * Parse the command line.
+ *
+ * Unknown flags used to be ignored, so `bun run db:retention --aply` printed a
+ * dry-run report and exited 0: a cron job that believed it pruned never pruned
+ * and never reported a problem.
+ */
+function parseArgs(argv: string[]): { apply: boolean } {
+  const usage = 'Usage: bun run db:retention [--apply] [--dry-run]';
+  let apply = false;
+  for (const arg of argv) {
+    if (arg === '--apply') {
+      apply = true;
+    } else if (arg === '--dry-run') {
+      apply = false;
+    } else if (arg === '--help' || arg === '-h') {
+      console.log(usage);
+      process.exit(0);
+    } else {
+      console.error(`Unknown argument: ${arg}\n${usage}`);
+      process.exit(2);
+    }
+  }
+  return { apply };
+}
+
+const { apply } = parseArgs(process.argv.slice(2));
 
 /**
  * Refuse to touch a database that is not the bot's.

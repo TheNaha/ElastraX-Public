@@ -457,11 +457,18 @@ export function getRoomKeyStats(sqlite: Database = defaultDatabase()): RoomKeySt
   const coverage = COVERAGE_TARGETS
     .filter(target => hasColumn(sqlite, target.table, target.column))
     .map(target => {
-      const total = count(sqlite, `SELECT count(*) AS count FROM \`${target.table}\``);
-      const withRoomKey = count(
-        sqlite,
-        `SELECT count(*) AS count FROM \`${target.table}\` WHERE \`${target.column}\` IS NOT NULL AND \`${target.column}\` <> ''`,
-      );
+      // One statement per table instead of two full scans. This runs on the
+      // dashboard request path, on the same event loop that serves messages, and
+      // two of the targets are the message tables.
+      const row = sqlite
+        .query<{ total: number; withRoomKey: number }, []>(
+          `SELECT count(*) AS total,
+                  sum(CASE WHEN \`${target.column}\` IS NOT NULL AND \`${target.column}\` <> '' THEN 1 ELSE 0 END) AS withRoomKey
+             FROM \`${target.table}\``,
+        )
+        .get();
+      const total = Number(row?.total ?? 0);
+      const withRoomKey = Number(row?.withRoomKey ?? 0);
       return {
         table: target.table,
         column: target.column,
