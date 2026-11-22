@@ -231,6 +231,7 @@ export class AppRuntime {
   private mediaCleanupPromise: Promise<void> | null = null;
   private retentionPromise: Promise<void> | null = null;
   private startupCoveragePromise: Promise<void> | null = null;
+  private flowPrunePromise: Promise<void> | null = null;
   private activeProviders: BotProvider[] = [];
   /** Platforms whose outbound lanes are registered (avoids double registration). */
   private readonly senderPlatforms = new Set<string>();
@@ -249,6 +250,18 @@ export class AppRuntime {
    * running instead of starting a second one.
    */
   private stopPromise: Promise<void> | null = null;
+
+  /**
+   * The in-flight `start()`, if any.
+   *
+   * `started` is only set near the end of `start()`, after providers have
+   * connected, so two overlapping calls both passed the guard: the queue was
+   * resumed twice, flows registered twice, providers connected twice, and the
+   * first set of background timers was overwritten in its fields and became
+   * unreachable — `stopBackgroundTasks` could never clear it. Every caller now
+   * shares one start.
+   */
+  private startPromise: Promise<void> | null = null;
 
   /**
    * Persistent "has been shut down at least once" flag. `stop()` is idempotent:
@@ -299,6 +312,18 @@ export class AppRuntime {
 
   async start(): Promise<void> {
     if (this.started) return;
+    if (this.startPromise) return this.startPromise;
+    this.startPromise = (async () => {
+      try {
+        await this.startInternal();
+      } finally {
+        this.startPromise = null;
+      }
+    })();
+    return this.startPromise;
+  }
+
+  private async startInternal(): Promise<void> {
     // A restart that begins while a teardown is still running would re-arm the
     // queue and re-register hooks that the running teardown then stops (and it
     // would leave `started` true over a dead runtime). Wait for it first.
@@ -393,7 +418,17 @@ export class AppRuntime {
             logger.warn({ chatId: ctx.chatId, platform: ctx.platform, inboxId: admission.id }, 'Inbox completion was not owned by this worker');
           }
         } catch (error) {
-          InboxService.fail(admission.id, this.inboxOwner, error);
+          const verdict = InboxService.fail(admission.id, this.inboxOwner, error);
+          if (verdict === 'not_owned') {
+            // The claim lease had already expired and a recovery scan returned the
+            // row to `received`. `fail()` then writes nothing — no `last_error`, no
+            // attempt — so without this line the turn's real error disappears
+            // entirely. The outbox warns in the same situation.
+            logger.warn(
+              { chatId: ctx.chatId, platform: ctx.platform, inboxId: admission.id, err: error },
+              'Inbox failure could not be recorded: the row is no longer owned by this worker',
+            );
+          }
           throw error;
         }
       };
@@ -589,33 +624,43 @@ export class AppRuntime {
       provider.onMessage?.(async () => {});
     }
     this.senderPlatforms.clear();
-    try {
-      await this.stopBackgroundTasks();
-      this.digestService.stop();
-      this.scheduler.stop();
-      await this.webhookServer.stop();
-      this.healthMon.stop();
-      if (this.messageQueue.closeAndDrain) {
-        await this.messageQueue.closeAndDrain();
-      } else {
-        this.messageQueue.stop();
+    // Each step is isolated. A single `try` around the whole ordered sequence
+    // meant a throw from the queue drain or the outbox drain skipped provider
+    // shutdown entirely (sockets left open) and then `stop()`'s `finally` marked
+    // the runtime stopped, so a retry was a no-op and the leak lasted until the
+    // process exited.
+    await this.runTeardownStep('background tasks', () => this.stopBackgroundTasks());
+    await this.runTeardownStep('digest service', () => this.digestService.stop());
+    await this.runTeardownStep('scheduler', () => this.scheduler.stop());
+    await this.runTeardownStep('webhook server', () => this.webhookServer.stop());
+    await this.runTeardownStep('health monitor', () => this.healthMon.stop());
+    await this.runTeardownStep('message queue', () => (
+      this.messageQueue.closeAndDrain
+        ? this.messageQueue.closeAndDrain()
+        : this.messageQueue.stop()
+    ));
+    await this.runTeardownStep('outbox drain', () => this.drainOutbox());
+    await this.runTeardownStep('providers', () => Promise.allSettled(this.providers.map(async provider => {
+      try {
+        await Promise.race([
+          provider.stop(),
+          new Promise<void>((_, reject) => {
+            const timer = setTimeout(() => reject(new Error(`Provider ${provider.name} stop timed out`)), 10_000);
+            timer.unref?.();
+          }),
+        ]);
+      } catch (error) {
+        logger.error({ err: error, provider: provider.name }, 'Provider stop failed during teardown');
       }
-      await this.drainOutbox();
-      await Promise.allSettled(this.providers.map(async provider => {
-        try {
-          await Promise.race([
-            provider.stop(),
-            new Promise<void>((_, reject) => {
-              const timer = setTimeout(() => reject(new Error(`Provider ${provider.name} stop timed out`)), 10_000);
-              timer.unref?.();
-            }),
-          ]);
-        } catch (error) {
-          logger.error({ err: error, provider: provider.name }, 'Provider stop failed during teardown');
-        }
-      }));
+    })));
+  }
+
+  /** Run one teardown step, logging (never propagating) its failure. */
+  private async runTeardownStep(label: string, step: () => unknown | Promise<unknown>): Promise<void> {
+    try {
+      await step();
     } catch (error) {
-      logger.error({ err: error }, 'Runtime teardown failed');
+      logger.error({ err: error, step: label }, 'Runtime teardown step failed');
     }
   }
 
@@ -948,11 +993,16 @@ export class AppRuntime {
     this.inboxRecoveryTimer.unref?.();
 
     // Prune expired flow sessions so abandoned wizard state doesn't accumulate.
+    // Tracked like every sibling task: an untracked prune kept issuing statements
+    // after `stopBackgroundTasks` resolved, i.e. while bootstrap was closing the
+    // database.
     this.flowSessionTtlTimer = this.timers.setInterval(() => {
+      if (this.flowPrunePromise) return;
       try {
-        void FlowHandler.pruneAllExpired().catch((error: unknown) =>
-          logger.warn({ err: error }, '[FlowHandler] TTL prune failed'),
-        );
+        this.flowPrunePromise = FlowHandler.pruneAllExpired()
+          .then(() => undefined)
+          .catch((error: unknown) => logger.warn({ err: error }, '[FlowHandler] TTL prune failed'))
+          .finally(() => { this.flowPrunePromise = null; });
       } catch (error) {
         logger.warn({ err: error }, '[FlowHandler] TTL prune scheduler failed');
       }
@@ -1084,6 +1134,7 @@ export class AppRuntime {
     if (this.retentionPromise) await this.retentionPromise;
     if (this.mediaCleanupPromise) await this.mediaCleanupPromise;
     if (this.startupCoveragePromise) await this.startupCoveragePromise;
+    if (this.flowPrunePromise) await this.flowPrunePromise;
   }
 
   private _clearTimer<T extends ReturnType<typeof globalThis.setInterval> | null>(

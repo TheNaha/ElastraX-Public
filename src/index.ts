@@ -47,7 +47,12 @@ export async function bootstrap(env: NodeJS.ProcessEnv = process.env): Promise<B
     shuttingDown = true;
     shutdownPromise = (async () => {
       log.info({ reason }, 'Shutdown requested');
-      removeSignalHandlers();
+      // Signal handlers stay registered for the whole teardown. Removing them
+      // here meant a second SIGTERM (a retried `docker compose down`, or an
+      // orchestrator escalation shorter than the ~40 s teardown) took the default
+      // disposition: no `forceExit`, no child-process reaping, DB writes cut off
+      // mid-flight. They are removed in the `finally` below, right before
+      // `forceExit`, which is the last thing that needs them.
       try {
         await runtime?.stop();
       } catch (err) {
@@ -63,6 +68,7 @@ export async function bootstrap(env: NodeJS.ProcessEnv = process.env): Promise<B
           log.error({ err, reason }, 'Database shutdown failed');
         }
       }
+      removeSignalHandlers();
     })();
     return shutdownPromise;
   };
