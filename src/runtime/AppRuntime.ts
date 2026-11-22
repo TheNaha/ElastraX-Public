@@ -621,8 +621,6 @@ export class AppRuntime {
     this.scheduler.registerTaskRunner?.(null);
 
     for (const provider of this.providers) {
-      this.scheduler.unregisterSender?.(provider.name);
-      this.digestService.unregisterSender?.(provider.name);
       provider.onMessage?.(async () => {});
     }
     this.senderPlatforms.clear();
@@ -632,15 +630,22 @@ export class AppRuntime {
     // the runtime stopped, so a retry was a no-op and the leak lasted until the
     // process exited.
     await this.runTeardownStep('background tasks', () => this.stopBackgroundTasks());
-    // Drain the schedulers before anything closes the database: `stop()` alone
-    // returned while a reminder/digest pass was still writing. Bounded, because a
-    // long agent task can legitimately run for minutes.
+    // Drain the schedulers before their senders are unregistered and before
+    // anything closes the database: `stop()` alone returned while a reminder or
+    // digest pass was still writing, and a pass that reached `deliver` after the
+    // senders were gone threw "no sender registered" and was charged to that
+    // room's digest marker budget. Bounded, because a long agent task can
+    // legitimately run for minutes.
     await this.runTeardownStep('digest service', () => (
       this.digestService.stopAndDrain ? this.digestService.stopAndDrain(10_000) : this.digestService.stop()
     ));
     await this.runTeardownStep('scheduler', () => (
       this.scheduler.stopAndDrain ? this.scheduler.stopAndDrain(10_000) : this.scheduler.stop()
     ));
+    for (const provider of this.providers) {
+      this.scheduler.unregisterSender?.(provider.name);
+      this.digestService.unregisterSender?.(provider.name);
+    }
     await this.runTeardownStep('webhook server', () => this.webhookServer.stop());
     await this.runTeardownStep('health monitor', () => this.healthMon.stop());
     await this.runTeardownStep('message queue', () => (
