@@ -15,6 +15,7 @@
 import { getModelRouter } from './ModelRouter';
 import { readIntegerEnv } from '../config/runtime';
 import { logger } from './logger';
+import { abortable } from './withTimeout';
 import { INLINE_MEDIA_MAX_BYTES } from '../providers/media';
 import type { AIChatMessage } from '../ai/client';
 import type { ModelTier } from '../types/ai';
@@ -103,13 +104,17 @@ export async function transcribeImage(
   ];
 
   const router = getModelRouter();
-  const response = await router.chatCompletion(
+  // `signal` was accepted and never used, so a cancelled or timed-out turn kept
+  // a paid vision request alive until the model answered. The router has no
+  // signal parameter, so free the caller with the documented helper instead.
+  const request = router.chatCompletion(
     messages,
     undefined,
     0,
     config.maxOutputTokens,
     config.tier,
   );
+  const response = options.signal ? await abortable(request, options.signal) : await request;
   const rawContent = typeof response === 'string' ? response : response.content;
   const contentText = Array.isArray(rawContent)
     ? rawContent.map(part => (typeof part === 'string' ? part : (part?.text ?? ''))).join('')

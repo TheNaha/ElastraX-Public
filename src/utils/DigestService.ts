@@ -443,15 +443,31 @@ export class DigestService {
     if (!cfg.enabled || cfg.rooms.length === 0) return 0;
     const now = deps?.now?.() ?? new Date();
     if (now.getUTCHours() < cfg.hourUtc) return 0;
-    pruneDigestMarkers(now);
+    // Guarded: a locked write here used to escape `runDailyDigests` and skip
+    // every remaining room *and* the weekly rollup for the whole tick, with a log
+    // line that named no room.
+    try {
+      pruneDigestMarkers(now);
+    } catch (err) {
+      log.warn({ err: getErrorMessage(err) }, '[DigestService] Marker prune failed');
+    }
 
     let sent = 0;
     for (const configuredRoom of cfg.rooms) {
       // Room config/markers/messages use the canonical key; delivery uses the
-      // raw provider room id.
-      const room = resolveDigestRoom(configuredRoom);
-      const marker = `digest:daily:${room.roomKey}:${dateKey(now)}`;
-      if (!claimMarker(marker)) continue;
+      // raw provider room id. Resolution and the marker claim live inside the
+      // per-room guard: a `SQLITE_BUSY` while claiming one room must not skip
+      // the rest.
+      let room: ReturnType<typeof resolveDigestRoom>;
+      let marker: string;
+      try {
+        room = resolveDigestRoom(configuredRoom);
+        marker = `digest:daily:${room.roomKey}:${dateKey(now)}`;
+        if (!claimMarker(marker)) continue;
+      } catch (err) {
+        log.warn({ err: getErrorMessage(err), configuredRoom }, '[DigestService] Daily digest setup failed for a room');
+        continue;
+      }
       try {
         const lang = languageForRoom(room.roomKey);
         const result = await summarizeRoom(room.roomKey, {
@@ -499,7 +515,11 @@ export class DigestService {
     // A media-only deployment has no DIGEST_ROOMS, so the daily loop (the other
     // pruning site) returns before it prunes; without this call the weekly
     // markers in `app_kv` accumulate forever.
-    pruneDigestMarkers(now);
+    try {
+      pruneDigestMarkers(now);
+    } catch (err) {
+      log.warn({ err: getErrorMessage(err) }, '[DigestService] Weekly marker prune failed');
+    }
 
     // Report the *completed* week. The window used to be
     // `[Monday of the current week, now)`, and the first tick lands on Monday
@@ -531,7 +551,12 @@ export class DigestService {
 
     for (const room of rooms) {
       const marker = `digest:media:${room.roomKey}:${wk}`;
-      if (!claimMarker(marker)) continue;
+      try {
+        if (!claimMarker(marker)) continue;
+      } catch (err) {
+        log.warn({ err: getErrorMessage(err), roomKey: room.roomKey }, '[DigestService] Weekly digest setup failed for a room');
+        continue;
+      }
       try {
         const lang = languageForRoom(room.roomKey);
         const text = await this.buildMediaRollup(weekStart, deps, lang, weekEnd);

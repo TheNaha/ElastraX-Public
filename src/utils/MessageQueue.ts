@@ -130,6 +130,16 @@ export class MessageQueue {
     const entry = queue.tasks.shift();
     if (!entry) return;
 
+    // Counted as a drop instead of `throwIfAborted()`. The entry had already been
+    // removed from the queue, and `processNext` is called from `enqueue` (whose
+    // contract is a boolean) and from a `.finally`, so a throw both lost the task
+    // and escaped as an unhandled rejection. Unreachable today — both abort sites
+    // also remove the entry — but a trap for the next one that does not.
+    if (entry.controller.signal.aborted) {
+      this.droppedTasks++;
+      return;
+    }
+
     // The global cap counts *running* tasks, not just pending ones. The
     // per-room concurrency limit only bounds how many turns run at once in
     // one room, so without this a message from each of N rooms produced N
@@ -142,7 +152,6 @@ export class MessageQueue {
       return;
     }
 
-    entry.controller.signal.throwIfAborted();
     queue.running++;
     queue.lastActivity = Date.now();
 

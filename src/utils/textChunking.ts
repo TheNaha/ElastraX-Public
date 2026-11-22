@@ -107,7 +107,12 @@ export function chunkTextSmart(
       // chunk; this must not apply a second half-window filter, which only
       // accepted a break in the last quarter of the chunk and pushed ordinary
       // messages into a hard character split.
-      const searchStart = Math.max(offset + Math.floor(limit / 2), offset + 1);
+      //
+      // The window is sized from the chunk itself. `limit` is a UTF-16 budget
+      // for the streaming platforms while `end` is a code-point index, so
+      // `offset + floor(limit / 2)` ran past `end` on emoji-dense text, the slice
+      // came back empty, no boundary was found and the message was hard-split.
+      const searchStart = Math.max(offset + Math.ceil((end - offset) / 2), offset + 1);
       const boundary = characters.slice(searchStart, end);
       const breakAt = lastBreakCodePoints(boundary.join(''), ['\n\n', '\n', ' ']);
       if (breakAt !== null && breakAt < boundary.length) {

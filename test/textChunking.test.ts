@@ -54,6 +54,23 @@ describe('chunkTextSmart', () => {
     expect(chunks.some(chunk => chunk.includes('\n\n'))).toBe(true);
   });
 
+  /**
+   * `limit` is a UTF-16 budget on the streaming platforms while the search
+   * window was computed as a code-point offset from it, so emoji-dense text put
+   * `searchStart` past `end`: the window was empty, no break was found, and the
+   * message was hard-split instead of breaking at the newline.
+   */
+  test('boundary window is sized in code points, not UTF-16 units', () => {
+    // Three emoji, a space, three emoji, a letter. A UTF-16 limit of 12 covers
+    // six emoji, i.e. `end` is code point 6 while the old window started at
+    // `floor(12 / 2) = 6`, so the slice was empty and the space at index 3 was
+    // never seen. The window must be the trailing half of the actual chunk.
+    const text = '😀😀😀 😀😀😀z';
+    const chunks = chunkTextSmart(text, { mode: 'boundary', limit: 12, measure: 'utf16' });
+    expect(chunks.join('')).toBe(text);
+    expect(chunks[0]).toBe('😀😀😀 ');
+  });
+
   test('falls back to a hard split when no break exists in the window', () => {
     const text = 'a'.repeat(30);
     const chunks = chunkTextSmart(text, { mode: 'boundary', limit: 10 });
