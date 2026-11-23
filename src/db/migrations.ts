@@ -422,7 +422,18 @@ export function fingerprintSchema(sqlite: Database): string {
   return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 }
 
-export function validateSchemaContract(sqlite: Database): void {
+export interface SchemaContractOptions {
+  /**
+   * Run `PRAGMA foreign_key_check`, which scans every table with a foreign key.
+   *
+   * A migration is the only thing that can introduce a violation, so the startup
+   * path skips the scan when nothing was applied; checking the whole database on
+   * every boot cost four full table scans for no new information.
+   */
+  checkForeignKeys?: boolean;
+}
+
+export function validateSchemaContract(sqlite: Database, options: SchemaContractOptions = {}): void {
   const missingTables = REQUIRED_TABLES.filter(table => !tableExists(sqlite, table));
   if (missingTables.length > 0) {
     throw new Error(`Database schema is missing required tables: ${missingTables.join(', ')}`);
@@ -446,6 +457,7 @@ export function validateSchemaContract(sqlite: Database): void {
     }
   }
 
+  if (options.checkForeignKeys === false) return;
   const violations = sqlite
     .query<Record<string, unknown>, []>('PRAGMA foreign_key_check')
     .all();
@@ -491,8 +503,10 @@ export function recordSchemaFingerprint(
   schemaVersion: number,
   migrationCount: number,
   now: number = Date.now(),
+  /** Fingerprint already computed for this schema, to avoid a second walk. */
+  knownFingerprint?: string,
 ): string {
-  const fingerprint = fingerprintSchema(sqlite);
+  const fingerprint = knownFingerprint ?? fingerprintSchema(sqlite);
   sqlite
     .query<never, [number, string, number, number]>(
       `INSERT INTO db_schema_meta (id, schema_version, fingerprint, migration_count, updated_at)

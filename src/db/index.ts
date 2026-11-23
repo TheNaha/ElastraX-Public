@@ -20,6 +20,7 @@ import {
   acquireDatabaseLease,
   ensureLeaseTable,
   isDatabaseLeaseActive,
+  reapDeadLease,
   releaseDatabaseLease,
   renewDatabaseLease,
   type Lease,
@@ -258,6 +259,10 @@ function migrateHandle(
     ensureLeaseTable(sqlite);
     inspectMigrationState(sqlite, migrationsFolder);
     if (handle.path !== ':memory:') {
+      // A process killed mid-migration leaves an unexpired lease behind; without
+      // this the next boot refused to start (or crash-looped) until the TTL ran
+      // out. A live owner is left alone, so a real second writer still refuses.
+      reapDeadLease(sqlite, MIGRATION_LEASE);
       migrationLease = acquireDatabaseLease(sqlite, {
         name: MIGRATION_LEASE,
         owner: options.owner,
@@ -267,6 +272,9 @@ function migrateHandle(
     }
 
     try {
+      // Same reasoning as the migration lease above: a crashed bot's runtime
+      // lease blocks every later boot for the rest of its TTL.
+      if (leaseName !== null) reapDeadLease(sqlite, RUNTIME_LEASE);
       // The runtime lease only matters to a caller that is taking one. Tests and
       // the schema-compatibility checks pass `leaseName: null` explicitly, and a
       // live bot made even a read-only preflight fail on that check.
@@ -283,8 +291,13 @@ function migrateHandle(
       // two cases apart: behind the journal means the crash window (re-record),
       // level with it means the schema changed with no migration (refuse).
       const stored = readStoredSchemaMeta(sqlite);
+      // Kept so the post-migration record can reuse it when nothing was applied;
+      // the fingerprint walks `sqlite_master` and every index, and it was computed
+      // twice on every ordinary boot.
+      let fingerprintBefore: string | null = null;
       if (stored) {
         const current = fingerprintSchema(sqlite);
+        fingerprintBefore = current;
         if (current !== stored.fingerprint) {
           if (stored.migrationCount >= before.applied.length) {
             throw new Error(
@@ -310,7 +323,7 @@ function migrateHandle(
       }
 
       const after = inspectMigrationState(sqlite, migrationsFolder);
-      validateSchemaContract(sqlite);
+      validateSchemaContract(sqlite, { checkForeignKeys: before.pending.length > 0 });
       // Invalidate schema-aware caches now that migrations may have added columns.
       for (const cb of afterMigrationCallbacks) {
         try { cb(); } catch (e) { logger.warn({ err: e }, 'Migration cache invalidation callback failed'); }
@@ -319,6 +332,8 @@ function migrateHandle(
         sqlite,
         readMigrationJournal(migrationsFolder).at(-1)?.when ?? after.latestCreatedAt ?? 0,
         after.applied.length,
+        Date.now(),
+        before.pending.length === 0 && fingerprintBefore !== null ? fingerprintBefore : undefined,
       );
       readyHandles.add(sqlite);
       logger.child({ module: 'DB' }).info(
@@ -332,6 +347,7 @@ function migrateHandle(
       // long `migrate()`): this process had already applied migrations and
       // recorded the fingerprint, and then failed to boot.
       if (leaseName !== null && handle.path !== ':memory:') {
+        if (leaseName !== RUNTIME_LEASE) reapDeadLease(sqlite, leaseName);
         const lease = acquireDatabaseLease(sqlite, {
           name: leaseName,
           owner: options.owner,

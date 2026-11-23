@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite, withImmediateTransaction } from '../db';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
 import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
 import { safeErrorMessage } from '../utils/errorUtils';
+import { hashCompositeKey } from '../utils/compositeKey';
 
 const LEASE_MS = 120_000;
 const MAX_ATTEMPTS = 5;
@@ -71,10 +72,6 @@ function normalizeText(text: string): string {
   return `${truncated}\n[Message truncated]`;
 }
 
-function idempotencyKey(parts: string[]): string {
-  return createHash('sha256').update(parts.join('\u0000')).digest('hex');
-}
-
 function enqueueOptions(options?: number | OutboxEnqueueOptions): OutboxEnqueueOptions {
   return typeof options === 'number' ? { availableAt: options } : (options ?? {});
 }
@@ -100,7 +97,7 @@ export class OutboxService {
     const id = randomUUID();
     const roomKey = roomKeyFor(platform, chatRoomId, explicitRoomKey);
     const payload = JSON.stringify({ text: normalizeText(text), ...(mentions?.length ? { mentions } : {}) });
-    const key = idempotencyKey([platform, ...keyParts]);
+    const key = hashCompositeKey([platform, ...keyParts]);
     const row = sqlite
       .query<{ id: string }, [string, string, string, string, string, string, number, number, number]>(
         `INSERT INTO message_outbox
@@ -172,10 +169,14 @@ export class OutboxService {
     }
     const { availableAt = Date.now(), roomKey: explicitRoomKey } = enqueueOptions(options);
     const now = Date.now() + CLOCK_SKEW_BUFFER_MS;
-    const key = idempotencyKey([platform, ...keyParts]);
+    const key = hashCompositeKey([platform, ...keyParts]);
     const id = randomUUID();
     const roomKey = roomKeyFor(platform, chatRoomId, explicitRoomKey);
     const payload = JSON.stringify({ text: normalizeText(text) });
+    // The conflict predicate matches `markEnqueuedSent`: `leased` means a poller
+    // is delivering this very row right now, and flipping it to `sent` cleared
+    // the lease under that worker (its own `markSent` then reported "not owned")
+    // while the provider call was still in flight.
     const row = sqlite
       .query<{ id: string }, [string, string, string, string, string, string, number, number, number, number]>(
         `INSERT INTO message_outbox
@@ -191,7 +192,7 @@ export class OutboxService {
            lease_expires_at = NULL,
            last_error = NULL,
            updated_at = excluded.updated_at
-         WHERE message_outbox.state <> 'sent'
+         WHERE message_outbox.state IN ('pending', 'failed')
          RETURNING id`,
       )
       .get(id, platform, chatRoomId, roomKey, key, payload, now, availableAt, now, now);

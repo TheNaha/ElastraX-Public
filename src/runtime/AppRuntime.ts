@@ -42,7 +42,8 @@ import { pickWebhookText } from '../webhooks/utils';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { withCancellableTimeout } from '../utils/withTimeout.js';
 import { nowISO } from '../utils/date.js';
-import { randomUUID, createHash } from 'node:crypto';
+import { hashCompositeKey } from '../utils/compositeKey';
+import { randomUUID } from 'node:crypto';
 
 type SenderFn = (chatId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -155,9 +156,6 @@ export function redactSecrets(input: string): string {
  * was dropped by the agent's duplicate guard — the room got exactly one reply
  * and then silence for the life of the retention window.
  */
-/** Field separator for hashed composite keys, matching `OutboxService.idempotencyKey`. */
-const FIELD_SEPARATOR = '\u0000';
-
 /**
  * Monotonic per-process counter, so two fires in the same millisecond still get
  * distinct ids (`Date.now()` alone has millisecond resolution).
@@ -171,10 +169,13 @@ function scheduledTaskMessageId(request: {
   firedAt: number;
 }): string {
   scheduledTaskSequence += 1;
-  const digest = createHash('sha256')
-    .update(`${request.platform}${FIELD_SEPARATOR}${request.roomKey}${FIELD_SEPARATOR}${request.instruction}${FIELD_SEPARATOR}${request.firedAt}${FIELD_SEPARATOR}${scheduledTaskSequence}`)
-    .digest('hex')
-    .slice(0, 24);
+  const digest = hashCompositeKey([
+    request.platform,
+    request.roomKey,
+    request.instruction,
+    String(request.firedAt),
+    String(scheduledTaskSequence),
+  ], 24);
   return `scheduled-${digest}`;
 }
 

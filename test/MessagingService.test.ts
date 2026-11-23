@@ -324,6 +324,22 @@ describe('OutboxService idempotency conflicts', () => {
     expect(OutboxService.claim('worker-streamed', ['whatsapp'], 10).some(message => message.id === id)).toBe(false);
   });
 
+  test('recordTextDelivered leaves a row that a worker is currently leased on', () => {
+    // `leased` means the poller is delivering this row right now. Promoting it to
+    // `sent` cleared the lease under that worker, whose own markSent then reported
+    // "not owned" while the provider call was still in flight.
+    const key = ['message-leased', 'assistant'];
+    const id = OutboxService.enqueueText('whatsapp', 'room-leased', 'answer', key);
+    const [claimed] = OutboxService.claim('worker-leased', ['whatsapp'], 10).filter(message => message.id === id);
+    expect(claimed).toBeDefined();
+    expect(row(id).state).toBe('leased');
+
+    OutboxService.recordTextDelivered('whatsapp', 'room-leased', 'answer', key);
+
+    const stored = row(id);
+    expect(stored.state).toBe('leased');
+  });
+
   test('a terminal row is not resurrected by a later enqueue', () => {
     const key = ['message-terminal', 'assistant'];
     const id = OutboxService.enqueueText('whatsapp', 'room-terminal', 'done', key);

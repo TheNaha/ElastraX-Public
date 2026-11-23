@@ -305,6 +305,28 @@ function pruneBackups(backupDir: string, keep: number, currentManifestPath: stri
     }
   }
 
+  // Temporary siblings are dot-prefixed (`.x.db.<uuid>.tmp`) and the orphan
+  // sweep below skips every dot-file on purpose: another run's in-flight files
+  // must never be removed. A SIGKILL between `VACUUM INTO` and the atomic publish
+  // therefore leaked a full-size copy of the database permanently, because
+  // nothing else looks at these names. Past the same grace window no live run can
+  // still own one.
+  for (const name of readdirSync(backupDir)) {
+    if (!name.startsWith('.') || !name.endsWith('.tmp')) continue;
+    const path = join(backupDir, name);
+    try {
+      if (Date.now() - statSync(path).mtimeMs < ORPHAN_GRACE_MS) continue;
+      if (removeFile(path)) {
+        removed.push(path);
+        logger.warn({ path }, '[backup] Removed a temporary snapshot left by an interrupted backup');
+      } else {
+        logger.warn({ path }, '[backup] Temporary snapshot could not be removed');
+      }
+    } catch (error) {
+      logger.warn({ err: error, path }, '[backup] Temporary snapshot sweep skipped a file');
+    }
+  }
+
   // Snapshots are published just before their manifest, so a crash in between
   // leaves a `.db` that no manifest points at and nothing ever deletes. Sweep
   // the orphans that are older than the current run (the one being written is

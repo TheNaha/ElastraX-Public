@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite } from '../db';
 import { exponentialBackoff } from '../utils/backoff';
@@ -7,6 +7,7 @@ import { remoteRoomIdFromKey, roomKeyForContext } from './roomKeys';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { isUsableProviderMessageId } from '../agent/messageId';
 import { getAIRequestConfig, getMaxToolIterations, getToolTimeoutMs } from '../config/runtime';
+import { hashCompositeKey } from '../utils/compositeKey';
 
 /**
  * How long a claimed inbox row is invisible to another worker.
@@ -59,9 +60,7 @@ function eventKeyFor(ctx: MessageContext): string {
   // shared with the index predicate; the two used to disagree on 'null', and a
   // literal 'null' would then hash every message of a room to one event key.
   if (!isUsableProviderMessageId(messageId)) return `local:${randomUUID()}`;
-  return createHash('sha256')
-    .update(`${ctx.platform}\u0000${ctx.chatId}\u0000${messageId}`)
-    .digest('hex');
+  return hashCompositeKey([ctx.platform, ctx.chatId, messageId]);
 }
 
 export class InboxService {
