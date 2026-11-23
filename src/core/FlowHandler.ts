@@ -533,7 +533,13 @@ export class FlowHandler {
       const normalized = ctx.text.trim().toLowerCase();
       if (normalized.startsWith('/')) {
         if (CANCEL_COMMANDS.some((command) => command.toLowerCase() === normalized)) {
-          await ctx.react?.('✅');
+          // `.catch` like every other reaction call site: a provider rejecting the
+          // reaction used to escape `handle()` before the reply and before
+          // `clearSession`, so the user was told "internal error" and stayed
+          // trapped in the flow they had just cancelled.
+          await ctx.react?.('✅').catch((error: unknown) => {
+            logger.warn({ err: getErrorMessage(error), senderId: ctx.senderId }, '[FlowHandler] Cancel reaction failed');
+          });
           await ctx.reply(t(ctx.language, 'flow.cancelled'));
           await this.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
           return true;

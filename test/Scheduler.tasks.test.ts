@@ -10,6 +10,7 @@ import { describe, test, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { db } from '../src/db';
 import { reminders, chatRooms } from '../src/db/schema';
 import { Scheduler } from '../src/utils/Scheduler';
+import { ScheduledTaskUnavailableError } from '../src/utils/scheduledTasks';
 
 // Spread the real module and override only the target resolver: a bare
 // mock.module would hide every other export other modules import.
@@ -162,5 +163,26 @@ describe('Scheduler agent task routing', () => {
     // No sender for unknown platform -> deferred/retried
     expect(sent).toHaveLength(0);
     expect(taskRuns).toHaveLength(0);
+  });
+
+  test('a run that could not start is deferred, not recorded as delivered', async () => {
+    // The runner throws ScheduledTaskUnavailableError when the platform is down or
+    // the budget refuses the run. Treating the resolved promise as delivery marked
+    // the reminder sent and the user's task vanished; treating it as a send
+    // failure would burn the five send attempts and retire it. It belongs on the
+    // deferral path (larger budget, recurring reminders are never retired).
+    await seedReminder({ message: '/task summarise what changed today', recurrence: 'daily' });
+    Scheduler.registerTaskRunner(async () => {
+      throw new ScheduledTaskUnavailableError('budget exhausted');
+    });
+
+    await tick();
+
+    const rows = await db.select().from(reminders);
+    expect(sent).toHaveLength(0);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.isSent).toBe(false);
+    // Still recurring: a deferred recurring reminder is not retired.
+    expect(rows[0]!.recurrence).toBe('daily');
   });
 });

@@ -192,7 +192,7 @@ export class RoleTool extends BaseTool {
         ? await buildSenderRoleSummary(ctx, lang)
         : await buildTargetRoleSummary(targetId, ctx.chatId, ctx.platform, undefined, lang);
       const accessProfile = await AuthService.getAccessProfile(summary.effectiveRoles);
-      const privsStr = formatPrivileges(accessProfile.privileges);
+      const privsStr = formatPrivileges(accessProfile.privileges, lang);
 
       logger.info(
         { targetId, effectiveRoles: summary.effectiveRoles },
@@ -211,7 +211,7 @@ export class RoleTool extends BaseTool {
         userTag: tag,
         effectiveRole: effectiveRoleFmt,
         roles: summary.explicitRoles,
-      }) + `\n\n*Effective privileges:*\n${privsStr}`;
+      }) + `\n\n${t(lang, 'role.effective_privileges')}\n${privsStr}`;
 
       return mentions.length > 0 ? { text, mentions } : text;
     }
@@ -241,7 +241,7 @@ export class RoleTool extends BaseTool {
       for (const { role: roleName, userRes, byRes } of resolved) {
         if (userRes.mentionJid) mentions.push(userRes.mentionJid);
         if (byRes.mentionJid) mentions.push(byRes.mentionJid);
-        itemLines.push(` • *\`${roleName}\`* — ${userRes.tag} (by ${byRes.tag})`);
+        itemLines.push(t(lang, 'role.list_item', { role: roleName, user: userRes.tag, by: byRes.tag }));
       }
 
       const text = t(lang, 'role.list', { scope: scopeLabel, items: itemLines.join('\n\n') });
@@ -290,7 +290,13 @@ export class RoleTool extends BaseTool {
         return t(lang, 'role.setpriv_invalid_value');
       }
       await AuthService.setPrivilegeOverride(role, field, numValue);
-      const label = numValue === null ? 'default' : numValue === -1 ? 'unlimited' : String(numValue);
+      // Localised: the label is interpolated into `role.setpriv.success`, so a
+      // hardcoded English word printed English inside an Indonesian reply.
+      const label = numValue === null
+        ? t(lang, 'role.privs_default')
+        : numValue === -1
+          ? t(lang, 'role.privs_unlimited')
+          : String(numValue);
       log.info({ role, field, value: numValue, setBy: ctx.senderId }, 'Privilege override set');
       return t(lang, 'role.setpriv.success', { field, role, label });
     }
@@ -434,13 +440,13 @@ function canAssign(callerRoles: string[], targetRole: string): boolean {
   return false;
 }
 
-function formatPrivileges(p: RolePrivileges): string {
-  const fmt = (v: number) => v === -1 ? 'Unlimited' : String(v);
+function formatPrivileges(p: RolePrivileges, lang: string): string {
+  const fmt = (v: number) => v === -1 ? t(lang, 'role.privs_unlimited') : String(v);
   return [
-    ` • Messages/window: *${fmt(p.maxMessagesPerWindow)}*`,
-    ` • Window (sec): *${fmt(p.rateLimitWindowSec)}*`,
-    ` • Context limit: *${fmt(p.contextLimit)}*`,
-    ` • Max download (MB): *${fmt(p.maxDownloadMb)}*`,
+    t(lang, 'role.priv_messages', { value: fmt(p.maxMessagesPerWindow) }),
+    t(lang, 'role.priv_window', { value: fmt(p.rateLimitWindowSec) }),
+    t(lang, 'role.priv_context', { value: fmt(p.contextLimit) }),
+    t(lang, 'role.priv_download', { value: fmt(p.maxDownloadMb) }),
   ].join('\n\n');
 }
 

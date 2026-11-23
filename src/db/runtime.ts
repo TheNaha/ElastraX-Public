@@ -11,6 +11,7 @@
  */
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
+import { hostname } from 'node:os';
 import { logger } from '../utils/logger';
 
 export function tableExists(sqlite: Database, table: string): boolean {
@@ -35,8 +36,22 @@ export interface Lease {
   expiresAt: number;
 }
 
+/**
+ * The pid namespace the lease is written from, as far as this process can tell.
+ *
+ * A pid is only meaningful inside the namespace that produced it, so the owner
+ * string records this alongside the pid: Docker gives every container its own
+ * hostname (the container id) and its own pid namespace, while a bare-metal
+ * deployment shares one hostname and one namespace. Leases are only reaped when
+ * the recorded namespace is our own; see {@link reapDeadLease}.
+ */
+export function leaseOwnerNamespace(): string {
+  const raw = process.env.HOSTNAME?.trim() || hostname();
+  return raw.replace(/[^a-z0-9._-]/gi, '_').slice(0, 64) || 'unknown';
+}
+
 function defaultOwner(): string {
-  return `${process.pid}:${randomUUID()}`;
+  return `${leaseOwnerNamespace()}:${process.pid}:${randomUUID()}`;
 }
 
 /**
@@ -120,6 +135,93 @@ export function releaseDatabaseLease(sqlite: Database, lease: Lease): boolean {
     )
     .run(lease.name, lease.owner);
   return Number(result.changes) === 1;
+}
+
+type LeaseOwnerIdentity = {
+  /** Namespace the pid belongs to, or `null` for a legacy `<pid>:<uuid>` owner. */
+  namespace: string | null;
+  pid: number;
+};
+
+function parseLeaseOwner(owner: string): LeaseOwnerIdentity | null {
+  const parts = owner.split(':');
+  // Current format: `<namespace>:<pid>:<uuid>`. Legacy: `<pid>:<uuid>`.
+  const pidPart = parts.length === 3 ? parts[1] : parts.length === 2 ? parts[0] : undefined;
+  if (pidPart === undefined) return null;
+  const pid = Number(pidPart);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  return { namespace: parts.length === 3 ? parts[0] || null : null, pid };
+}
+
+/**
+ * Whether the process that took a lease may still be running.
+ *
+ * `process.kill(pid, 0)` performs the permission and existence checks without
+ * sending a signal; `EPERM` means the process exists but belongs to someone
+ * else. Anything that cannot be attributed to *this* pid namespace is treated as
+ * alive: a pid from another container means nothing here, and only a lease this
+ * module wrote in this namespace can be proven dead. That is deliberately
+ * conservative — a lease from another replica is left to expire on its own.
+ */
+export function isLeaseOwnerAlive(
+  owner: string,
+  probe: (pid: number) => boolean = probePid,
+  namespace: string = leaseOwnerNamespace(),
+): boolean {
+  const identity = parseLeaseOwner(owner);
+  if (!identity) return true;
+  if (identity.namespace === null || identity.namespace !== namespace) return true;
+  return probe(identity.pid);
+}
+
+function probePid(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * Delete a lease whose owning process is gone.
+ *
+ * A lease outlives its owner after a SIGKILL or an OOM kill for the rest of its
+ * TTL (300 s by default). The next boot then failed with "held by another
+ * process" — indistinguishable from a genuine second writer — so a container
+ * crash-looped until the TTL ran out. The database is a local file and the owner
+ * records the pid that took the lease, so a dead owner is provable and its lease
+ * is safe to reap. An unexpired lease with a live owner is left untouched.
+ *
+ * Returns whether a lease was removed.
+ */
+export function reapDeadLease(
+  sqlite: Database,
+  name: string,
+  options: { now?: number; probe?: (pid: number) => boolean; namespace?: string } = {},
+): boolean {
+  ensureLeaseTable(sqlite);
+  const row = sqlite
+    .query<{ owner: string; expires_at: number }, [string]>(
+      'SELECT owner, expires_at FROM database_leases WHERE name = ?',
+    )
+    .get(name);
+  if (!row) return false;
+  const now = options.now ?? Date.now();
+  // An expired lease is already free; `acquireDatabaseLease` takes it itself.
+  if (row.expires_at <= now) return false;
+  if (isLeaseOwnerAlive(row.owner, options.probe, options.namespace)) return false;
+  const result = sqlite
+    .query<never, [string, string]>(
+      'DELETE FROM database_leases WHERE name = ? AND owner = ?',
+    )
+    .run(name, row.owner);
+  if (Number(result.changes) !== 1) return false;
+  logger.warn(
+    { lease: name, owner: row.owner, expiresAt: row.expires_at },
+    '[DB] Reaped a lease left behind by a process that is no longer running',
+  );
+  return true;
 }
 
 export function withImmediateTransaction<T>(sqlite: Database, operation: () => T): T {

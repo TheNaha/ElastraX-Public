@@ -197,7 +197,8 @@ export class MenfessTool extends BaseTool {
       ctx.chatId,
     );
 
-    return `${t(lang, 'menfess.preview', { message })}\nDestination: ${targetInput} (${targetChatId})\nThe message will be sent as a new direct message only after you confirm. Anonymity is not guaranteed by the platform.`;
+    return t(lang, 'menfess.preview', { message })
+      + t(lang, 'menfess.preview_footer', { target: targetInput, chatId: targetChatId });
   }
 }
 

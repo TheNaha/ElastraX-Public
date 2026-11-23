@@ -4,13 +4,19 @@ import { TranscribeTool } from '../src/tools/TranscribeTool';
 import * as fs from 'fs';
 import { mediaStorageDeps } from '../src/utils/MediaStorage';
 
+// Captured from the seam itself. The deps are patched by plain assignment, not
+// `spyOn`: spying on Bun's native `fs/promises` function and restoring it left
+// the property pointing at a stub that returned `undefined` for the rest of the
+// process, so every later file that read media through `mediaStorageDeps`
+// failed. Plain assignment round-trips the original function intact.
+const originalMediaStorageStat = mediaStorageDeps.stat;
+const originalMediaStorageOpen = mediaStorageDeps.open;
+
 describe('TranscribeTool', () => {
   const originalFetch = global.fetch;
   const savedEndpoint = process.env.TRANSCRIBE_ENDPOINT;
   const savedApiKey = process.env.TRANSCRIBE_API_KEY;
   let existsSpy: ReturnType<typeof spyOn>;
-  let statSpy: ReturnType<typeof spyOn>;
-  let openSpy: ReturnType<typeof spyOn>;
   let mediaReadCount: number;
 
   beforeEach(() => {
@@ -18,16 +24,16 @@ describe('TranscribeTool', () => {
     process.env.TRANSCRIBE_ENDPOINT = savedEndpoint;
     process.env.TRANSCRIBE_API_KEY = savedApiKey;
     existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
-    statSpy = spyOn(mediaStorageDeps, 'stat').mockResolvedValue({ isFile: () => true, size: 8 } as never);
+    mediaStorageDeps.stat = (async () => ({ isFile: () => true, size: 8 })) as never;
     mediaReadCount = 0;
-    openSpy = spyOn(mediaStorageDeps, 'open').mockResolvedValue({
+    mediaStorageDeps.open = (async () => ({
       read: async (buffer: Buffer) => {
         if (mediaReadCount++ > 0) return { bytesRead: 0 };
         buffer.set(Buffer.from([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0]));
         return { bytesRead: 8 };
       },
       close: async () => undefined,
-    } as never);
+    })) as never;
   });
 
   afterEach(() => {
@@ -35,8 +41,8 @@ describe('TranscribeTool', () => {
     process.env.TRANSCRIBE_ENDPOINT = savedEndpoint;
     process.env.TRANSCRIBE_API_KEY = savedApiKey;
     existsSpy.mockRestore();
-    statSpy.mockRestore();
-    openSpy.mockRestore();
+    mediaStorageDeps.stat = originalMediaStorageStat;
+    mediaStorageDeps.open = originalMediaStorageOpen;
   });
 
   const createMockCtx = (overrides: Partial<MessageContext> = {}): MessageContext => ({

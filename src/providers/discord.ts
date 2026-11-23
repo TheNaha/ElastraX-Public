@@ -211,15 +211,23 @@ export class DiscordProvider implements BotProvider {
     // IPC responder), so a listener on 'error' could never fire — a revoked
     // token or a missing MessageContent intent produced a permanently dead
     // gateway that still reported 'running'.
+    // Per-generation, not derived from `providerStatus`: `markResumed` also sets
+    // that to 'running', and discord.js emits `ShardReady` before `clientReady`
+    // on a normal boot. The status check therefore made both `markReady` calls
+    // return early, so the owner role was never seeded and the login was never
+    // logged (only a resume-based recovery logged anything).
+    let readyAnnounced = false;
     const markReady = (): void => {
       if (this.client !== client || generation !== this.generation) return;
       // discord.js 14 emits `ready` and `clientReady` for the same login, so this
       // runs twice. `seedOwner` was therefore called twice concurrently, and its
       // read-then-insert raced the unique role index.
-      if (this.providerStatus === 'running') return;
+      const first = !readyAnnounced;
+      readyAnnounced = true;
       this.providerStatus = 'running';
       this.providerError = null;
       this.reconnectAttempts = 0;
+      if (!first) return;
       logger.info(`[Discord] Logged in as ${client.user?.tag ?? 'unknown'}.`);
       void this.seedOwner(generation);
     };
@@ -697,10 +705,15 @@ export class DiscordProvider implements BotProvider {
           // at the full limit and then prefixing made that chunk exceed it, and
           // Discord rejects the whole send.
           const chunks = chunkDiscordText(remainder, DISCORD_TEXT_LIMIT - 2);
-          // Add continuation marker to the first remainder chunk
+          // Add continuation marker to the first remainder chunk.
+          //
+          // Register each continuation as a bot message: `recordReactionFeedback`
+          // drops a reaction whose message id is not in the recent-send index, so
+          // a 👍/👎 on the tail of a long answer never reached feedback.
           for (let i = 0; i < chunks.length; i++) {
             const chunk = i === 0 ? `\u2026 ${chunks[i]}` : chunks[i];
-            await channel.send({ content: chunk, allowedMentions: { parse: [] } });
+            const sent = await channel.send({ content: chunk, allowedMentions: { parse: [] } });
+            noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
           }
         }
       },

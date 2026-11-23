@@ -78,7 +78,7 @@ import { randomUUID } from 'node:crypto';
 import { isUsableProviderMessageId } from './messageId';
 import { retrieveRoomKnowledge, formatRoomKnowledge } from '../utils/roomKnowledge';
 import { sanitizeRawMessage } from '../utils/rawMessage';
-import { stripPartialThinkTags, stripThinkTags } from '../utils/textUtils';
+import { stripPartialThinkTags } from '../utils/textUtils';
 import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService';
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
@@ -127,6 +127,20 @@ function isChatCommand(text: string): boolean {
 const SUMMARY_LOOKAHEAD = 16;
 /** Smallest summarization batch worth a model call. */
 const SUMMARY_MIN_BATCH = 8;
+
+/**
+ * Thrown when a turn stops because its abort signal fired.
+ *
+ * Distinct from an ordinary failure: the turn produced no answer at all, so it
+ * must not be saved, acknowledged or reported as processed. Rethrowing it lets
+ * the durable inbox keep the message retryable for the next boot.
+ */
+class TurnAbortedError extends Error {
+  constructor(readonly chatId: string) {
+    super('Turn aborted before it produced an answer.');
+    this.name = 'TurnAbortedError';
+  }
+}
 
 /**
  * Direct-send budget inside {@link DIRECT_SEND_GRACE_MS}.
@@ -473,12 +487,20 @@ async function executeRequestedToolCalls(
   return { toolResults, preferredTier };
 }
 
+/**
+ * The assistant text of one completion, with reasoning blocks removed.
+ *
+ * `stripPartialThinkTags`, not `stripThinkTags`: a provider that truncates a
+ * reply inside an open ` thinking` block still passes the router's usefulness
+ * gate (which also strips the partial tail), so a closed-only stripper left the
+ * raw chain of thought in the answer that is delivered and stored in history.
+ */
 function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
   // Keep content as unknown because some providers may return non-spec formats
   // (e.g., array-of-parts) even though the typed interface expects string|null.
   const content: unknown = aiMsgObj?.content;
   if (typeof content === 'string') {
-    return stripThinkTags(content);
+    return stripPartialThinkTags(content);
   }
 
   if (Array.isArray(content)) {
@@ -499,15 +521,15 @@ function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
       }
     }
     text = text.trim();
-    if (text) return stripThinkTags(text);
+    if (text) return stripPartialThinkTags(text);
   }
 
   if (typeof aiMsgObj?.refusal === 'string' && aiMsgObj.refusal.trim()) {
-    return stripThinkTags(aiMsgObj.refusal);
+    return stripPartialThinkTags(aiMsgObj.refusal);
   }
 
   if (typeof aiMsgObj?.output_text === 'string' && aiMsgObj.output_text.trim()) {
-    return stripThinkTags(aiMsgObj.output_text);
+    return stripPartialThinkTags(aiMsgObj.output_text);
   }
 
   return '';
@@ -572,6 +594,12 @@ export async function handleIncomingMessage(ctx: MessageContext): Promise<void> 
   try {
     await handleMessageInternal(ctx);
   } catch (error) {
+    if (error instanceof TurnAbortedError) {
+      // A cancelled turn has no answer and no error to report; the caller must
+      // see the failure so the inbox row stays retryable.
+      log.info({ chatId: error.chatId, platform: ctx.platform }, 'Turn aborted; leaving the message for retry');
+      throw error;
+    }
     // Everything from the room lookup through role resolution, flow handling and
     // slash routing used to run outside any try, so a failure there escaped
     // before the reply/error path existed: the provider only logged it and the
@@ -676,7 +704,11 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       shouldTriggerAI = true;
     }
 
-    if (isChatCommand(text) || text.startsWith('/')) {
+    // Any slash-prefixed message triggers the AI lane: `/chat` is handled as a
+    // marker above, and everything else that reaches here is text the group
+    // asked the bot to consider (the slash router already redirected real
+    // commands). The earlier `isChatCommand(text) ||` was subsumed by this test.
+    if (text.startsWith('/')) {
       shouldTriggerAI = true;
     }
     // Check if the bot was explicitly mentioned using its ID.
@@ -832,7 +864,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
   // /chat with no additional text in a group: prompt the user for input.
   if (!userContent && !ctx.hasMedia) {
     if (isGroup && text.toLowerCase().startsWith('/chat')) {
-      await deliverDurableText(ctx, t(ctx.language, 'agent.chat_prompt') || 'What would you like to talk about?', 'chat:prompt');
+      // `t()` always returns a string (falling back to `en`), so the hardcoded
+      // English tail was unreachable — and a latent i18n bypass if it ever ran.
+      await deliverDurableText(ctx, t(ctx.language, 'agent.chat_prompt'), 'chat:prompt');
       return;
     }
     return;
@@ -1289,14 +1323,21 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         ? streamingConfig.tgEditIntervalMs
         : streamingConfig.dcEditIntervalMs;
     let preferredTier: ModelTier | undefined;
-    /** Last non-empty assistant text seen, used if the final round produces nothing. */
-    let lastAssistantText = '';
     /**
-     * Text from the final, text-only round only. `lastAssistantText` also holds
-     * intermediate narration from tool-calling rounds ("Let me search…"), so on
-     * loop exhaustion adopting it persisted that narration as the bot's answer.
+     * Text from the final, text-only round only.
+     *
+     * Earlier rounds' narration ("Let me search…") is never an answer: adopting
+     * any non-empty assistant text from an earlier step persisted that narration
+     * as the bot's reply when the forced round returned nothing.
      */
     let finalRoundText = '';
+    /**
+     * Set when the turn stopped because its abort signal fired (shutdown, or a
+     * queue drop), rather than because the model finished. Such a turn has no
+     * answer: the code below must not persist an empty assistant row, react ✅ or
+     * report the message as processed, and the inbox row must stay retryable.
+     */
+    let turnAborted = false;
     const progressTracker = new ToolProgressTracker(ctx, (err, phase) => {
       log.warn({ err: getErrorMessage(err), chatId, phase }, '[Agent] Tool progress update failed');
     });
@@ -1313,6 +1354,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // and tool calls (up to `maxToolIterations`) while the DB is closing.
       if (ctx.signal?.aborted) {
         log.info({ chatId, iteration }, '[Agent] Turn aborted; stopping inference loop');
+        turnAborted = true;
         isDone = true;
         break;
       }
@@ -1465,8 +1507,6 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
               content: accumulated || '',
               tool_calls: toolCalls,
             });
-            if (accumulated.trim()) lastAssistantText = stripPartialThinkTags(accumulated);
-
             // Execute tools
             const execution = await executeRequestedToolCalls(toolCalls, {
               ctx,
@@ -1494,7 +1534,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           // block (truncation, or a provider that opened the tag and stopped);
           // `stripThinkTags` only removes a closed pair, so the raw reasoning
           // would ship as the final answer and be persisted to history.
-          const streamedText = stripPartialThinkTags(accumulated) || (forceTextOnly ? lastAssistantText : '');
+          const streamedText = stripPartialThinkTags(accumulated);
           finalAiResponseText = streamedText || internalErrorText;
           usedFallbackError = streamedText.length === 0;
           if (forceTextOnly && streamedText) finalRoundText = streamedText;
@@ -1530,12 +1570,6 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         const aiMsgObj: ChatCompletionMessage = await modelRouter.chatCompletion(
           iterationMessages, iterationTools, config.temperature, config.maxTokens, preferredTier,
         );
-
-        // Remember any usable text from this step: if the final, forced round
-        // returns no content (some models still emit a tool call), this is a
-        // better answer than the internal-error text.
-        const stepText = extractAssistantText(aiMsgObj);
-        if (stepText) lastAssistantText = stepText;
 
         if (verboseAiLogs) {
           log.info({
@@ -1578,7 +1612,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         } else {
           // Standard text response (terminal state)
           isDone = true;
-          finalAiResponseText = extractAssistantText(aiMsgObj) || (forceTextOnly ? lastAssistantText : '');
+          finalAiResponseText = extractAssistantText(aiMsgObj);
           if (forceTextOnly && finalAiResponseText && !usedFallbackError) finalRoundText = finalAiResponseText;
           if (!finalAiResponseText) {
             finalAiResponseText = internalErrorText;
@@ -1607,6 +1641,13 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       }
     }
 
+    if (turnAborted) {
+      // Nothing was answered, so there is no turn to save. Throwing leaves the
+      // durable inbox row failed-but-retryable: marking it completed would
+      // acknowledge a message the user never got a reply to.
+      throw new TurnAbortedError(ctx.chatId);
+    }
+
     if (!isDone) {
       log.warn({
         chatId,
@@ -1614,9 +1655,8 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         maxToolIterations,
       }, '[Agent] Aborted inference loop after reaching max tool iterations');
       // The final, forced text-only round normally set `finalAiResponseText` and
-      // `isDone`; reaching here means even that produced nothing. `lastAssistantText`
-      // holds intermediate narration from tool-calling rounds, so it is not a
-      // final answer — only the final round's own text (if any) is.
+      // `isDone`; this guard covers a path that exits the loop without either.
+      // Only the final round's own text is an answer — earlier narration is not.
       finalAiResponseText = finalRoundText || internalErrorText;
       usedFallbackError = finalRoundText.length === 0;
     }
@@ -1685,6 +1725,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     }
 
   } catch (error) {
+    if (error instanceof TurnAbortedError) {
+      // Shutdown cancelled this turn. It is not an error, and it is not an
+      // answer either: rethrow so the caller leaves the inbox row retryable.
+      log.info({ chatId, platform }, '[Agent] Turn aborted before it produced an answer');
+      throw error;
+    }
     log.error(error, 'Error handling message');
     healthMetrics.recordMessageError();
     if (deliveredUserVisible) {

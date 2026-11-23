@@ -202,10 +202,25 @@ export class SsrfSafeProxy {
       if (!/^\d+$/.test(rawPort)) throw new SsrfPolicyError('Invalid CONNECT port.');
       target = await validateSsrfUrl(`https://${host}:${rawPort}`);
     } catch {
+      // Tracked before the write: `close()` destroys tracked sockets, and an
+      // untracked rejected socket left facing a peer that never closes kept
+      // `server.close()`'s callback from ever firing (DownloadTool awaits it).
+      this.trackSocket(clientSocket);
       clientSocket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
-    const upstreamSocket = net.connect({ host: target.address, port: target.port });
+    let upstreamSocket: net.Socket;
+    try {
+      upstreamSocket = net.connect({ host: target.address, port: target.port });
+    } catch (error) {
+      // `net.connect` throws synchronously for an invalid port/host; this runs
+      // from `void this.handleConnect(...)`, so a throw became an unhandled
+      // rejection instead of a response.
+      this.trackSocket(clientSocket);
+      log.warn({ err: error, target: target.url.host }, '[SSRF] Upstream connect failed');
+      clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      return;
+    }
     this.trackSocket(upstreamSocket);
     this.trackSocket(clientSocket);
     // A host that blackholes the SYN used to leave both sockets open until the

@@ -12,17 +12,11 @@ export const globalMediaDownloadSlots = new CancellableSemaphore(4);
 export const globalMediaByteBudget = new CancellableSemaphore(HARD_MEDIA_MAX_BYTES);
 export const globalMediaIoSlots = new CancellableSemaphore(1);
 
-export class MediaLimitError extends Error {
-  readonly code = 'MEDIA_LIMIT_EXCEEDED';
-
-  constructor(
-    readonly actualBytes: number,
-    readonly maxBytes: number,
-  ) {
-    super(`Media exceeds the ${maxBytes}-byte limit (received at least ${actualBytes} bytes).`);
-    this.name = 'MediaLimitError';
-  }
-}
+// A second `MediaLimitError` used to live here with a different shape
+// (`actualBytes`/`maxBytes`, with a `code`) and nothing ever threw or imported
+// it; the one callers catch is `src/utils/mediaShared.ts`'s
+// (`actual`/`limit`). Two same-named classes meant a future
+// `instanceof MediaLimitError` could silently never match.
 
 export type InlineIneligibleReason =
   | 'not-image'

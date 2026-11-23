@@ -36,8 +36,14 @@ export class CancellableSemaphore {
   }
 
   async acquire(permits = 1, signal?: PermitSignal): Promise<() => void> {
-    const immediate = this.tryAcquire(permits);
-    if (immediate) return immediate;
+    // The fast path is only safe when the queue is empty. `drain` grants FIFO by
+    // permits, but letting a new caller try first meant a small request jumped
+    // ahead of a queued large reservation every time: under a steady trickle of
+    // `acquire(1)` calls a 100 MiB reservation could wait forever.
+    if (this.waiters.length === 0) {
+      const immediate = this.tryAcquire(permits);
+      if (immediate) return immediate;
+    }
     if (!this.isValidPermitCount(permits)) {
       throw new Error('Semaphore permit count must be a positive safe integer.');
     }

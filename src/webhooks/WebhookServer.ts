@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { logger } from '../utils/logger';
 import { healthMetrics } from '../utils/HealthMetrics';
 import { isSupportedPlatform } from '../core/platforms';
@@ -43,6 +44,36 @@ const log = logger.child({ module: 'WebhookServer' });
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 const POST_PATHS = new Set(['/webhook', '/webhook/github', '/webhook/seerr', '/webhook/jellyfin']);
 const GET_PATHS = new Set(['/health', '/live', '/ready', '/metrics']);
+
+/** Longest `X-Forwarded-For` header worth parsing; anything longer is junk. */
+const MAX_FORWARDED_HEADER_LENGTH = 1_024;
+
+/**
+ * The client address our own reverse proxy appended to `X-Forwarded-For`.
+ *
+ * The rightmost hop is the last one a proxy wrote; the leftmost is whatever the
+ * caller sent (`proxy_add_x_forwarded_for` appends). Only an IP literal is
+ * accepted — anything else (a hostname, `unknown`, an over-long header) returns
+ * `null`, which collapses those requests onto one shared bucket instead of
+ * letting a caller choose its bucket key.
+ */
+function forwardedClientAddress(req: Request): string | null {
+  const header = req.headers.get('x-forwarded-for');
+  if (!header || header.length > MAX_FORWARDED_HEADER_LENGTH) return null;
+  const hops = header.split(',');
+  const last = hops[hops.length - 1]?.trim();
+  if (!last) return null;
+  // `[2001:db8::1]:443` / `[2001:db8::1]` keep the address inside the brackets.
+  if (last.startsWith('[')) {
+    const end = last.indexOf(']');
+    const inner = end === -1 ? '' : last.slice(1, end);
+    return isIP(inner) ? inner : null;
+  }
+  if (isIP(last)) return last;
+  // IPv4 with a port (`203.0.113.5:51234`).
+  const host = last.split(':')[0] ?? '';
+  return isIP(host) ? host : null;
+}
 const MAX_READINESS_CHECKS = 32;
 
 type ReplayContext = {
@@ -625,13 +656,15 @@ export class WebhookServer {
     // The key must survive the documented reverse-proxy deployment: there every
     // peer is 127.0.0.1, so skipping the check for loopback (as the *delivery*
     // `ip:` key does) made the pre-auth limiter a no-op exactly where it is most
-    // needed. When the peer is loopback, key on the leftmost `X-Forwarded-For`
-    // hop (the real sender as the proxy reports it); otherwise the socket IP.
-    // This only affects unauthenticated throttling — delivery limiting still
-    // uses the `source:`/`ip:` keys and never trusts a forwarded header.
+    // needed. When the peer is loopback, key on the *rightmost* `X-Forwarded-For`
+    // hop — the one our own proxy appended. The leftmost hop is whatever the
+    // client sent, so keying on it let an unauthenticated caller mint a fresh
+    // bucket with every guess and made this throttle a no-op. This only affects
+    // unauthenticated throttling: delivery limiting still uses the
+    // `source:`/`ip:` keys and never trusts a forwarded header.
     if (this.preAuthLimiter) {
       const throttleKey = isLoopbackHost(ip)
-        ? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'ip:proxy'
+        ? `ip:${forwardedClientAddress(req) ?? 'proxy'}`
         : `ip:${ip}`;
       const preAuth = this.preAuthLimiter.consume([throttleKey], this.now());
       if (!preAuth.allowed) {

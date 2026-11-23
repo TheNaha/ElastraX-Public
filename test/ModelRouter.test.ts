@@ -222,6 +222,36 @@ describe('ModelRouter', () => {
     fallbackSpy.mockRestore();
   });
 
+  test('releases the half-open probe when the probe fails with a request-shaped 4xx', async () => {
+    // A non-provider-fault failure is not charged to the circuit, so nothing
+    // cleared the probe slot this attempt took. The circuit then sat half-open
+    // with its slot occupied forever, and the provider was skipped for the life
+    // of the process — with one provider, every turn threw AllProvidersOpenError.
+    const router = new ModelRouter();
+    const providers = providersOf(router);
+    let calls = 0;
+    const clientSpy = spyOn(providers[0]!.client, 'chatCompletionEnvelope')
+      .mockImplementation(async () => {
+        calls++;
+        if (calls <= 5) throw new Error('down');
+        if (calls === 6) throw new AIHttpError(400, 'context length exceeded');
+        return envelope('recovered');
+      });
+
+    for (let index = 0; index < 5; index++) {
+      await expect(router.chatCompletion([{ role: 'user', content: `failure ${index}` }])).rejects.toThrow('down');
+    }
+    expect(router.getProviderCircuit('llm').state).toBe('open');
+    setSystemTime(new Date('2024-01-01T00:02:00Z'));
+
+    await expect(router.chatCompletion([{ role: 'user', content: 'probe' }])).rejects.toThrow('context length exceeded');
+    expect(router.getProviderCircuit('llm').probeInFlight).toBe(false);
+
+    expect((await router.chatCompletion([{ role: 'user', content: 'retry' }])).content).toBe('recovered');
+    expect(router.getProviderCircuit('llm').state).toBe('closed');
+    clientSpy.mockRestore();
+  });
+
   test('releases a half-open probe when the consumer abandons the stream', async () => {
     // A consumer that breaks out of `for await` (an aborted turn, or a throw in
     // its own loop body) closes the generator without reaching the success or

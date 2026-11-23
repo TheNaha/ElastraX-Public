@@ -53,6 +53,16 @@ describe('EmbeddingService', () => {
     expect(Array.from(vectors[1]!)).toEqual([2, 2]);
   });
 
+  test('returns null for a blank input instead of a zero-length vector', async () => {
+    // A zero-length vector is truthy, so consumers stored it as a real embedding
+    // and the chunk then never matched a query space.
+    global.fetch = mock(async () => response([{ index: 0, embedding: [3, 3] }])) as unknown as typeof fetch;
+
+    const vectors = await EmbeddingService.embed(['   ', 'text']);
+    expect(vectors[0]).toBeNull();
+    expect(Array.from(vectors[1]!)).toEqual([3, 3]);
+  });
+
   test('rejects duplicate, missing, and out-of-range indices', async () => {
     global.fetch = mock(async () => response([
       { index: 0, embedding: [1] },

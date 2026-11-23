@@ -141,17 +141,33 @@ export class HealthMonitor {
     }
   }
 
-  private async pingJellyfin(baseUrl: string): Promise<void> {
+  /**
+   * One HTTP health check: resolve the URL, ping it, record the outcome.
+   *
+   * The three ping bodies were byte-for-byte copies of this, so a change to the
+   * classification ("HTTP <status>" vs the error message) had to be made three
+   * times. `resolveUrl` runs inside the try so a malformed configured URL is an
+   * unhealthy result rather than a throw that leaves the service "unknown".
+   */
+  private async pingHttp(
+    name: string,
+    resolveUrl: () => string,
+    init?: RequestInit,
+  ): Promise<void> {
     try {
-      const response = await this.fetchWithTimeout(endpoint(baseUrl, 'System/Info/Public'));
+      const response = await this.fetchWithTimeout(resolveUrl(), init);
       healthMetrics.setServiceHealth(
-        'jellyfin',
+        name,
         response.ok ? 'healthy' : 'unhealthy',
         response.ok ? undefined : `HTTP ${response.status}`,
       );
     } catch (error) {
-      healthMetrics.setServiceHealth('jellyfin', 'unhealthy', getErrorMessage(error));
+      healthMetrics.setServiceHealth(name, 'unhealthy', getErrorMessage(error));
     }
+  }
+
+  private async pingJellyfin(baseUrl: string): Promise<void> {
+    await this.pingHttp('jellyfin', () => endpoint(baseUrl, 'System/Info/Public'));
   }
 
   private async pingSeerr(baseUrl: string): Promise<void> {
@@ -160,33 +176,15 @@ export class HealthMonitor {
       healthMetrics.setServiceHealth('seerr', 'unhealthy', 'SEERR_API_KEY is not configured');
       return;
     }
-    try {
-      const response = await this.fetchWithTimeout(endpoint(baseUrl, 'status'), {
-        headers: { 'X-Api-Key': apiKey },
-      });
-      healthMetrics.setServiceHealth(
-        'seerr',
-        response.ok ? 'healthy' : 'unhealthy',
-        response.ok ? undefined : `HTTP ${response.status}`,
-      );
-    } catch (error) {
-      healthMetrics.setServiceHealth('seerr', 'unhealthy', getErrorMessage(error));
-    }
+    await this.pingHttp('seerr', () => endpoint(baseUrl, 'status'), {
+      headers: { 'X-Api-Key': apiKey },
+    });
   }
 
   private async pingLLM(target: { key: string; baseUrl: string; apiKey: string }): Promise<void> {
-    try {
-      const headers: Record<string, string> = {};
-      if (target.apiKey) headers.Authorization = `Bearer ${target.apiKey}`;
-      const response = await this.fetchWithTimeout(openAiModelsUrl(target.baseUrl), { headers });
-      healthMetrics.setServiceHealth(
-        target.key,
-        response.ok ? 'healthy' : 'unhealthy',
-        response.ok ? undefined : `HTTP ${response.status}`,
-      );
-    } catch (error) {
-      healthMetrics.setServiceHealth(target.key, 'unhealthy', getErrorMessage(error));
-    }
+    const headers: Record<string, string> = {};
+    if (target.apiKey) headers.Authorization = `Bearer ${target.apiKey}`;
+    await this.pingHttp(target.key, () => openAiModelsUrl(target.baseUrl), { headers });
   }
 
   private async pingYtDlp(): Promise<void> {

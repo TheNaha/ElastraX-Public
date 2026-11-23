@@ -83,6 +83,30 @@ describe('DiscordProvider', () => {
     expect(provider.isOperational).toBe(false);
   });
 
+  test('marks ready and seeds the owner when shardReady arrives before clientReady', async () => {
+    // discord.js emits `ShardReady` then `clientReady` on a normal boot. When
+    // `markResumed` set the status to 'running' first, the status-based dedupe in
+    // `markReady` returned early: the owner role was never seeded and the login
+    // was never logged.
+    const client = createFakeClient();
+    client.login = mock(async () => {});
+    discordProviderDeps.createClient = () => asDiscordClient(client);
+
+    const provider = new DiscordProvider();
+    const seedSpy = spyOn(
+      provider as unknown as { seedOwner: (generation: number) => Promise<void> },
+      'seedOwner',
+    ).mockResolvedValue(undefined);
+
+    await provider.start();
+    await client.emit('shardReady', 0);
+    await client.emit('clientReady');
+
+    expect(provider.isOperational).toBe(true);
+    expect(seedSpy).toHaveBeenCalledTimes(1);
+    seedSpy.mockRestore();
+  });
+
   test('logs in and forwards non-bot messages to the registered handler', async () => {
     const client = createFakeClient();
     discordProviderDeps.createClient = () => asDiscordClient(client);

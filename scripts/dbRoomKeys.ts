@@ -19,6 +19,7 @@
 
 import { Database } from 'bun:sqlite';
 import { resolveDatabasePath } from '../src/config/database';
+import { withImmediateTransaction } from '../src/db/runtime';
 import {
   ROOM_KEY_MIGRATION_TAG,
   ROOM_KEY_MIGRATION_WHEN,
@@ -112,39 +113,51 @@ function recordConflicts(sqlite: Database, collisions: RoomKeyCollision[]): numb
        (fingerprint, conflict_type, platform, room_key, remote_room_id, legacy_room_id, details, detected_by, detected_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  let recorded = 0;
-  for (const collision of collisions) {
-    if (collision.kind.startsWith('recorded:')) continue;
-    const platform = collision.platform ?? '';
-    const fingerprint = [
-      'audit',
-      collision.kind,
-      platform,
-      collision.table ?? '',
-      collision.rowId ?? '',
-      collision.roomKey ?? '',
-      collision.remoteRoomId ?? '',
-      collision.legacyRoomId ?? '',
-    ].join('|');
-    const result = insert.run(
-      fingerprint,
-      collision.kind,
-      platform,
-      collision.roomKey,
-      collision.remoteRoomId,
-      collision.legacyRoomId,
-      collision.detail,
-      'script:dbRoomKeys',
-      now,
-    );
-    recorded += Number(result.changes);
-  }
-  return recorded;
+  // One transaction: an interrupt used to leave a partially recorded audit that
+  // looked complete on the next read. Idempotent on rerun either way, but the
+  // operator could not tell a finished audit from a truncated one.
+  return withImmediateTransaction(sqlite, () => {
+    let recorded = 0;
+    for (const collision of collisions) {
+      if (collision.kind.startsWith('recorded:')) continue;
+      const platform = collision.platform ?? '';
+      const fingerprint = [
+        'audit',
+        collision.kind,
+        platform,
+        collision.table ?? '',
+        collision.rowId ?? '',
+        collision.roomKey ?? '',
+        collision.remoteRoomId ?? '',
+        collision.legacyRoomId ?? '',
+      ].join('|');
+      const result = insert.run(
+        fingerprint,
+        collision.kind,
+        platform,
+        collision.roomKey,
+        collision.remoteRoomId,
+        collision.legacyRoomId,
+        collision.detail,
+        'script:dbRoomKeys',
+        now,
+      );
+      recorded += Number(result.changes);
+    }
+    return recorded;
+  });
 }
 
 function printHuman(options: Options, stats: RoomKeyStats, collisions: RoomKeyCollision[], readOnly: boolean, recorded: number): void {
   console.log(`[db:room-keys] migration ${ROOM_KEY_MIGRATION_TAG} (when=${ROOM_KEY_MIGRATION_WHEN})`);
-  console.log(`[db:room-keys] connection: ${readOnly ? 'read-only' : 'read/write (no writes issued)'}`);
+  // `--record-conflicts` opens read/write and writes audit rows, so the old fixed
+  // "no writes issued" label was false in that mode.
+  const connection = readOnly
+    ? 'read-only'
+    : recorded > 0
+      ? 'read/write (audit rows written)'
+      : 'read/write (no writes issued)';
+  console.log(`[db:room-keys] connection: ${connection}`);
   console.log('[db:room-keys] registry');
   console.log(`  room_keys rows            : ${stats.roomKeys}`);
   console.log(`  with legacy room id       : ${stats.withLegacyRoomId}`);

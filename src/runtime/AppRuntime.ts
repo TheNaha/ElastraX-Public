@@ -15,6 +15,7 @@ import {
   consumeTaskBudget,
   describePolicy,
   logRefusal as logTaskRefusal,
+  ScheduledTaskUnavailableError,
 } from '../utils/scheduledTasks';
 import { DigestService } from '../utils/DigestService';
 import { healthMetrics } from '../utils/HealthMetrics';
@@ -41,7 +42,8 @@ import { pickWebhookText } from '../webhooks/utils';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { withCancellableTimeout } from '../utils/withTimeout.js';
 import { nowISO } from '../utils/date.js';
-import { randomUUID, createHash } from 'node:crypto';
+import { hashCompositeKey } from '../utils/compositeKey';
+import { randomUUID } from 'node:crypto';
 
 type SenderFn = (chatId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -154,9 +156,6 @@ export function redactSecrets(input: string): string {
  * was dropped by the agent's duplicate guard — the room got exactly one reply
  * and then silence for the life of the retention window.
  */
-/** Field separator for hashed composite keys, matching `OutboxService.idempotencyKey`. */
-const FIELD_SEPARATOR = '\u0000';
-
 /**
  * Monotonic per-process counter, so two fires in the same millisecond still get
  * distinct ids (`Date.now()` alone has millisecond resolution).
@@ -170,10 +169,13 @@ function scheduledTaskMessageId(request: {
   firedAt: number;
 }): string {
   scheduledTaskSequence += 1;
-  const digest = createHash('sha256')
-    .update(`${request.platform}${FIELD_SEPARATOR}${request.roomKey}${FIELD_SEPARATOR}${request.instruction}${FIELD_SEPARATOR}${request.firedAt}${FIELD_SEPARATOR}${scheduledTaskSequence}`)
-    .digest('hex')
-    .slice(0, 24);
+  const digest = hashCompositeKey([
+    request.platform,
+    request.roomKey,
+    request.instruction,
+    String(request.firedAt),
+    String(scheduledTaskSequence),
+  ], 24);
   return `scheduled-${digest}`;
 }
 
@@ -625,8 +627,17 @@ export class AppRuntime {
     // its message handler and budget) installed.
     this.scheduler.registerTaskRunner?.(null);
 
+    // Stop feeding inbound events into the runtime. Providers are stopped much
+    // later (after the queues drain), so an event that arrives in between is
+    // discarded here; say so, because the inbox is a dedupe ledger and has no
+    // replay path that could recover it later.
     for (const provider of this.providers) {
-      provider.onMessage?.(async () => {});
+      provider.onMessage?.(async ctx => {
+        logger.warn(
+          { chatId: ctx.chatId, platform: ctx.platform, messageId: ctx.messageId },
+          'Incoming message dropped: runtime is shutting down',
+        );
+      });
     }
     this.senderPlatforms.clear();
     // Each step is isolated. A single `try` around the whole ordered sequence
@@ -881,22 +892,26 @@ export class AppRuntime {
     logger.info({ policy: describePolicy(policy), deniedTools: deniedTools.length }, '[ScheduledTasks] Enabled');
 
     this.scheduler.registerTaskRunner(async request => {
-      const decision = consumeTaskBudget(budget, policy, request.roomKey);
-      if (!decision.allowed) {
-        logTaskRefusal(request.roomKey, decision.reason);
-        return;
-      }
+      // Check availability *before* charging the budget: a run that could not
+      // start spent nothing, and charging it burned the day's quota for a turn
+      // that never happened.
       const provider = this.operationalProviders().find(candidate => candidate.name === request.platform);
       if (!provider) {
         logTaskRefusal(request.roomKey, `platform ${request.platform} is not operational`);
-        return;
+        // Nothing ran and nothing was spent: the scheduler defers with its
+        // larger budget instead of retiring the reminder or marking it sent.
+        throw new ScheduledTaskUnavailableError(`platform ${request.platform} is not operational`);
+      }
+      const decision = consumeTaskBudget(budget, policy, request.roomKey);
+      if (!decision.allowed) {
+        logTaskRefusal(request.roomKey, decision.reason);
+        throw new ScheduledTaskUnavailableError(decision.reason);
       }
       const ctx = this.buildScheduledTaskContext(request, provider, deniedTools);
-      try {
-        await this.messageHandler(ctx);
-      } catch (error) {
-        logger.error({ err: error, roomKey: request.roomKey }, '[ScheduledTasks] Task run failed');
-      }
+      // `handleMessageInternal` answers its own AI-phase failures, so a throw
+      // here means the run produced nothing (or shutdown cancelled it) — again a
+      // failed delivery, not a delivered reminder.
+      await this.messageHandler(ctx);
     });
   }
 

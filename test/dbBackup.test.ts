@@ -240,6 +240,32 @@ describe('backupDatabase', () => {
   });
 
   /**
+   * A SIGKILL between `VACUUM INTO` and the atomic publish leaves a dot-prefixed
+   * temporary snapshot. The orphan sweep skips dot-files (they may belong to a
+   * live run), so nothing ever collected these and each crash leaked a full-size
+   * copy of the database.
+   */
+  test('sweeps a stale temporary snapshot but keeps a fresh one', async () => {
+    const backupDir = join(TMP, 'temp-sweep-backups');
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const stale = join(backupDir, '.stale.db.1234.tmp');
+    const fresh = join(backupDir, '.fresh.db.5678.tmp');
+    writeFileSync(stale, 'stale');
+    writeFileSync(fresh, 'fresh');
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+
+    const sourcePath = join(TMP, 'temp-sweep-source.db');
+    const source = newLiveDb(sourcePath);
+    source.close();
+    const result = await backupDatabase({ dbPath: sourcePath, backupDir, keep: 5 });
+    expect(result.ok).toBe(true);
+
+    expect(() => statSync(stale)).toThrow();
+    expect(statSync(fresh).size).toBe('fresh'.length);
+  });
+
+  /**
    * A manifest the reader cannot parse (bit rot, a future `formatVersion`, a
    * hand edit) made its otherwise-valid snapshot look like an orphan, and the
    * sweep deleted a real backup. Skipping the sweep when any manifest is

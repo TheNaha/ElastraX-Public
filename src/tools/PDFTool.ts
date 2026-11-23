@@ -106,10 +106,16 @@ export class PDFTool extends BaseTool<PDFArgs> {
               description: 'remove_pages: comma-separated 1-based page numbers, e.g. "1,3,5"',
             },
             degrees: { type: 'integer', enum: [90, 180, 270], description: 'rotate: clockwise degrees (90, 180, or 270)' },
-            watermark_text: { type: 'string', description: 'add_watermark: diagonal text overlay' },
-            title: { type: 'string', description: 'edit_metadata: document title' },
-            author: { type: 'string', description: 'edit_metadata: document author' },
-            subject: { type: 'string', description: 'edit_metadata: document subject' },
+            watermark_text: {
+              type: 'string',
+              // Bounded: the text is laid out once per page of a <=100 MiB PDF, so
+              // an unbounded string multiplies the work by the page count.
+              maxLength: 200,
+              description: 'add_watermark: diagonal text overlay (max 200 characters)',
+            },
+            title: { type: 'string', maxLength: 256, description: 'edit_metadata: document title' },
+            author: { type: 'string', maxLength: 256, description: 'edit_metadata: document author' },
+            subject: { type: 'string', maxLength: 256, description: 'edit_metadata: document subject' },
           },
           required: ['action'],
         },
@@ -286,7 +292,9 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'add_watermark': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          const wmText = String(args.watermark_text || 'WATERMARK');
+          // Clamped as well as schema-bounded: a provider that ignores schema
+          // hints still cannot hand over an unbounded string.
+          const wmText = String(args.watermark_text || 'WATERMARK').slice(0, 200);
           await ctx.react?.('⏳');
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -315,10 +323,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
           try {
             const text = await extractPdfText(pdfBytes);
             if (!text) return t(lang, 'pdf.no_text');
-            return text.length > 4000 ? text.slice(0, 4000) + '\n\n[... truncated]' : text;
+            return text.length > 4000 ? text.slice(0, 4000) + t(lang, 'pdf.truncated') : text;
           } catch (error: unknown) {
             if (error instanceof PdfTextExtractionUnavailableError) {
-              return `${t(lang, 'pdf.parse_not_installed')} Run \`bun add pdf-parse\` to enable text extraction.`;
+              return `${t(lang, 'pdf.parse_not_installed')}${t(lang, 'pdf.parse_install_hint')}`;
             }
             throw error;
           }

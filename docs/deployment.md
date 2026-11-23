@@ -105,10 +105,16 @@ Back up the named volume before upgrading. Litestream remains optional:
 
 ```bash
 cp litestream.yml.example litestream.yml
-docker compose --profile backup up -d
+# Edit litestream.yml (bucket/region/endpoint). Compose mounts ${LITESTREAM_CONFIG},
+# which defaults to ./litestream.yml.example — point it at the edited copy:
+LITESTREAM_CONFIG=./litestream.yml docker compose --profile backup up -d
 ```
 
-The backup sidecar receives only the two Litestream credential variables rather than the bot's full `.env` file.
+Without `LITESTREAM_CONFIG`, Compose mounts the untouched example and the sidecar
+replicates to the placeholder bucket. The sidecar mounts that file read-only at
+`/etc/litestream.yml` and receives only `LITESTREAM_ACCESS_KEY_ID` and
+`LITESTREAM_SECRET_ACCESS_KEY` (plus `LITESTREAM_CONFIG`) rather than the bot's
+full `.env` file.
 
 ## Release checks
 
