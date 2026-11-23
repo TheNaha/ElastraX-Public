@@ -20,13 +20,14 @@ The default handle is a singleton exposed as `db` (Drizzle client) and `sqlite` 
 
 1. Ensures the lease table.
 2. Inspects the migration state from `drizzle/migrations/`.
-3. Acquires the migration lease (`elastrax:migration`); if another process holds it, startup fails.
+3. Reaps a lease left behind by a dead process, then acquires the migration lease (`elastrax:migration`); if a live process holds it, startup fails. A lease records `<namespace>:<pid>:<uuid>`, where the namespace is `HOSTNAME` (the container id under Docker), and is only reaped when that namespace is this process's — a pid means nothing across pid namespaces, so another container's lease is left to expire on its own.
+   Consequence: after a hard kill, a plain restart (same container) recovers immediately, while a *recreated* container (new hostname) waits out the 300 s TTL once.
 4. Compares the stored schema fingerprint with the live schema. The fingerprint is a cache, so a stored migration count behind the journal means a crash happened between `migrate()` and the recording step: the fingerprint is re-recorded with a warning. A mismatch with an up-to-date count is a real schema change without a migration and aborts startup.
 5. Applies pending forward migrations with `drizzle migrate`.
 6. Validates the schema contract (`validateSchemaContract` in `src/db/migrations.ts`).
 7. Runs `afterMigrationCallbacks` to invalidate schema-aware caches. The only registered callback is the room-key schema catalog (`src/db/rooms.ts`), which memoises `sqlite_master` / `pragma_table_xinfo` probes per database handle so room-key resolution does not query the catalog on every inbound message.
 8. Records a schema fingerprint keyed by the newest journal `when` value and applied migration count.
-9. Acquires the runtime lease (`elastrax:runtime`) with a heartbeat (renewed every `ttlMs / 3`, default 300 s TTL). If the runtime lease is held by another process, startup fails — this is the single-instance guard: two bots must never open the same data volume.
+9. Acquires the runtime lease (`elastrax:runtime`) with a heartbeat (renewed every `ttlMs / 3`, default 300 s TTL). If a live process holds it, startup fails — this is the single-instance guard: two bots must never open the same data volume. A stale lease from a dead owner in this namespace is reaped as in step 3.
 
 ## Migrations
 
