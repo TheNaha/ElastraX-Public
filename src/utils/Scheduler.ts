@@ -1,7 +1,6 @@
 import { db } from '../db';
 import { reminders } from '../db/schema';
 import { asc, eq, lte, and, or, isNull } from 'drizzle-orm';
-import { readIntegerEnv } from '../config/runtime';
 import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t } from './i18n';
@@ -15,7 +14,7 @@ import {
   remoteRoomIdFromKey,
   remoteRoomIdFromRoomKey,
 } from '../messaging/roomKeys';
-import { parseAgentTaskMessage, ScheduledTaskUnavailableError } from './scheduledTasks';
+import { parseAgentTaskMessage, readScheduledTaskTimeoutMs, ScheduledTaskUnavailableError } from './scheduledTasks';
 
 type SendFn = (chatRoomId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -35,7 +34,6 @@ export type ScheduledTaskFn = (request: {
 
 const STALE_CLAIM_MS = 2 * 60_000;
 const SEND_TIMEOUT_MS = 15_000;
-const TASK_TIMEOUT_MS = 120_000;
 /** Upper bound on catch-up steps when a recurring reminder was missed for a long time. */
 const MAX_CATCHUP_STEPS = 400;
 const MIN_INTERVAL_MS = 60_000;
@@ -313,7 +311,7 @@ export class Scheduler {
    * abort, and one who lowered it got none of the protection.
    */
   static taskTimeoutMs(): number {
-    return readIntegerEnv(process.env.SCHEDULED_TASKS_TIMEOUT_MS, TASK_TIMEOUT_MS, { min: 5_000, max: 900_000 });
+    return readScheduledTaskTimeoutMs(process.env);
   }
 
   /**

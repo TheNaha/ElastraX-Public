@@ -42,11 +42,6 @@ const SOURCE_SUFFIX = ']';
  */
 const DOCUMENT_ID_PATTERN = /^doc_[0-9a-z]+_[0-9a-z]+$/;
 
-/** Neutralise LIKE metacharacters in a value that must match literally. */
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, character => `\\${character}`);
-}
-
 export const MAX_DOCUMENT_CHARS = 2_000_000;
 const CHUNK_TARGET_CHARS = 1_200;
 export const CHUNK_OVERLAP_CHARS = 200;
@@ -368,7 +363,10 @@ function selectCandidateChunks(roomKey: string, query: string): ChunkRow[] {
   const matched = db
     .select(CHUNK_COLUMNS)
     .from(memories)
-    .where(and(base, or(...terms.map(term => like(memories.content, `%${escapeLike(term)}%`)))))
+    .where(and(base, // No LIKE escaping: `queryTerms` splits on `[^a-z0-9]+`, so a term cannot
+    // contain `%`, `_` or a backslash. (Drizzle's `like()` also emits no ESCAPE
+    // clause, so escaping with a backslash would have matched nothing.)
+    or(...terms.map(term => like(memories.content, `%${term}%`)))))
     .orderBy(desc(memories.created_at))
     .limit(CANDIDATE_CHUNK_LIMIT)
     .all();

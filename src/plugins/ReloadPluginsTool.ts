@@ -2,6 +2,7 @@ import { BaseTool, type ToolArgs, ToolDefinition } from '../tools/BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { getPluginLoadReports, reloadRegistry } from '../tools/registry';
 import { getErrorMessage } from '../utils/errorUtils';
+import { t } from '../utils/i18n';
 
 /**
  * Declares what this plugin asks for so the loader can gate it. `owner` sits
@@ -47,9 +48,10 @@ export class ReloadPluginsTool extends BaseTool<ToolArgs> {
   }
 
   async execute(_args: ToolArgs, ctx: MessageContext): Promise<string> {
-    if (!this.isEnabled()) return 'Plugin reload is disabled until explicitly enabled by the bot owner.';
+    const lang = ctx.language ?? 'en';
+    if (!this.isEnabled()) return t(lang, 'reload.disabled');
     if (!(await ctx.checkPermissions('owner'))) {
-      return '❌ Only the bot owner can reload plugins.';
+      return t(lang, 'reload.owner_only');
     }
     try {
       await reloadRegistry();
@@ -57,18 +59,20 @@ export class ReloadPluginsTool extends BaseTool<ToolArgs> {
       const refused = reports.filter(report => report.status === 'refused');
       const unreviewed = reports.filter(report => report.status === 'loaded-unreviewed');
       const loaded = reports.filter(report => report.status === 'loaded');
-      const lines = [`✅ Registry reloaded: ${loaded.length} manifested plugin(s) loaded.`];
+      const lines = [t(lang, 'reload.done', { loaded: loaded.length })];
       if (unreviewed.length > 0) {
-        lines.push(`⚠️ ${unreviewed.length} plugin(s) loaded with no manifest (unreviewed).`);
+        lines.push(t(lang, 'reload.unreviewed', { count: unreviewed.length }));
       }
       if (refused.length > 0) {
-        lines.push(`🚫 ${refused.length} plugin(s) refused:`);
-        for (const report of refused) lines.push(`   • ${report.reason ?? 'unknown reason'}`);
+        lines.push(t(lang, 'reload.refused_heading', { count: refused.length }));
+        for (const report of refused) {
+          lines.push(t(lang, 'reload.refused_item', { reason: report.reason ?? t(lang, 'reload.unknown_reason') }));
+        }
       }
       return lines.join('\n');
     } catch (err: unknown) {
       const msg = getErrorMessage(err);
-      return `❌ Failed to reload plugins: ${msg}`;
+      return t(lang, 'reload.failed', { msg });
     }
   }
 }

@@ -37,6 +37,17 @@ export type ScheduledTaskPolicy = {
   deniedTools: string[];
 };
 
+/**
+ * The bound for a single scheduled agent run.
+ *
+ * `Scheduler.taskTimeoutMs()` enforces it and the policy reports it. The bounds
+ * used to be written twice (here and in `Scheduler`), so raising one silently
+ * left the other in place.
+ */
+export function readScheduledTaskTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  return readIntegerEnv(env.SCHEDULED_TASKS_TIMEOUT_MS, 120_000, { min: 5_000, max: 900_000 });
+}
+
 export function readScheduledTaskPolicy(env: NodeJS.ProcessEnv = process.env): ScheduledTaskPolicy {
   const allowedRooms = (env.SCHEDULED_TASKS_ALLOWED_ROOMS ?? '')
     .split(',')
@@ -47,7 +58,7 @@ export function readScheduledTaskPolicy(env: NodeJS.ProcessEnv = process.env): S
     allowedRooms,
     maxRunsPerDay: readIntegerEnv(env.SCHEDULED_TASKS_MAX_RUNS_PER_DAY, 20, { min: 0, max: 10_000 }),
     maxRunsPerRoomPerDay: readIntegerEnv(env.SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY, 4, { min: 0, max: 1_000 }),
-    timeoutMs: readIntegerEnv(env.SCHEDULED_TASKS_TIMEOUT_MS, 120_000, { min: 5_000, max: 900_000 }),
+    timeoutMs: readScheduledTaskTimeoutMs(env),
     // A run with nobody watching must not be able to change bot-wide or
     // destructive state, so these are removed from the tool set outright.
     deniedTools: ['owner_admin', 'role', 'config', 'reload_plugins', 'groupadmin', 'knowledge', 'reminder'],

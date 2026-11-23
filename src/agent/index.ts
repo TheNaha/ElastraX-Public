@@ -704,7 +704,11 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       shouldTriggerAI = true;
     }
 
-    if (isChatCommand(text) || text.startsWith('/')) {
+    // Any slash-prefixed message triggers the AI lane: `/chat` is handled as a
+    // marker above, and everything else that reaches here is text the group
+    // asked the bot to consider (the slash router already redirected real
+    // commands). The earlier `isChatCommand(text) ||` was subsumed by this test.
+    if (text.startsWith('/')) {
       shouldTriggerAI = true;
     }
     // Check if the bot was explicitly mentioned using its ID.
@@ -860,7 +864,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
   // /chat with no additional text in a group: prompt the user for input.
   if (!userContent && !ctx.hasMedia) {
     if (isGroup && text.toLowerCase().startsWith('/chat')) {
-      await deliverDurableText(ctx, t(ctx.language, 'agent.chat_prompt') || 'What would you like to talk about?', 'chat:prompt');
+      // `t()` always returns a string (falling back to `en`), so the hardcoded
+      // English tail was unreachable — and a latent i18n bypass if it ever ran.
+      await deliverDurableText(ctx, t(ctx.language, 'agent.chat_prompt'), 'chat:prompt');
       return;
     }
     return;

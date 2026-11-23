@@ -39,7 +39,6 @@ const DEFAULT_POLICY: RetentionPolicy = {
 
 // Whitelist of allowed table names for SQL queries (prevents SQL injection)
 const ALLOWED_TABLES = new Set([
-  'raw_messages',
   'messages',
   'reminders',
   'message_inbox',
