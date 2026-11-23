@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `4683705` (code through maintenance pass 9; docs verified and resynced 2026-11-22)
-**Date:** 2026-11-22
+**Recorded Commit:** `a2755b0` (code through maintenance pass 9; docs re-verified 2026-11-23)
+**Date:** 2026-11-23
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
