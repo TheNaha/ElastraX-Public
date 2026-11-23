@@ -10,7 +10,10 @@
  *    owner, otherwise a fresh Telegram or Discord deployment has no `owner` and
  *    every owner-only tool is unreachable there.
  */
-import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
+import { describe, test, expect, beforeEach, afterAll, spyOn } from 'bun:test';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { MessageContext } from '../src/core/MessageContext';
 
 const { AuthService } = await import('../src/utils/AuthService');
@@ -670,6 +673,78 @@ describe('TelegramProvider lifecycle', () => {
       expect(received!.quoted?.messageType).toBe('imageMessage');
       expect(received!.quoted?.stanzaId).toBe('41');
       await provider.stop();
+    });
+
+    test('a quoted attachment is downloadable and lands on ctx.quoted', async () => {
+      // The descriptor and the loader used to describe only the current message,
+      // so replying to an image with "what is this?" gave the model a media note
+      // and every media tool "Attachment not found".
+      process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+      stubBot();
+      let messageCallback: ((ctx: unknown) => Promise<void>) | undefined;
+      telegramProviderDeps.createBot = () => ({
+        on: (event: string, handler: (ctx: unknown) => Promise<void>) => {
+          if (event === 'message') messageCallback = handler;
+        },
+        api: {
+          getFile: async () => ({ file_path: 'photos/file_0.jpg' }),
+          sendMessage: async () => ({ message_id: 1 }),
+        } as never,
+        stop: () => undefined,
+        catch: () => undefined,
+        start: async (options?: { onStart?: (info: { id: number; username: string }) => Promise<void> }) => {
+          await options?.onStart?.({ id: 777, username: 'elastrax_bot' });
+        },
+      }) as never;
+
+      const quotedPath = join(tmpdir(), `elastrax-quoted-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
+      writeFileSync(quotedPath, Buffer.from([1, 2, 3, 4]));
+
+      const provider = new TelegramProvider();
+      // The telegram download seam is stubbed rather than the global media store,
+      // so this test cannot race another file's `mediaStorageDeps` spy.
+      const downloadSpy = spyOn(
+        provider as unknown as { downloadToStorage: (message: unknown) => Promise<{ mediaPath: string; mime: string } | null> },
+        'downloadToStorage',
+      ).mockResolvedValue({ mediaPath: quotedPath, mime: 'image/jpeg' });
+      let received: MessageContext | null = null;
+      provider.onMessage(async ctx => { received = ctx; });
+      await provider.start();
+
+      try {
+        await messageCallback!(makeContext({
+          update_id: 3,
+          message: {
+            message_id: 44,
+            date: 1000,
+            chat: { id: 12345, type: 'private' },
+            from: { id: 67890, first_name: 'TestUser', is_bot: false },
+            text: 'what is this?',
+            reply_to_message: {
+              message_id: 41,
+              date: 900,
+              chat: { id: 12345, type: 'private' },
+              from: { id: 67890, first_name: 'TestUser', is_bot: false },
+              photo: [{ file_id: 'q1', file_size: 99, width: 80, height: 60 }],
+            },
+            entities: [],
+          },
+        }));
+
+        const quotedDescriptor = received!.mediaAttachments?.find(entry => entry.origin === 'quoted');
+        expect(quotedDescriptor).toBeDefined();
+
+        const bytes = await received!.downloadMedia!(quotedDescriptor!.id);
+        expect(bytes ? Array.from(bytes) : null).toEqual([1, 2, 3, 4]);
+        // The load also reflects onto ctx.quoted for the tools that read
+        // `quoted.mediaPath` instead of calling downloadMedia.
+        expect(received!.quoted?.mediaPath).toBe(quotedPath);
+        expect(quotedDescriptor!.state).toBe('ready');
+      } finally {
+        downloadSpy.mockRestore();
+        rmSync(quotedPath, { force: true });
+        await provider.stop();
+      }
     });
   });
 });

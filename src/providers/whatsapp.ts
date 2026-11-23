@@ -885,7 +885,13 @@ export class WhatsAppProvider implements BotProvider {
         const chunks = chunkWhatsAppText(text);
         if (chunks.length === 0) return;
         await socket.sendMessage(jid, { text: chunks[0], edit: key as proto.IMessageKey });
-        for (const chunk of chunks.slice(1)) await socket.sendMessage(jid, { text: chunk });
+        // Continuations are new bot messages; registering them lets a reaction on
+        // the tail of a long answer reach feedback (Discord and Telegram already
+        // record theirs).
+        for (const chunk of chunks.slice(1)) {
+          const sent = await socket.sendMessage(jid, { text: chunk });
+          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+        }
       },
 
       react: async (emoji: string) => {

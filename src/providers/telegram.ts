@@ -530,14 +530,15 @@ export class TelegramProvider implements BotProvider {
   }
 
   /** Download a Telegram file to a stored media path. */
-  private async downloadToStorage(ctx: GrammyContext): Promise<{ mediaPath: string; mime: string } | null> {
+  private async downloadToStorage(message: MessageCarrier | undefined): Promise<{ mediaPath: string; mime: string } | null> {
     const bot = this.requireBot('downloadMedia');
     // Read the message itself, not the Context: grammy's `Context` exposes only
     // `msg`, `message`, `chat`, `from` and `me`. The media fields (`photo`,
     // `video`, `document`, …) and `text`/`caption` live on the message, so
     // reading them off the Context yielded `undefined` - which made every
-    // Telegram attachment invisible (hasMedia=false, no download).
-    const media = mediaOf(ctx.msg as unknown as MessageCarrier | undefined);
+    // Telegram attachment invisible (hasMedia=false, no download). The message is
+    // a parameter so the *quoted* message can be downloaded the same way.
+    const media = mediaOf(message);
     if (!media) return null;
     if (media.size && media.size > MAX_MEDIA_BYTES) {
       throw new ProviderOperationError('telegram', 'downloadMedia', `Attachment exceeds ${MAX_MEDIA_BYTES} bytes.`, undefined, 'UNSUPPORTED');
@@ -643,6 +644,68 @@ export class TelegramProvider implements BotProvider {
         }]
       : [];
 
+    // The replied-to message. WhatsApp and Discord describe quoted media in
+    // `mediaAttachments`, and the shared media tools resolve a target through
+    // `ctx.quoted.mediaPath` or `ctx.downloadMedia(attachmentId)`; Telegram
+    // described only the current message, so replying to an image with "what is
+    // this?" reached the model as media it could never load.
+    const quotedMessage = ctx.msg?.reply_to_message;
+    const quotedMedia = quotedMessage ? mediaOf(quotedMessage as unknown as MessageCarrier) : null;
+    const quoted = this.buildQuoted(ctx);
+    const quotedAttachmentId = quotedMedia && quotedMessage ? `quoted:telegram:${quotedMessage.message_id}` : null;
+    if (quotedMedia && quotedAttachmentId) {
+      attachments.push({
+        id: quotedAttachmentId,
+        index: attachments.length,
+        origin: 'quoted',
+        providerId: quotedMedia.fileId,
+        filename: quotedMedia.name,
+        mimeType: quotedMedia.mime,
+        sizeBytes: quotedMedia.size,
+        state: quotedMedia.size && quotedMedia.size > MAX_MEDIA_BYTES ? 'skipped' : 'pending',
+        ...(quotedMedia.size && quotedMedia.size > MAX_MEDIA_BYTES
+          ? { error: `Telegram attachment exceeds ${MAX_MEDIA_BYTES} bytes.` }
+          : {}),
+      });
+    }
+
+    /**
+     * Download the quoted message's media once, and reflect it onto `quoted` so
+     * the shared media helpers (`ctx.quoted.mediaPath`, the attachment list and
+     * the history backfill) see it the way they do on the other platforms.
+     */
+    let quotedPath: string | undefined;
+    const downloadQuotedMedia = async (): Promise<string | null> => {
+      if (quotedPath) return quotedPath;
+      if (!quotedMessage || !quotedMedia) return null;
+      const descriptor = quotedAttachmentId ? attachments.find(entry => entry.id === quotedAttachmentId) : undefined;
+      if (descriptor?.state === 'skipped') return null;
+      try {
+        const saved = await this.downloadToStorage(quotedMessage as unknown as MessageCarrier);
+        if (!saved) {
+          if (descriptor) descriptor.state = 'error';
+          return null;
+        }
+        quotedPath = saved.mediaPath;
+        if (quoted) {
+          quoted.mediaPath = saved.mediaPath;
+          quoted.mimeType = saved.mime;
+        }
+        if (descriptor) {
+          descriptor.mediaPath = saved.mediaPath;
+          descriptor.state = 'ready';
+        }
+        return saved.mediaPath;
+      } catch (error) {
+        log.debug({ err: error }, '[Telegram] Quoted media download failed');
+        if (descriptor) {
+          descriptor.state = 'error';
+          descriptor.error = safeErrorMessage(error);
+        }
+        return null;
+      }
+    };
+
     // Lazy, like WhatsApp and Discord: constructing a context must not start a
     // download (`MessageContext` documents this and both other providers honour
     // it). Telegram downloaded eagerly, so a turn the agent then dropped — rate
@@ -651,10 +714,13 @@ export class TelegramProvider implements BotProvider {
     // descriptor reflection lives *inside* the operation because reading
     // `.then` on a lazy promise starts it.
     const mediaReady = createLazyPromise(async () => {
-      if (!media) return;
+      if (!media) {
+        if (quotedMedia) await downloadQuotedMedia();
+        return;
+      }
       if (attachments[0]?.state === 'skipped') return;
       try {
-        const saved = await this.downloadToStorage(ctx);
+        const saved = await this.downloadToStorage(msg as unknown as MessageCarrier);
         mediaPath = saved?.mediaPath;
         mimeType = saved?.mime;
         if (attachments[0]) {
@@ -763,8 +829,21 @@ export class TelegramProvider implements BotProvider {
        * tool that asked for bytes received an object and handed it to ffmpeg as
        * if it were a buffer.
        */
-      downloadMedia: async () => {
+      downloadMedia: async (attachmentId?: string) => {
+        const requested = attachmentId
+          ? attachments.find(candidate => candidate.id === attachmentId)
+          : undefined;
+        if (requested?.origin === 'quoted') {
+          const path = await downloadQuotedMedia();
+          return path ? readMediaBuffer(path, MAX_MEDIA_BYTES) : null;
+        }
         await mediaReady;
+        // No id and nothing attached to this message: the quoted attachment is
+        // the only target there is (the contract is "current OR quoted").
+        if (!mediaPath && !media) {
+          const path = await downloadQuotedMedia();
+          if (path) return readMediaBuffer(path, MAX_MEDIA_BYTES);
+        }
         if (!mediaPath) return null;
         return readMediaBuffer(mediaPath, MAX_MEDIA_BYTES);
       },
@@ -955,7 +1034,7 @@ export class TelegramProvider implements BotProvider {
           );
         }
       },
-      quoted: this.buildQuoted(ctx),
+      quoted,
     } as MessageContext;
 
     return context;

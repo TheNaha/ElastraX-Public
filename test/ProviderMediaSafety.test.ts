@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { get as httpGet } from 'node:http';
+import net from 'node:net';
 import {
   createLazyPromise,
   evaluateInlineMediaMetadata,
@@ -59,6 +60,33 @@ describe('provider media safety helpers', () => {
     expect(semaphore.activePermits).toBe(0);
   });
 
+  test('a small request does not jump a queued large reservation', async () => {
+    // `drain` is FIFO by permits, but `acquire` tried the fast path first, so
+    // while a large reservation waited, a steady trickle of `acquire(1)` calls
+    // took every freed permit — unbounded starvation of the large request.
+    const semaphore = new CancellableSemaphore(4);
+    const releaseThree = await semaphore.acquire(3);
+    const order: string[] = [];
+    const large = semaphore.acquire(3).then(release => {
+      order.push('large');
+      return release;
+    });
+    // The waiter is queued synchronously by the `acquire` call above.
+    const small = semaphore.acquire(1).then(release => {
+      order.push('small');
+      return release;
+    });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+
+    releaseThree();
+    const [releaseLarge, releaseSmall] = await Promise.all([large, small]);
+    expect(order).toEqual(['large', 'small']);
+    releaseLarge();
+    releaseSmall();
+    expect(semaphore.activePermits).toBe(0);
+  });
+
   test('acquire rejects a permit count above capacity instead of hanging', async () => {
     const semaphore = new CancellableSemaphore(2);
     await expect(semaphore.acquire(3)).rejects.toThrow('exceeds capacity');
@@ -98,6 +126,34 @@ describe('provider media safety helpers', () => {
       expect(lookupCount).toBeGreaterThan(0);
     } finally {
       await proxy.close();
+    }
+  });
+
+  test('close() does not hang on a rejected CONNECT socket', async () => {
+    // The rejected branch ended the client socket without tracking it, so
+    // `close()` never destroyed it and `server.close()`'s callback could wait on
+    // a peer that never closes. DownloadTool awaits `close()`, so the hang
+    // reached the turn.
+    ssrfDeps.lookup = async () => [{ address: '127.0.0.1', family: 4 }];
+    const proxy = await new SsrfSafeProxy().start();
+    const client = net.connect({ host: '127.0.0.1', port: proxy.port });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        client.once('connect', () => {
+          // A CONNECT to a private address is refused with 403.
+          client.write('CONNECT 10.0.0.1:443 HTTP/1.1\r\nHost: 10.0.0.1:443\r\n\r\n');
+          resolve();
+        });
+        client.once('error', reject);
+      });
+      await new Promise(resolve => setTimeout(resolve, 25));
+      // Bounded: close() resolves even while the peer keeps the socket open.
+      await Promise.race([
+        proxy.close(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('close() hung')), 1_000)),
+      ]);
+    } finally {
+      client.destroy();
     }
   });
 
