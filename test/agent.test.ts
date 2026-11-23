@@ -1143,6 +1143,31 @@ describe('handleIncomingMessage', () => {
       expect(final).not.toContain(OPEN);
     });
 
+    test('an aborted turn leaves no assistant row and no reply', async () => {
+      // `MessageQueue.beginStop` aborts running turns. The abort path used to set
+      // `isDone` and fall through, so the turn persisted an empty assistant row,
+      // reacted ✅, reported the message processed and the inbox acknowledged it —
+      // the user's question was lost with no error and no retry.
+      process.env.AI_STREAMING = 'false';
+      const controller = new AbortController();
+      controller.abort();
+      const ctx = makeCtx({ isGroup: false, text: 'Are you there?', signal: controller.signal });
+      const fetchMock = mock(async () => makeFetchResponse('should never be requested'));
+      global.fetch = fetchMock as unknown as typeof global.fetch;
+
+      await expect(handleIncomingMessage(ctx)).rejects.toThrow('Turn aborted');
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(ctx.reply).not.toHaveBeenCalled();
+      // The "working on it" acknowledgement (⏳) is fine; the completion check and
+      // the error cross are not — both claim an outcome the turn never produced.
+      const reactions = (ctx.react.mock.calls as unknown[][]).map(call => call[0]);
+      expect(reactions).not.toContain('✅');
+      expect(reactions).not.toContain('❌');
+
+      const rows = await db.select().from(messages).where(eq(messages.chatRoomId, ctx.chatId));
+      expect(rows.filter(row => row.role === 'assistant')).toHaveLength(0);
+    });
+
     test('does not ship an unterminated think block on the non-streaming path', async () => {
       // `AI_STREAMING` defaults to false, so this is the common path. The
       // router's usefulness gate strips a partial reasoning tail, but the

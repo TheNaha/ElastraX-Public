@@ -15,7 +15,7 @@ import {
   remoteRoomIdFromKey,
   remoteRoomIdFromRoomKey,
 } from '../messaging/roomKeys';
-import { parseAgentTaskMessage } from './scheduledTasks';
+import { parseAgentTaskMessage, ScheduledTaskUnavailableError } from './scheduledTasks';
 
 type SendFn = (chatRoomId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -521,6 +521,14 @@ export class Scheduler {
             );
           }
         } catch (err) {
+          if (err instanceof ScheduledTaskUnavailableError) {
+            // The run never started (platform down, policy or budget refusal), so
+            // nothing was delivered and nothing was spent. Defer with the larger
+            // deferral budget instead of consuming the send-failure retries, which
+            // would retire a one-shot reminder after five attempts.
+            this.deferOrRetire(reminder, err.reason);
+            continue;
+          }
           const attempt = (retryAttempts.get(reminder.id) ?? 0) + 1;
           retryAttempts.set(reminder.id, attempt);
           const backoffMs = exponentialBackoff(attempt, { baseMs: 30_000, maxExponent: 7 });

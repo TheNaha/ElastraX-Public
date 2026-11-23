@@ -15,6 +15,7 @@ import {
   consumeTaskBudget,
   describePolicy,
   logRefusal as logTaskRefusal,
+  ScheduledTaskUnavailableError,
 } from '../utils/scheduledTasks';
 import { DigestService } from '../utils/DigestService';
 import { healthMetrics } from '../utils/HealthMetrics';
@@ -625,8 +626,17 @@ export class AppRuntime {
     // its message handler and budget) installed.
     this.scheduler.registerTaskRunner?.(null);
 
+    // Stop feeding inbound events into the runtime. Providers are stopped much
+    // later (after the queues drain), so an event that arrives in between is
+    // discarded here; say so, because the inbox is a dedupe ledger and has no
+    // replay path that could recover it later.
     for (const provider of this.providers) {
-      provider.onMessage?.(async () => {});
+      provider.onMessage?.(async ctx => {
+        logger.warn(
+          { chatId: ctx.chatId, platform: ctx.platform, messageId: ctx.messageId },
+          'Incoming message dropped: runtime is shutting down',
+        );
+      });
     }
     this.senderPlatforms.clear();
     // Each step is isolated. A single `try` around the whole ordered sequence
@@ -881,22 +891,26 @@ export class AppRuntime {
     logger.info({ policy: describePolicy(policy), deniedTools: deniedTools.length }, '[ScheduledTasks] Enabled');
 
     this.scheduler.registerTaskRunner(async request => {
-      const decision = consumeTaskBudget(budget, policy, request.roomKey);
-      if (!decision.allowed) {
-        logTaskRefusal(request.roomKey, decision.reason);
-        return;
-      }
+      // Check availability *before* charging the budget: a run that could not
+      // start spent nothing, and charging it burned the day's quota for a turn
+      // that never happened.
       const provider = this.operationalProviders().find(candidate => candidate.name === request.platform);
       if (!provider) {
         logTaskRefusal(request.roomKey, `platform ${request.platform} is not operational`);
-        return;
+        // Nothing ran and nothing was spent: the scheduler defers with its
+        // larger budget instead of retiring the reminder or marking it sent.
+        throw new ScheduledTaskUnavailableError(`platform ${request.platform} is not operational`);
+      }
+      const decision = consumeTaskBudget(budget, policy, request.roomKey);
+      if (!decision.allowed) {
+        logTaskRefusal(request.roomKey, decision.reason);
+        throw new ScheduledTaskUnavailableError(decision.reason);
       }
       const ctx = this.buildScheduledTaskContext(request, provider, deniedTools);
-      try {
-        await this.messageHandler(ctx);
-      } catch (error) {
-        logger.error({ err: error, roomKey: request.roomKey }, '[ScheduledTasks] Task run failed');
-      }
+      // `handleMessageInternal` answers its own AI-phase failures, so a throw
+      // here means the run produced nothing (or shutdown cancelled it) — again a
+      // failed delivery, not a delivered reminder.
+      await this.messageHandler(ctx);
     });
   }
 

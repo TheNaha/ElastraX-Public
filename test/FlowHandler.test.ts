@@ -164,6 +164,27 @@ describe('FlowHandler', () => {
       expect(mockClearSession).toHaveBeenCalledWith('user-456', 'myFlow', 'whatsapp', 'chat-123');
     });
 
+    test('still cancels the flow when the reaction fails', async () => {
+      // Every other reaction call site catches; this one let a provider rejection
+      // escape before the reply and before `clearSession`, so the user was told
+      // "internal error" and stayed trapped in the flow they had just cancelled.
+      FlowHandler.register('myFlow', mock(async () => {}));
+      mockGetActiveFlow.mockReturnValue({
+        flowId: 'myFlow',
+        flow: { flow: 'myFlow', step: '1', data: {} },
+      });
+
+      const ctx = createMockCtx({ text: CANCEL_COMMANDS[0] });
+      ctx.react = mock(async () => {
+        throw new Error('reaction rejected');
+      });
+      const result = await FlowHandler.handle(ctx);
+
+      expect(result).toBe(true);
+      expect(ctx.reply).toHaveBeenCalledWith('❌ Active flow cancelled.');
+      expect(mockClearSession).toHaveBeenCalledWith('user-456', 'myFlow', 'whatsapp', 'chat-123');
+    });
+
     test(`should cancel flow on ${CANCEL_COMMANDS[1]} command and return true`, async () => {
       FlowHandler.register('myFlow', mock(async () => {}));
       mockGetActiveFlow.mockReturnValue({

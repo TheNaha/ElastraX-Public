@@ -73,6 +73,22 @@ export function parseAgentTaskMessage(message: string): string | null {
   return instruction.length > 0 ? instruction : null;
 }
 
+/**
+ * Raised by the task runner when a scheduled run could not be attempted at all
+ * (the platform is not operational, or the policy/budget refuses the run).
+ *
+ * The scheduler treats it like "no sender registered": back off with the larger
+ * deferral budget instead of counting it as a delivery failure, because nothing
+ * was delivered and nothing was spent. A plain Error still means the run failed
+ * and follows the ordinary retry-then-retire path.
+ */
+export class ScheduledTaskUnavailableError extends Error {
+  constructor(readonly reason: string) {
+    super(`Scheduled task could not run: ${reason}`);
+    this.name = 'ScheduledTaskUnavailableError';
+  }
+}
+
 export type TaskBudget = {
   /** Runs recorded today, keyed by UTC day. */
   runsByDay: Map<string, { total: number; byRoom: Map<string, number> }>;
