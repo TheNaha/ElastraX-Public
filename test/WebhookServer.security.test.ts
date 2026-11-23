@@ -442,9 +442,9 @@ describe('WebhookServer security and HTTP contract', () => {
 
   test('throttles repeated bad secrets from one peer before authentication', async () => {
     // Behind a proxy every peer is loopback, so the pre-auth limiter keys on the
-    // leftmost `X-Forwarded-For` hop. A single sender that keeps guessing the
-    // shared secret is bounded (429) instead of probing without limit, while the
-    // body is never read past the pre-auth rejection.
+    // forwarded client hop. A single sender that keeps guessing the shared secret
+    // is bounded (429) instead of probing without limit, while the body is never
+    // read past the pre-auth rejection.
     await withServer({ WEBHOOK_RATE_LIMIT_MAX: '2' }, async (_server, baseUrl) => {
       const guess = async () => Bun.fetch(`${baseUrl}/webhook`, {
         method: 'POST',
@@ -461,6 +461,32 @@ describe('WebhookServer security and HTTP contract', () => {
       for (let attempt = 0; attempt < 12; attempt += 1) statuses.push((await guess()).status);
       expect(statuses.slice(0, 8)).toEqual([401, 401, 401, 401, 401, 401, 401, 401]);
       expect(statuses.slice(8)).toEqual([429, 429, 429, 429]);
+    }, server => server.registerSender('discord', mock(async () => {})));
+  });
+
+  test('a spoofed leftmost forwarded hop cannot rotate the pre-auth bucket', async () => {
+    // `proxy_add_x_forwarded_for` appends the real client, so the leftmost hop is
+    // whatever the caller sent. Keying the pre-auth throttle on it let an
+    // unauthenticated attacker mint a new bucket per guess; the rightmost hop is
+    // the one the proxy wrote.
+    await withServer({ WEBHOOK_RATE_LIMIT_MAX: '1' }, async (_server, baseUrl) => {
+      const guess = async (spoofed: string) => Bun.fetch(`${baseUrl}/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Webhook-Secret': 'wrong-secret-value-000000',
+          'X-Forwarded-For': `${spoofed}, 192.0.2.66`,
+        },
+        body: JSON.stringify({ room_id: '100', text: 'guess' }),
+      });
+
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        statuses.push((await guess(`10.9.9.${attempt}`)).status);
+      }
+      // One bucket for the real client: WEBHOOK_RATE_LIMIT_MAX * 4 = 4 attempts.
+      expect(statuses.filter(status => status === 401)).toHaveLength(4);
+      expect(statuses.filter(status => status === 429)).toHaveLength(8);
     }, server => server.registerSender('discord', mock(async () => {})));
   });
 
