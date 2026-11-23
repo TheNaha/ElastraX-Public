@@ -290,7 +290,13 @@ export class RoleTool extends BaseTool {
         return t(lang, 'role.setpriv_invalid_value');
       }
       await AuthService.setPrivilegeOverride(role, field, numValue);
-      const label = numValue === null ? 'default' : numValue === -1 ? 'unlimited' : String(numValue);
+      // Localised: the label is interpolated into `role.setpriv.success`, so a
+      // hardcoded English word printed English inside an Indonesian reply.
+      const label = numValue === null
+        ? t(lang, 'role.privs_default')
+        : numValue === -1
+          ? t(lang, 'role.privs_unlimited')
+          : String(numValue);
       log.info({ role, field, value: numValue, setBy: ctx.senderId }, 'Privilege override set');
       return t(lang, 'role.setpriv.success', { field, role, label });
     }
@@ -435,7 +441,7 @@ function canAssign(callerRoles: string[], targetRole: string): boolean {
 }
 
 function formatPrivileges(p: RolePrivileges, lang: string): string {
-  const fmt = (v: number) => v === -1 ? t(lang, 'role.unlimited') : String(v);
+  const fmt = (v: number) => v === -1 ? t(lang, 'role.privs_unlimited') : String(v);
   return [
     t(lang, 'role.priv_messages', { value: fmt(p.maxMessagesPerWindow) }),
     t(lang, 'role.priv_window', { value: fmt(p.rateLimitWindowSec) }),

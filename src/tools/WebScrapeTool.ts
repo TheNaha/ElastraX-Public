@@ -74,7 +74,10 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
         headers['Authorization'] = `Bearer ${process.env.JINA_API_KEY}`;
       }
 
-      const signal = timeoutSignal(15_000);
+      // The caller's abort cancels the scrape too: a cancelled or timed-out turn
+      // used to keep the reader request running to completion.
+      const timeout = timeoutSignal(15_000);
+      const signal = ctx.signal ? AbortSignal.any([timeout, ctx.signal]) : timeout;
 
       const response = await fetch(`https://r.jina.ai/${url.toString()}`, { headers, signal });
       if (!response.ok) return t(lang, 'web_scrape.http_error', { status: String(response.status) });

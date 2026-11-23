@@ -9,7 +9,7 @@ import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { rmSync } from 'node:fs';
-import { acquireDatabaseLease, reapDeadLease } from '../src/db/runtime';
+import { acquireDatabaseLease, leaseOwnerNamespace, reapDeadLease } from '../src/db/runtime';
 import { ensureDatabaseSchema, createDatabase } from '../src/db/index';
 
 function leaseRow(sqlite: Database, name: string): { owner: string; expires_at: number } | null {
@@ -23,7 +23,7 @@ function leaseRow(sqlite: Database, name: string): { owner: string; expires_at: 
 describe('database lease reaping', () => {
   test('removes an unexpired lease whose owner pid is gone', () => {
     const sqlite = new Database(':memory:');
-    acquireDatabaseLease(sqlite, { name: 'runtime', owner: '424242:abc', ttlMs: 300_000, now: 1_000 });
+    acquireDatabaseLease(sqlite, { name: 'runtime', owner: `${leaseOwnerNamespace()}:424242:abc`, ttlMs: 300_000, now: 1_000 });
 
     expect(reapDeadLease(sqlite, 'runtime', { now: 2_000, probe: () => false })).toBe(true);
     expect(leaseRow(sqlite, 'runtime')).toBeNull();
@@ -32,9 +32,34 @@ describe('database lease reaping', () => {
 
   test('keeps a lease whose owner is still alive', () => {
     const sqlite = new Database(':memory:');
-    acquireDatabaseLease(sqlite, { name: 'runtime', owner: '424242:abc', ttlMs: 300_000, now: 1_000 });
+    acquireDatabaseLease(sqlite, { name: 'runtime', owner: `${leaseOwnerNamespace()}:424242:abc`, ttlMs: 300_000, now: 1_000 });
 
     expect(reapDeadLease(sqlite, 'runtime', { now: 2_000, probe: () => true })).toBe(false);
+    expect(leaseRow(sqlite, 'runtime')?.owner).toBe(`${leaseOwnerNamespace()}:424242:abc`);
+    sqlite.close();
+  });
+
+  test('does not reap a lease written from another pid namespace', () => {
+    // A pid is meaningless outside the namespace that produced it. Two containers
+    // sharing one database volume must not treat each other's live lease as a
+    // dead one; such a lease is left to expire on its own.
+    const sqlite = new Database(':memory:');
+    acquireDatabaseLease(sqlite, { name: 'runtime', owner: 'other-container:424242:abc', ttlMs: 300_000, now: 1_000 });
+
+    expect(reapDeadLease(sqlite, 'runtime', {
+      now: 2_000,
+      namespace: 'this-container',
+      probe: () => false,
+    })).toBe(false);
+    expect(leaseRow(sqlite, 'runtime')?.owner).toBe('other-container:424242:abc');
+    sqlite.close();
+  });
+
+  test('keeps a legacy lease that records no namespace', () => {
+    const sqlite = new Database(':memory:');
+    acquireDatabaseLease(sqlite, { name: 'runtime', owner: '424242:abc', ttlMs: 300_000, now: 1_000 });
+
+    expect(reapDeadLease(sqlite, 'runtime', { now: 2_000, probe: () => false })).toBe(false);
     expect(leaseRow(sqlite, 'runtime')?.owner).toBe('424242:abc');
     sqlite.close();
   });
@@ -52,10 +77,10 @@ describe('database lease reaping', () => {
 
   test('ignores an already-expired lease (acquire takes it itself)', () => {
     const sqlite = new Database(':memory:');
-    acquireDatabaseLease(sqlite, { name: 'runtime', owner: '424242:abc', ttlMs: 1_000, now: 1_000 });
+    acquireDatabaseLease(sqlite, { name: 'runtime', owner: `${leaseOwnerNamespace()}:424242:abc`, ttlMs: 1_000, now: 1_000 });
 
     expect(reapDeadLease(sqlite, 'runtime', { now: 5_000, probe: () => false })).toBe(false);
-    expect(leaseRow(sqlite, 'runtime')?.owner).toBe('424242:abc');
+    expect(leaseRow(sqlite, 'runtime')?.owner).toBe(`${leaseOwnerNamespace()}:424242:abc`);
     sqlite.close();
   });
 
@@ -70,7 +95,7 @@ describe('database lease reaping', () => {
     const first = createDatabase({ path });
     acquireDatabaseLease(first.sqlite, {
       name: 'elastrax:runtime',
-      owner: `${deadPid}:crashed`,
+      owner: `${leaseOwnerNamespace()}:${deadPid}:crashed`,
       ttlMs: 300_000,
     });
     first.close();
@@ -80,7 +105,7 @@ describe('database lease reaping', () => {
       await expect(ensureDatabaseSchema({ database: second })).resolves.toBeUndefined();
       const row = leaseRow(second.sqlite, 'elastrax:runtime');
       // The boot reaped the dead lease and took its own.
-      expect(row?.owner).not.toBe(`${deadPid}:crashed`);
+      expect(row?.owner).not.toBe(`${leaseOwnerNamespace()}:${deadPid}:crashed`);
     } finally {
       second.close();
       rmSync(dir, { recursive: true, force: true });

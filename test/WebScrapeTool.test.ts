@@ -76,6 +76,25 @@ describe('WebScrapeTool', () => {
     expect(result).toContain('HTTP');
   });
 
+  test('a caller abort cancels the scrape', async () => {
+    // A cancelled or timed-out turn used to keep the reader request running: the
+    // tool only ever handed fetch its own 15 s signal.
+    const controller = new AbortController();
+    controller.abort(new Error('turn cancelled'));
+    global.fetch = mock(async (_url: unknown, init?: { signal?: AbortSignal }) => {
+      const signal = init?.signal;
+      if (signal?.aborted) throw signal.reason ?? new Error('aborted');
+      return new Response('Scraped page content', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const ctx = { ...createMockCtx(), signal: controller.signal } as MessageContext;
+    const tool = new WebScrapeTool();
+    const result = await tool.execute({ url: 'https://example.com/article' }, ctx);
+
+    expect(result).toContain('turn cancelled');
+    expect(result).not.toContain('Scraped page content');
+  });
+
   test('execute with valid URL calls fetch and returns content', async () => {
     const tool = new WebScrapeTool();
     const result = await tool.execute({ url: 'https://example.com/article' }, createMockCtx());
