@@ -395,8 +395,18 @@ export function getToolByAliasOrName(command: string, context?: ToolAccessContex
   return tool;
 }
 
-export async function executeAuthorizedCommand(command: string, argsString: string, ctx: MessageContext): Promise<ToolResult | undefined> {
-  const tool = await getAuthorizedTool(command, ctx);
+export async function executeAuthorizedCommand(
+  command: string,
+  argsString: string,
+  ctx: MessageContext,
+  /**
+   * A tool the caller already resolved and authorized for this message. Passing
+   * it avoids a second `getAuthorizedTool` — which repeats the binding lookup —
+   * on the hottest command path.
+   */
+  resolvedTool?: BaseTool,
+): Promise<ToolResult | undefined> {
+  const tool = resolvedTool ?? await getAuthorizedTool(command, ctx);
   if (!tool) return undefined;
   const lang = ctx.language ?? 'en';
   let args: Record<string, unknown>;

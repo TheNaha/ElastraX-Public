@@ -730,7 +730,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     if (tool) {
       await ctx.react?.('🔧').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
       try {
-        const result = await executeAuthorizedCommand(command, queryStr, ctx);
+        const result = await executeAuthorizedCommand(command, queryStr, ctx, tool);
         if (result === undefined) throw new Error('Command access denied');
         log.debug({ command, toolName: tool.name }, 'Executing slash command');
         if (typeof result === 'object' && result !== null && 'text' in result) {
