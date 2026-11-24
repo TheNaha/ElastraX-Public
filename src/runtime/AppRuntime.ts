@@ -199,8 +199,16 @@ export function resolveMediaCleanupIntervalMs(rawMediaCleanupInterval: string | 
 }
 
 function hasDurableMessagingStore(): boolean {
-  const candidate = sqlite as unknown as { query?: unknown };
-  return typeof candidate.query === 'function';
+  // The proxy throws once `closeDatabase` has run (the lease heartbeat can
+  // close the handle mid-run). Probing it must answer "no store" — the outbox
+  // and retention timers call this every second, and a throw here escaped to
+  // the global handler as a fatal shutdown instead of stopping quietly.
+  try {
+    const candidate = sqlite as unknown as { query?: unknown };
+    return typeof candidate.query === 'function';
+  } catch {
+    return false;
+  }
 }
 
 function isTestRuntime(): boolean {

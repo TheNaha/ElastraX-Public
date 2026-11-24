@@ -363,6 +363,23 @@ function migrateHandle(
   }).catch(error => {
     migratePromises.delete(sqlite);
     readyHandles.delete(sqlite);
+    // Release the runtime lease taken above (and stop its heartbeat). Leaving it
+    // made a retry inside the 300 s TTL fail with "held by another process",
+    // because the recorded owner is this still-live pid and cannot be reaped.
+    const lease = runtimeLeases.get(sqlite);
+    if (lease) {
+      const heartbeat = leaseTimers.get(sqlite);
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        leaseTimers.delete(sqlite);
+      }
+      try {
+        releaseDatabaseLease(sqlite, lease);
+      } catch (releaseError) {
+        logger.child({ module: 'DB' }).warn({ err: releaseError }, '[db] Failed to release the runtime lease after a schema failure');
+      }
+      runtimeLeases.delete(sqlite);
+    }
     throw error;
   });
 

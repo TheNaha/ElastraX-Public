@@ -47,7 +47,23 @@ const ALLOWED_TABLES = new Set([
 ]);
 
 function dayCount(value: number | undefined, fallback: number): number {
-  return value === undefined ? fallback : Math.max(0, Math.floor(value));
+  return value === undefined ? fallback : validateDays(value);
+}
+
+/**
+ * Reject a policy value that cannot mean a number of days.
+ *
+ * `Math.max(0, Math.floor(NaN))` is `NaN`, which bun:sqlite binds as NULL and
+ * the predicate then matches nothing — an apply run logged "cleanup completed"
+ * while deleting nothing. A negative value put the cutoff in the future and
+ * deleted everything. The env path validates, but the exported function is
+ * called directly by `scripts/runRetention.ts` and tests.
+ */
+function validateDays(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new TypeError(`Retention day count must be a non-negative finite number, got ${String(value)}.`);
+  }
+  return Math.floor(value);
 }
 
 function validateTableName(tableName: string): void {

@@ -72,6 +72,14 @@ function oldTimestamp(daysAgo: number): number {
 }
 
 describe('applyRetentionPolicy', () => {
+  test('rejects a policy value that is not a number of days', () => {
+    // NaN was bound as NULL (a silent no-op that still logged "completed") and a
+    // negative value put the cutoff in the future and deleted everything.
+    expect(() => applyRetentionPolicy(sqlite, { messagesDays: Number.NaN }, { now: NOW })).toThrow(/non-negative finite/);
+    expect(() => applyRetentionPolicy(sqlite, { messagesDays: -1 }, { now: NOW })).toThrow(/non-negative finite/);
+    expect(() => applyRetentionPolicy(sqlite, { terminalDeliveriesDays: Number.POSITIVE_INFINITY }, { now: NOW })).toThrow(/non-negative finite/);
+  });
+
   test('defaults to dry run: reports counts without deleting anything', () => {
     sqlite.exec(
       `INSERT INTO messages (chat_room_id, sender_id, sender_name, role, content, raw_message, media_path, mime_type, created_at)
