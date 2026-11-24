@@ -904,12 +904,16 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       mediaPath: ctx.mediaPath,
       mimeType: ctx.mimeType,
       created_at: new Date(),
-    }).onConflictDoNothing().run() as unknown as { changes: number };
+    }).onConflictDoNothing().run() as unknown as { changes: number; lastInsertRowid?: number | bigint };
 
     if (Number(inboundInsert.changes) === 0) {
       log.info({ chatId, messageId: ctx.messageId }, 'Duplicate provider event ignored');
       return;
     }
+    // Rowid of the user message this turn inserted (0/undefined when the driver
+    // does not report one). The abort path uses it to undo the insert, because a
+    // left-behind row makes the retry it promises hit the duplicate guard above.
+    const insertedUserRowId = Number(inboundInsert.lastInsertRowid ?? 0);
 
     // 1.5 Handle Async Media Downloading 
     // WhatsApp/Discord begin their downloads in the background when the message arrives.
@@ -1645,6 +1649,21 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // Nothing was answered, so there is no turn to save. Throwing leaves the
       // durable inbox row failed-but-retryable: marking it completed would
       // acknowledge a message the user never got a reply to.
+      //
+      // The user row this turn inserted has to go with it. Leaving it behind made
+      // the retry re-insert the same `providerMessageId`, hit the duplicate guard
+      // above, return *normally* and complete the inbox row — so the promised
+      // retry silently dropped the message instead of answering it.
+      if (Number.isInteger(insertedUserRowId) && insertedUserRowId > 0) {
+        try {
+          await db.delete(messages).where(eq(messages.id, insertedUserRowId)).run();
+        } catch (rollbackError: unknown) {
+          log.warn(
+            { err: getErrorMessage(rollbackError), chatId, messageId: ctx.messageId },
+            '[Agent] Aborted turn could not roll back its inbound row; the retry may be treated as a duplicate',
+          );
+        }
+      }
       throw new TurnAbortedError(ctx.chatId);
     }
 

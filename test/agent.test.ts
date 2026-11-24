@@ -1168,6 +1168,36 @@ describe('handleIncomingMessage', () => {
       expect(rows.filter(row => row.role === 'assistant')).toHaveLength(0);
     });
 
+    test('an aborted turn does not block the redelivered message', async () => {
+      // The abort path keeps the inbox row retryable, so the provider event is
+      // redelivered. The user row the aborted turn inserted used to remain and
+      // make that redelivery look like a duplicate: the agent returned normally,
+      // the inbox row was completed, and the message was never answered.
+      process.env.AI_STREAMING = 'false';
+      const chatId = nextId('room');
+      const messageId = nextId('msg');
+      const controller = new AbortController();
+      controller.abort();
+      const aborted = makeCtx({ chatId, messageId, text: 'Are you there?', signal: controller.signal });
+      const fetchMock = mock(async () => makeFetchResponse('should never be requested'));
+      global.fetch = fetchMock as unknown as typeof global.fetch;
+
+      await expect(handleIncomingMessage(aborted)).rejects.toThrow('Turn aborted');
+      expect(fetchMock).not.toHaveBeenCalled();
+      const afterAbort = await messagesFor(chatId);
+      expect(afterAbort).toHaveLength(0);
+
+      // Redelivery of the same provider event.
+      global.fetch = mock(async () => makeFetchResponse('Recovered answer.')) as unknown as typeof global.fetch;
+      const retry = makeCtx({ chatId, messageId, text: 'Are you there?' });
+      await handleIncomingMessage(retry);
+
+      expectReply(retry.reply, 'Recovered answer.');
+      const rows = await messagesFor(chatId);
+      expect(rows.filter(row => row.role === 'user')).toHaveLength(1);
+      expect(rows.filter(row => row.role === 'assistant')).toHaveLength(1);
+    });
+
     test('does not ship an unterminated think block on the non-streaming path', async () => {
       // `AI_STREAMING` defaults to false, so this is the common path. The
       // router's usefulness gate strips a partial reasoning tail, but the
