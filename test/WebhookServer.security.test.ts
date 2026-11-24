@@ -97,6 +97,14 @@ describe('WebhookServer security and HTTP contract', () => {
       const ready = await Bun.fetch(`${baseUrl}/ready`);
       expect(ready.status).toBe(200);
       expect(await ready.json()).toEqual({ status: 'ready', version: APP_VERSION, releaseTag: APP_RELEASE_TAG });
+
+      // HTTP requires a GET route to answer HEAD, and probes use it. The body
+      // is omitted for HEAD (Bun does that), so the status is what matters.
+      for (const path of ['/health', '/live', '/ready']) {
+        const response = await Bun.fetch(`${baseUrl}${path}`, { method: 'HEAD' });
+        expect(response.status).toBe(200);
+      }
+      expect((await Bun.fetch(`${baseUrl}/webhook`, { method: 'HEAD' })).status).toBe(405);
     });
   });
 
