@@ -13,6 +13,8 @@ import { getAIRequestConfig } from '../config/runtime';
 import { resolveLLMProviders } from '../config/llm';
 import { AIHttpError, AIProtocolError, AINoChoiceError } from './errors';
 import { SSEDecoder, type SSEDecoderOptions } from './sse';
+import { chatCompletionsUrl } from './endpoint';
+import { MAX_TOOL_CALLS_PER_RESPONSE } from './streaming';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { timeoutSignal } from '../utils/withTimeout';
 import { readResponseTextBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
@@ -103,6 +105,12 @@ function normalizeMessage(value: unknown): ChatCompletionMessage {
   if (Array.isArray(value.tool_calls) && !value.tool_calls.every(isToolCall)) {
     throw new AIProtocolError('invalid_response', 'Assistant response contains an invalid tool call.');
   }
+  if (Array.isArray(value.tool_calls) && value.tool_calls.length > MAX_TOOL_CALLS_PER_RESPONSE) {
+    throw new AIProtocolError(
+      'invalid_response',
+      `Assistant response contained ${value.tool_calls.length} tool calls; the limit is ${MAX_TOOL_CALLS_PER_RESPONSE}.`,
+    );
+  }
 
   const message: ChatCompletionMessage = {
     role: 'assistant',
@@ -160,9 +168,7 @@ export class AIClient {
 
   private resolveEndpoint(): string {
     if (!this.baseUrl) return '';
-    return this.baseUrl.endsWith('/chat/completions')
-      ? this.baseUrl
-      : `${this.baseUrl.replace(/\/$/, '')}/chat/completions`;
+    return chatCompletionsUrl(this.baseUrl);
   }
 
   private buildPayload(

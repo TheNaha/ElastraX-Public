@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { stripPartialThinkTags, stripThinkTags } from '../src/utils/textUtils';
+import { assistantMessageText, stripPartialThinkTags, stripThinkTags } from '../src/utils/textUtils';
 
 // Built from parts so the literal tags below cannot be reformatted or lost.
 const OPEN = '<' + 'think>';
@@ -30,5 +30,30 @@ describe('stripPartialThinkTags', () => {
 
   test('leaves ordinary text untouched', () => {
     expect(stripPartialThinkTags('  plain answer  ')).toBe('plain answer');
+  });
+});
+
+describe('assistantMessageText', () => {
+  test('reads a string content', () => {
+    expect(assistantMessageText({ content: 'hello' })).toBe('hello');
+  });
+
+  test('joins content parts', () => {
+    expect(assistantMessageText({ content: [{ text: 'a' }, { text: 'b' }] })).toBe('a\nb');
+  });
+
+  test('falls back to refusal, then output_text', () => {
+    expect(assistantMessageText({ content: null, refusal: 'cannot help' })).toBe('cannot help');
+    expect(assistantMessageText({ content: '', output_text: 'from output_text' })).toBe('from output_text');
+  });
+
+  test('strips a partial think block from any shape', () => {
+    expect(assistantMessageText({ content: `answer\n${OPEN}reasoning` })).toBe('answer');
+    expect(assistantMessageText({ content: null, output_text: `${OPEN}only reasoning` })).toBe('');
+  });
+
+  test('returns empty for a message with no usable text', () => {
+    expect(assistantMessageText(null)).toBe('');
+    expect(assistantMessageText({ content: null })).toBe('');
   });
 });

@@ -78,7 +78,7 @@ import { randomUUID } from 'node:crypto';
 import { isUsableProviderMessageId } from './messageId';
 import { retrieveRoomKnowledge, formatRoomKnowledge } from '../utils/roomKnowledge';
 import { sanitizeRawMessage } from '../utils/rawMessage';
-import { stripPartialThinkTags } from '../utils/textUtils';
+import { assistantMessageText, stripPartialThinkTags } from '../utils/textUtils';
 import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService';
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
@@ -490,49 +490,13 @@ async function executeRequestedToolCalls(
 /**
  * The assistant text of one completion, with reasoning blocks removed.
  *
- * `stripPartialThinkTags`, not `stripThinkTags`: a provider that truncates a
- * reply inside an open ` thinking` block still passes the router's usefulness
- * gate (which also strips the partial tail), so a closed-only stripper left the
- * raw chain of thought in the answer that is delivered and stored in history.
+ * Delegates to {@link assistantMessageText}, the one place that knows the
+ * provider shapes (string, `{text}` array, `refusal`, `output_text`). Keeping a
+ * local copy is how the summariser, digest, translation and OCR callers drifted
+ * apart.
  */
 function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
-  // Keep content as unknown because some providers may return non-spec formats
-  // (e.g., array-of-parts) even though the typed interface expects string|null.
-  const content: unknown = aiMsgObj?.content;
-  if (typeof content === 'string') {
-    return stripPartialThinkTags(content);
-  }
-
-  if (Array.isArray(content)) {
-    // ⚡ Bolt: Use a single for...of loop instead of chaining .map().filter().join()
-    // to prevent allocating intermediate arrays and reduce GC pressure during message parsing.
-    let text = '';
-    for (const part of content) {
-      if (typeof part === 'string' && part) {
-        text += (text ? '\n' : '') + part;
-      } else if (
-        typeof part === 'object' &&
-        part !== null &&
-        'text' in part &&
-        typeof (part as { text?: unknown }).text === 'string' &&
-        (part as { text: string }).text
-      ) {
-        text += (text ? '\n' : '') + (part as { text: string }).text;
-      }
-    }
-    text = text.trim();
-    if (text) return stripPartialThinkTags(text);
-  }
-
-  if (typeof aiMsgObj?.refusal === 'string' && aiMsgObj.refusal.trim()) {
-    return stripPartialThinkTags(aiMsgObj.refusal);
-  }
-
-  if (typeof aiMsgObj?.output_text === 'string' && aiMsgObj.output_text.trim()) {
-    return stripPartialThinkTags(aiMsgObj.output_text);
-  }
-
-  return '';
+  return assistantMessageText(aiMsgObj);
 }
 
 async function executeToolWithTimeout(

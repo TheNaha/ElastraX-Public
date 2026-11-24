@@ -119,6 +119,25 @@ describe('AIClient – edge cases', () => {
     expect(capturedUrl).toBe('https://api.example.com/v1/chat/completions');
   });
 
+  test('a base URL ending in /chat/completions/ is not doubled', async () => {
+    // The client used to test for the suffix before stripping the trailing
+    // slash, so this URL produced …/chat/completions/chat/completions — a 404
+    // that is not a provider fault, so no circuit ever opened.
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1/chat/completions/', apiKey: 'test' });
+
+    let capturedUrl = '';
+    assignFetch(async (url) => {
+      capturedUrl = url as string;
+      return new Response(JSON.stringify({
+        choices: [{ message: { role: 'assistant', content: 'ok' } }],
+        usage: { total_tokens: 1 },
+      }), { status: 200 });
+    });
+
+    await client.chatCompletion([{ role: 'user', content: 'hi' }]);
+    expect(capturedUrl).toBe('https://api.example.com/v1/chat/completions');
+  });
+
   test('chatCompletion should throw when response is not ok', async () => {
     const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'test' });
 

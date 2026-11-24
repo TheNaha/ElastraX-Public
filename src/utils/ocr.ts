@@ -16,6 +16,7 @@ import { getModelRouter } from './ModelRouter';
 import { readIntegerEnv } from '../config/runtime';
 import { logger } from './logger';
 import { abortable } from './withTimeout';
+import { assistantMessageText } from './textUtils';
 import { INLINE_MEDIA_MAX_BYTES } from '../providers/media';
 import type { AIChatMessage } from '../ai/client';
 import type { ModelTier } from '../types/ai';
@@ -115,11 +116,9 @@ export async function transcribeImage(
     config.tier,
   );
   const response = options.signal ? await abortable(request, options.signal) : await request;
-  const rawContent = typeof response === 'string' ? response : response.content;
-  const contentText = Array.isArray(rawContent)
-    ? rawContent.map(part => (typeof part === 'string' ? part : (part?.text ?? ''))).join('')
-    : String(rawContent ?? '');
-  const text = cleanTranscription(contentText);
+  // The provider may answer with a string, `{text}` parts, a refusal or
+  // `output_text`; reading only a string `content` reported "empty" for the rest.
+  const text = cleanTranscription(assistantMessageText(response));
   log.debug({ bytes: buffer.byteLength, mimeType, chars: text.length }, 'OCR transcription complete');
   return { text, empty: text.length === 0 };
 }

@@ -45,6 +45,7 @@ import {
 
 import { readIntegerEnv } from '../config/runtime';
 import { withCancellableTimeout } from './withTimeout.js';
+import { assistantMessageText } from './textUtils';
 
 const log = logger.child({ module: 'DigestService' });
 
@@ -326,7 +327,7 @@ export async function defaultCallLLM(prompt: string): Promise<string> {
     undefined,
     0.2,
   );
-  return typeof msg.content === 'string' ? msg.content : '';
+  return assistantMessageText(msg);
 }
 
 function localeFor(lang: string | null | undefined): Locale {

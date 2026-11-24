@@ -23,6 +23,7 @@ import { logger } from '../utils/logger';
 import { getModelRouter } from '../utils/ModelRouter';
 import { ParameterValidator } from './ParameterValidator';
 import { getErrorMessage } from '../utils/errorUtils';
+import { assistantMessageText } from '../utils/textUtils';
 
 const log = logger.child({ module: 'TranslateTool' });
 
@@ -167,7 +168,7 @@ export class TranslateTool extends BaseTool<TranslateArgs> {
         },
       ], undefined, 0.3);
 
-      const translated = typeof aiMsg?.content === 'string' ? aiMsg.content.trim() : '';
+      const translated = assistantMessageText(aiMsg);
       if (!translated) throw new Error(t(lang, 'translate.empty_result'));
 
       return t(lang, 'translate.success', {

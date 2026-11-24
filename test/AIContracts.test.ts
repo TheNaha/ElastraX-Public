@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { AIClient, StreamingToolCallAccumulator } from '../src/ai/client';
+import { MAX_TOOL_CALLS_PER_RESPONSE } from '../src/ai/streaming';
 import { AIProtocolError } from '../src/ai/errors';
 import { SSEDecoder } from '../src/ai/sse';
 
@@ -135,6 +136,31 @@ describe('AI response contracts', () => {
     accumulator.consume({ index: 0, id: 'call_1', type: 'function', function: { name: 'get_', arguments: '' } });
     accumulator.consume({ index: 0, function: { name: 'weather', arguments: '{}' } });
     expect(accumulator.finish()[0]?.function.name).toBe('get_weather');
+  });
+
+  test('refuses more than the per-response tool-call ceiling', () => {
+    const accumulator = new StreamingToolCallAccumulator();
+    for (let index = 0; index < MAX_TOOL_CALLS_PER_RESPONSE; index++) {
+      accumulator.consume({ index, function: { name: 't', arguments: '{}' } });
+    }
+    expect(() => accumulator.consume({
+      index: MAX_TOOL_CALLS_PER_RESPONSE,
+      function: { name: 't', arguments: '{}' },
+    })).toThrow(/tool calls/);
+  });
+
+  test('refuses an envelope with more than the per-response tool-call ceiling', async () => {
+    const toolCalls = Array.from({ length: MAX_TOOL_CALLS_PER_RESPONSE + 1 }, (_, index) => ({
+      id: `call_${index}`,
+      type: 'function',
+      function: { name: 't', arguments: '{}' },
+    }));
+    assignFetch(async () => new Response(JSON.stringify({
+      choices: [{ message: { role: 'assistant', content: null, tool_calls: toolCalls } }],
+      usage: {},
+    }), { status: 200 }));
+    const client = new AIClient({ baseUrl: 'https://api.example.com/v1', apiKey: 'key' });
+    await expect(client.chatCompletion([{ role: 'user', content: 'hi' }])).rejects.toThrow(/tool calls/);
   });
 
   test('rejects an empty stream', async () => {
