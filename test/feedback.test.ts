@@ -82,34 +82,41 @@ describe('readFeedbackConfig', () => {
 
 describe('recent send attribution', () => {
   test('remembers a message the bot sent', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
-    expect(isRecentBotMessage('whatsapp', 'msg-1')).toBe(true);
+    noteBotMessageSent('whatsapp', 'room@g.us', 'msg-1');
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', 'msg-1')).toBe(true);
   });
 
   test('does not attribute the same id on another platform', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
-    expect(isRecentBotMessage('discord', 'msg-1')).toBe(false);
+    noteBotMessageSent('whatsapp', 'room@g.us', 'msg-1');
+    expect(isRecentBotMessage('discord', 'room@g.us', 'msg-1')).toBe(false);
+  });
+
+  test('does not attribute the same id in another room', () => {
+    // Telegram ids are per-chat counters and WhatsApp ids are unique only within
+    // a chat, so an id collision across rooms is not the same message.
+    noteBotMessageSent('whatsapp', 'room-a@g.us', 'msg-1');
+    expect(isRecentBotMessage('whatsapp', 'room-b@g.us', 'msg-1')).toBe(false);
   });
 
   test('does not attribute an unknown or empty id', () => {
-    expect(isRecentBotMessage('whatsapp', 'never-sent')).toBe(false);
-    expect(isRecentBotMessage('whatsapp', '')).toBe(false);
-    expect(isRecentBotMessage('whatsapp', null)).toBe(false);
-    expect(isRecentBotMessage('whatsapp', undefined)).toBe(false);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', 'never-sent')).toBe(false);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', '')).toBe(false);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', null)).toBe(false);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', undefined)).toBe(false);
   });
 
   test('evicts oldest entries so the index stays bounded', () => {
-    for (let i = 0; i < 700; i += 1) noteBotMessageSent('whatsapp', `msg-${i}`);
+    for (let i = 0; i < 700; i += 1) noteBotMessageSent('whatsapp', 'room@g.us', `msg-${i}`);
     // The default cap is 500, so the most recent survive and the oldest do not.
     expect(recentSendIndexSize()).toBeLessThanOrEqual(500);
-    expect(isRecentBotMessage('whatsapp', 'msg-699')).toBe(true);
-    expect(isRecentBotMessage('whatsapp', 'msg-0')).toBe(false);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', 'msg-699')).toBe(true);
+    expect(isRecentBotMessage('whatsapp', 'room@g.us', 'msg-0')).toBe(false);
   });
 });
 
 describe('recordReactionFeedback', () => {
   test('records a positive reaction on a bot message', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'room@g.us', 'msg-1');
     const before = baselineMetrics();
     const outcome = recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'room@g.us', messageId: 'msg-1',
@@ -121,7 +128,7 @@ describe('recordReactionFeedback', () => {
   });
 
   test('records a negative reaction on a bot message', () => {
-    noteBotMessageSent('discord', 'msg-2');
+    noteBotMessageSent('discord', '123', 'msg-2');
     const before = baselineMetrics();
     recordReactionFeedback({
       platform: 'discord', chatRoomId: '123', messageId: 'msg-2',
@@ -143,7 +150,7 @@ describe('recordReactionFeedback', () => {
   });
 
   test('refuses an ambiguous reaction even on a bot message', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'r', 'msg-1');
     const outcome = recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'r', messageId: 'msg-1',
       reaction: '\u{1F525}', config,
@@ -155,7 +162,7 @@ describe('recordReactionFeedback', () => {
   test('retracting a reaction withdraws it rather than flipping it', () => {
     // A 👎 the user took back must stop counting as a complaint, and must
     // certainly not become praise.
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'r', 'msg-1');
     const start = baselineMetrics();
     recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'r', messageId: 'msg-1',
@@ -185,7 +192,7 @@ describe('recordReactionFeedback', () => {
   });
 
   test('writes a JSONL eval log entry', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'room@g.us', 'msg-1');
     recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'room@g.us', messageId: 'msg-1',
       reaction: '\u{1F44D}', config,
@@ -203,7 +210,7 @@ describe('recordReactionFeedback', () => {
   // signal and used to be gated on the same flag, so turning the log off to stop
   // disk growth silently flatlined elastrax_feedback_total.
   test('still records metrics when the eval log is disabled', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'r', 'msg-1');
     const before = baselineMetrics();
     const outcome = recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'r', messageId: 'msg-1',
@@ -217,7 +224,7 @@ describe('recordReactionFeedback', () => {
   // The ceiling bounds the *log file*, not the metric. A reaction past the
   // ceiling is still a quality signal.
   test('enforces the daily log ceiling without dropping the metric', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'r', 'msg-1');
     const before = baselineMetrics();
     const tiny = { ...config, maxSentimentPerDay: 1 };
     recordReactionFeedback({
@@ -236,7 +243,7 @@ describe('recordReactionFeedback', () => {
 
 describe('prometheus exposure', () => {
   test('exports the feedback counters', () => {
-    noteBotMessageSent('whatsapp', 'msg-1');
+    noteBotMessageSent('whatsapp', 'r', 'msg-1');
     recordReactionFeedback({
       platform: 'whatsapp', chatRoomId: 'r', messageId: 'msg-1', reaction: '\u{1F44D}', config,
     });

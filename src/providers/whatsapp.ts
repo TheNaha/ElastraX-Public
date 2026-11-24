@@ -311,7 +311,7 @@ export class WhatsAppProvider implements BotProvider {
       signal?.throwIfAborted();
       const sent = await sock.sendMessage(chatId, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined });
       // Remember the id so a later reaction can be attributed to the bot.
-      noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+      noteBotMessageSent('whatsapp', chatId, sent?.key?.id ?? null);
     }
   }
 
@@ -838,7 +838,7 @@ export class WhatsAppProvider implements BotProvider {
             caption: clampCaption(options.caption, WHATSAPP_CAPTION_LIMIT),
           }, { quoted: message });
         }
-        noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+        noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
       },
 
       reply: async (replyText: string, options?: ReplyOptions) => {
@@ -847,7 +847,7 @@ export class WhatsAppProvider implements BotProvider {
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           const sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
       },
 
@@ -862,7 +862,7 @@ export class WhatsAppProvider implements BotProvider {
         let sent: WAMessage | undefined;
         for (let index = 0; index < chunks.length; index++) {
           sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
         return sent?.key;
       },
@@ -874,7 +874,7 @@ export class WhatsAppProvider implements BotProvider {
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           sent = await socket.sendMessage(targetChatId, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
         return sent?.key;
       },
@@ -889,7 +889,7 @@ export class WhatsAppProvider implements BotProvider {
         // record theirs).
         for (const chunk of chunks.slice(1)) {
           const sent = await socket.sendMessage(jid, { text: chunk });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
       },
 
@@ -901,7 +901,7 @@ export class WhatsAppProvider implements BotProvider {
       sendSticker: async (buffer: Buffer) => {
         assertSocket();
         const sent = await socket.sendMessage(jid, { sticker: buffer }, { quoted: message });
-        noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+        noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
       },
 
       deleteMessage: async (key?: unknown) => {

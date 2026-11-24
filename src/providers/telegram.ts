@@ -445,7 +445,7 @@ export class TelegramProvider implements BotProvider {
       // either be rejected or shown literally.
       last = await bot.api.sendMessage(chatId, chunk);
       const id = (last as { message_id?: number } | null)?.message_id;
-      if (typeof id === 'number') noteBotMessageSent('telegram', String(id));
+      if (typeof id === 'number') noteBotMessageSent('telegram', String(chatId), String(id));
     }
     return last;
   }
@@ -813,7 +813,7 @@ export class TelegramProvider implements BotProvider {
           replied = await activeBot.api.sendMessage(targetChatId, chunk!);
         }
         const id = (replied as { message_id?: number } | null)?.message_id;
-        if (typeof id === 'number') noteBotMessageSent('telegram', String(id));
+        if (typeof id === 'number') noteBotMessageSent('telegram', String(targetChatId), String(id));
         last = replied;
       }
       return last;
@@ -914,7 +914,7 @@ export class TelegramProvider implements BotProvider {
             const chunk = i === 0 ? `\u2026 ${chunks[i]}` : chunks[i];
             const extra = await activeBot.api.sendMessage(chatId, chunk);
             const id = (extra as { message_id?: number } | null)?.message_id;
-            if (typeof id === 'number') noteBotMessageSent('telegram', String(id));
+            if (typeof id === 'number') noteBotMessageSent('telegram', String(chatId), String(id));
           }
         }
       },
@@ -944,7 +944,7 @@ export class TelegramProvider implements BotProvider {
           // The reaction recorder looks a message up by *message id*. Recording
           // the media `file_id` instead made every reaction on a media reply
           // invisible to the feedback recorder.
-          noteBotMessageSent('telegram', messageIdOf(sent));
+          noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         // `sendVoice` only accepts OGG/OPUS. An `audio/mpeg` buffer with
@@ -953,17 +953,17 @@ export class TelegramProvider implements BotProvider {
         // same request.
         if (mime.startsWith('audio/') && (mime.includes('ogg') || mime.includes('opus'))) {
           const sent = await activeBot.api.sendVoice(chatId, new InputFile(buffer), { caption });
-          noteBotMessageSent('telegram', messageIdOf(sent));
+          noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         if (mime.startsWith('audio/')) {
           const sent = await activeBot.api.sendAudio(chatId, new InputFile(buffer), { caption });
-          noteBotMessageSent('telegram', messageIdOf(sent));
+          noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         if (mime.startsWith('video/')) {
           const sent = await activeBot.api.sendVideo(chatId, new InputFile(buffer), { caption });
-          noteBotMessageSent('telegram', messageIdOf(sent));
+          noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         const sent = await activeBot.api.sendDocument(
@@ -971,12 +971,12 @@ export class TelegramProvider implements BotProvider {
           new InputFile(new Uint8Array(buffer), filename),
           caption ? { caption } : {},
         );
-        noteBotMessageSent('telegram', messageIdOf(sent));
+        noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
       },
       sendSticker: async (buffer: Buffer) => {
         const activeBot = ensureCurrent();
         const sent = await activeBot.api.sendSticker(chatId, new InputFile(buffer));
-        noteBotMessageSent('telegram', messageIdOf(sent));
+        noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
       },
       deleteMessage: async (key?: unknown) => {
         const activeBot = ensureCurrent();

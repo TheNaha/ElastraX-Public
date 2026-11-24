@@ -183,7 +183,7 @@ export class DiscordProvider implements BotProvider {
             ? discordAllowedMentions(index === 0 ? options.mentions : undefined)
             : { parse: [] },
         });
-        noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
+        noteBotMessageSent('discord', String(chatId), (sent as { id?: string } | null)?.id ?? null);
       }
     } catch (error) {
       // An abort is the caller's decision, not a provider failure. Rewrapping it
@@ -556,7 +556,7 @@ export class DiscordProvider implements BotProvider {
         });
         // Without this a 👍 on a generated image is dropped by the feedback
         // recorder, which only attributes reactions to messages it saw us send.
-        noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
+        noteBotMessageSent('discord', String(msg.channelId ?? ''), (sent as { id?: string } | null)?.id ?? null);
       },
 
       deleteMessage: async (key?: unknown) => {
@@ -657,7 +657,7 @@ export class DiscordProvider implements BotProvider {
             allowedMentions: discordAllowedMentions(index === 0 ? options?.mentions : undefined),
           });
           // Remember the id so a later reaction can be attributed to the bot.
-          noteBotMessageSent('discord', sent?.id ?? null);
+          noteBotMessageSent('discord', String(msg.channelId ?? ''), sent?.id ?? null);
         }
       },
 
@@ -678,7 +678,7 @@ export class DiscordProvider implements BotProvider {
             content: chunks[index],
             allowedMentions: discordAllowedMentions(index === 0 ? options?.mentions : undefined),
           });
-          noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
+          noteBotMessageSent('discord', String(msg.channelId ?? ''), (sent as { id?: string } | null)?.id ?? null);
         }
         return sent;
       },
@@ -717,7 +717,7 @@ export class DiscordProvider implements BotProvider {
           for (let i = 0; i < chunks.length; i++) {
             const chunk = i === 0 ? `\u2026 ${chunks[i]}` : chunks[i];
             const sent = await channel.send({ content: chunk, allowedMentions: { parse: [] } });
-            noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
+            noteBotMessageSent('discord', String(msg.channelId ?? ''), (sent as { id?: string } | null)?.id ?? null);
           }
         }
       },
@@ -730,7 +730,7 @@ export class DiscordProvider implements BotProvider {
       sendSticker: async (buffer: Buffer) => {
         ensureCurrentGeneration();
         const sent = await msg.reply({ files: [new AttachmentBuilder(buffer, { name: 'sticker.webp' })], allowedMentions: { parse: [] } });
-        noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
+        noteBotMessageSent('discord', String(msg.channelId ?? ''), (sent as { id?: string } | null)?.id ?? null);
       },
 
       updateGroupParticipants: async (action, userIds) => {
