@@ -247,13 +247,17 @@ export class ToolProgressTracker {
     const text = this.render();
     try {
       if (this.statusMessageKey == null) {
-        // `sendMessage` may resolve `undefined` (WhatsApp returns `sent?.key`);
-        // storing that left the next sync calling `editMessage(undefined, …)`,
-        // which threw and disabled the tracker for the rest of the turn.
-        this.statusMessageKey = (await this.ctx.sendMessage!(
+        // `sendMessage` may resolve `undefined` (WhatsApp returns `sent?.key`).
+        // Without a key the tracker can never edit this bubble; storing the
+        // undefined value made the next sync call `editMessage(undefined, …)`,
+        // throw, and disable the tracker. Disable it here instead of sending a
+        // second, equally uneditable status message.
+        const sent = (await this.ctx.sendMessage!(
           text,
           this.ctx.signal ? { signal: this.ctx.signal } : undefined,
         )) ?? null;
+        this.statusMessageKey = sent;
+        if (sent === null) this.disabled = true;
       } else {
         await this.ctx.editMessage!(this.statusMessageKey, text);
       }

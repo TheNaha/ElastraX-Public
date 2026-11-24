@@ -102,9 +102,10 @@ describe('ToolProgressTracker', () => {
   });
 
   test('treats an undefined send result as no key instead of editing undefined', async () => {
-    // WhatsApp's `sendMessage` resolves `sent?.key`, which can be undefined. The
-    // tracker stored it, then the next sync called `editMessage(undefined, …)`,
-    // threw, and disabled itself for the rest of the turn.
+    // WhatsApp's `sendMessage` resolves `sent?.key`, which can be undefined.
+    // Without a key the tracker cannot edit; it used to store the undefined
+    // value, call `editMessage(undefined, …)` on the next step and only then
+    // disable itself.
     const ctx = {
       chatId: 'test-chat',
       sendMessage: mock(async () => undefined),
@@ -114,7 +115,7 @@ describe('ToolProgressTracker', () => {
     tracker.addPlannedSteps(2);
     await tracker.startStep('First...');
     await tracker.startStep('Second...');
-    expect(ctx.sendMessage).toHaveBeenCalledTimes(2);
+    expect(ctx.sendMessage).toHaveBeenCalledTimes(1);
     expect(ctx.editMessage).not.toHaveBeenCalled();
   });
 
