@@ -101,8 +101,24 @@ describe('ToolProgressTracker', () => {
     expect(editedMessages[1]).toBe('✅ [1/2] 🔍 Searching web for "test"...\n✅ [2/2] 📄 Reading report...');
   });
 
-  test('updates icon to ❌ when a step fails', async () => {
-    const editedMessages: string[] = [];
+  test('treats an undefined send result as no key instead of editing undefined', async () => {
+    // WhatsApp's `sendMessage` resolves `sent?.key`, which can be undefined. The
+    // tracker stored it, then the next sync called `editMessage(undefined, …)`,
+    // threw, and disabled itself for the rest of the turn.
+    const ctx = {
+      chatId: 'test-chat',
+      sendMessage: mock(async () => undefined),
+      editMessage: mock(async () => undefined),
+    };
+    const tracker = new ToolProgressTracker(ctx);
+    tracker.addPlannedSteps(2);
+    await tracker.startStep('First...');
+    await tracker.startStep('Second...');
+    expect(ctx.sendMessage).toHaveBeenCalledTimes(2);
+    expect(ctx.editMessage).not.toHaveBeenCalled();
+  });
+
+  test('updates icon to ❌ when a step fails', async () => {    const editedMessages: string[] = [];
     const ctx = {
       chatId: 'test-chat',
       sendMessage: mock(async () => ({ id: 'msg-err' })),

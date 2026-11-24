@@ -169,6 +169,23 @@ describe('MediaBindTool', () => {
     expect(nonOwnerList).not.toContain('room-2');
   });
 
+  test('notify list ignores a stray room_id instead of applying the foreign-room gate', async () => {
+    // `list` reads no room; a `room_id` that came along with it used to send a
+    // non-owner through the foreign-room authorization and refuse the listing.
+    MediaService.notificationService = {
+      subscribe: mock(async () => {}),
+      unsubscribe: mock(async () => true),
+      getSubscriptions: mock(async () => [
+        { chatRoomId: 'chat-1', serviceType: 'all', notifyTypes: null },
+      ]),
+    } as any;
+    const result = await new MediaBindTool().execute(
+      { action: 'notify', notify_action: 'list', room_id: 'room-2' },
+      createMockCtx({ checkPermissions: mock(async () => false) }),
+    );
+    expect(result).toContain('chat-1');
+  });
+
   test('notify add for a foreign room is denied without owner permission and verified membership', async () => {
     const subscribe = mock(async (..._args: unknown[]) => {});
     MediaService.bindingService = { unbind: mock(async () => false), getBindings: mock(async () => []) } as any;

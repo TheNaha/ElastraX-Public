@@ -513,7 +513,7 @@ export class ParameterValidator {
       const property = properties[key];
       const override = overrides[key];
       if (override !== undefined) {
-        result[key] = parseScalar(override, property, key);
+        result[key] = parseScalar(override, property, key, lang);
         continue;
       }
       if (keyIndex === 0 && explicitAction && actionValues.length > 0 && tokens.length > 0 && !actionValues.includes(tokens[0].toLowerCase())) {

@@ -542,7 +542,7 @@ const VIEWS = {
       el('div', { class: 'grid' },
         stat('Uptime', Math.round(d.uptimeSeconds / 60) + 'm', 'v' + d.version),
         stat('Messages', num(d.messages.received), num(d.messages.errors) + ' errors'),
-        stat('LLM p95', num(d.llm && d.llm.durationP95) + 'ms', num(d.llm && d.llm.requests) + ' requests'),
+        stat('LLM p95', num(d.llm && d.llm.latencyP95) + 'ms', num(d.llm && d.llm.requests) + ' requests'),
         stat('Tokens', num(d.tokens && d.tokens.total), (d.tokens && d.tokens.models || []).length + ' models'),
         stat('Queue', num(d.queue && d.queue.totalPending), num(d.queue && d.queue.totalRunning) + ' running'),
         stat('Feedback', d.feedback.positive + ' / ' + d.feedback.negative,

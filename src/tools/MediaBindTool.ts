@@ -253,8 +253,12 @@ export class MediaBindTool extends BaseTool {
       return t(ctx.language, 'media.not_configured');
     }
 
-    // Check if already bound
-    const existing = await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, 'jellyfin');
+    // Check if already bound. Disconnect removes both services, so a user whose
+    // only binding is Seerr was told they were not connected and asked for
+    // credentials again, while `disconnect` would happily remove it.
+    const existing =
+      (await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, 'jellyfin'))
+      ?? (await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, 'seerr'));
     if (existing) {
       return t(ctx.language, 'media.already_bound', { username: existing.externalUsername ?? '' });
     }
@@ -293,7 +297,13 @@ export class MediaBindTool extends BaseTool {
     // with it is ignored. It used to subscribe the *other* room while replying
     // "notifications will be sent to this chat", and a non-owner passing a foreign
     // room_id there was refused for an action that does not target that room.
-    const targetsAnotherRoom = notifyAction !== 'here' && Boolean(requestedRoom) && !isCurrentRoom(ctx, requestedRoom ?? '');
+    // Only an action that targets a room can target *another* room. `here` means
+    // this chat, and `list` reads no room at all, so a stray `room_id` used to
+    // send a non-owner through the foreign-room gate and refuse a harmless list.
+    const targetsAnotherRoom =
+      (notifyAction === 'add' || notifyAction === 'remove')
+      && Boolean(requestedRoom)
+      && !isCurrentRoom(ctx, requestedRoom ?? '');
     const isForeignRoom = targetsAnotherRoom;
 
     if ((notifyAction === 'add' || notifyAction === 'remove') && !requestedRoom) {

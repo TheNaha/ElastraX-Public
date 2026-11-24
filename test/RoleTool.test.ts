@@ -193,4 +193,24 @@ describe('RoleTool', () => {
     expect(text).toContain('Reset all privileges for role *premium* to defaults.');
     expect(AuthService.resetPrivilegesToDefaults).toHaveBeenCalledWith('premium');
   });
+
+  test('setpriv and resetpriv reject a role outside the enum', async () => {
+    // `grant`/`revoke` validated the role; these two did not, so an unknown role
+    // reached AuthService, which threw a raw exception out of the tool.
+    accessProfileSpy.mockResolvedValue({
+      roles: ['owner'],
+      privileges: { maxMessagesPerWindow: -1, rateLimitWindowSec: 60, contextLimit: 100, maxDownloadMb: -1 },
+    });
+    const ctx = createMockCtx({ resolveRoles: mock(async () => ['owner']) });
+    for (const args of [
+      { action: 'setpriv', role: 'superuser', field: 'contextLimit', value: '50' },
+      { action: 'resetpriv', role: 'superuser' },
+    ]) {
+      const result = await tool.execute(args, ctx);
+      const text = typeof result === 'string' ? result : result.text;
+      expect(text).toContain('Invalid role');
+    }
+    expect(AuthService.setPrivilegeOverride).not.toHaveBeenCalled();
+    expect(AuthService.resetPrivilegesToDefaults).not.toHaveBeenCalled();
+  });
 });
