@@ -573,6 +573,23 @@ describe('handleIncomingMessage', () => {
       expect(calls).toContain('❌');
     });
 
+    test('replies with the localized rate-limit message when a tool is rate limited', async () => {
+      // A mutation rate-limit refusal used to be a bare Error, so the slash path
+      // answered "An internal error occurred".
+      const limited = new FakeTool('limited_tool', async () => 'never');
+      stubRegistry('getAuthorizedTool', async () => limited);
+      stubRegistry('executeAuthorizedCommand', async () => {
+        throw new toolsModule.ToolAdmissionError('tool rate limit exceeded');
+      });
+
+      const chatId = nextId('room');
+      await seedRoom(chatId, { language: 'en' });
+      const ctx = makeCtx({ chatId, text: '/limited_tool', isGroup: false, resolveRoles: mock(async () => ['user']) });
+      await handleIncomingMessage(ctx);
+      expectReply(ctx.reply, '⏳ Too many tool actions in a short time. Please wait a moment and try again.');
+      expect(ctx.react.mock.calls.map(call => call[0])).toContain('❌');
+    });
+
     test('times out a hanging slash command tool instead of blocking forever', async () => {
       process.env.AI_TOOL_TIMEOUT_MS = '10';
       const stuck = new FakeTool('stuck', () => new Promise<string>(() => {}));

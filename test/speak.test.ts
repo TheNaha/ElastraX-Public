@@ -184,7 +184,7 @@ describe('synthesizeSpeech', () => {
     const audio = await synthesizeSpeech({ text: 'hi', config: configured });
     expect(audio.buffer.toString()).toBe('fake-mp3');
     expect(audio.extension).toBe('mp3');
-    expect(audio.mimeType).toBe('audio/mp3');
+    expect(audio.mimeType).toBe('audio/mpeg');
   });
 
   test('sends the converted file back through the ffmpeg seam', async () => {
