@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite, withImmediateTransaction } from '../db';
+import { normalizeTimestampExpression } from '../db/retention';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
 import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
@@ -422,12 +423,12 @@ export class OutboxService {
    */
   static prune(olderThanMs: number): number {
     const cutoff = Date.now() - olderThanMs;
-    // Same mixed-unit rule as `src/db/retention.ts`: columns written through
-    // Drizzle hold seconds, columns written with `Date.now()` hold milliseconds.
-    // The plain comparison is implied by the normalised one and gives the
-    // planner a range; previously a seconds value was compared as-is and could
-    // be deleted on the spot.
-    const normalized = `CASE WHEN COALESCE(sent_at, updated_at) > 100000000000 THEN COALESCE(sent_at, updated_at) ELSE COALESCE(sent_at, updated_at) * 1000 END`;
+    // Same mixed-unit rule as retention, from one shared expression: columns
+    // written through Drizzle hold seconds, columns written with `Date.now()`
+    // hold milliseconds. The plain comparison is implied by the normalised one
+    // and gives the planner a range; before, a seconds value could be deleted on
+    // the spot.
+    const normalized = normalizeTimestampExpression('COALESCE(sent_at, updated_at)');
     const where = `state = 'dead_letter'
            AND COALESCE(sent_at, updated_at) < ?
            AND ${normalized} < ?`;

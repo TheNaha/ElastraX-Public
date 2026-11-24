@@ -465,13 +465,13 @@ export class WhatsAppProvider implements BotProvider {
     // recently, so a reaction to someone else's message is never attributed.
     //
     // This is the *only* reaction event: Baileys 7.0.0-rc14 emits adds, edits and
-    // removals through `messages.reaction` (a removal carries no glyph). The
-    // `messages.reaction.update` listener that used to sit here could never fire
-    // — the event is not declared and nothing emits it.
+    // removals through `messages.reaction`. A removal carries no glyph, so it
+    // cannot be classified and is ignored (reversal is deferred, audit D-04).
+    // The `messages.reaction.update` listener that used to sit here could never
+    // fire — the event is not declared and nothing emits it.
     socket.ev.on('messages.reaction', (entries: ReadonlyArray<WaReactionItem>) => {
       if (!this.isCurrent(socket, generation) || !Array.isArray(entries)) return;
-      const removed = entries.length > 0 && entries.every(entry => reactionTextOf(entry) === '');
-      this.collectReactionFeedback('whatsapp', entries, removed);
+      this.collectReactionFeedback('whatsapp', entries, false);
     });
 
     socket.ev.on('messages.upsert', async event => {
@@ -874,7 +874,9 @@ export class WhatsAppProvider implements BotProvider {
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           sent = await socket.sendMessage(targetChatId, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined });
-          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
+          // File the id under the room the message was sent to, not the room the
+          // command came from (owner broadcast, webhook fan-out).
+          noteBotMessageSent('whatsapp', targetChatId, sent?.key?.id ?? null);
         }
         return sent?.key;
       },

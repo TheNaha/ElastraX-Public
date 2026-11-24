@@ -101,12 +101,15 @@ function deleteBatches(
   return deleted;
 }
 
+export function normalizeTimestampExpression(column: string): string {
+  return `CASE WHEN ${column} > 100000000000 THEN ${column} ELSE ${column} * 1000 END`;
+}
+
 // Normalize a stored timestamp to milliseconds. Columns written through Drizzle's
 // `timestamp` mode hold seconds, while columns written with `Date.now()` hold
 // milliseconds; retention must compare them on a common scale. Values above 1e11
 // are treated as milliseconds, smaller ones as seconds.
-const NORMALIZE_TS = (column: string): string =>
-  `CASE WHEN ${column} > 100000000000 THEN ${column} ELSE ${column} * 1000 END`;
+const NORMALIZE_TS = normalizeTimestampExpression;
 
 /**
  * "This timestamp is older than the cutoff, in whichever unit it was stored in".

@@ -19,6 +19,11 @@ describe('parseNotifyTypes', () => {
   test('lower-cases and de-duplicates', () => {
     expect(parseNotifyTypes('["Added","ADDED"]')).toEqual(['added']);
   });
+
+  test('a JSON scalar string is one value, not a quoted token', () => {
+    expect(parseNotifyTypes(JSON.stringify('all'))).toBeNull();
+    expect(parseNotifyTypes(JSON.stringify('digest'))).toEqual(['digest']);
+  });
 });
 
 describe('wantsNotifyType', () => {

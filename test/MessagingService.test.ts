@@ -108,6 +108,23 @@ describe('OutboxService.prune', () => {
     const pruned = OutboxService.prune(100_000);
     expect(pruned).toBe(0);
   });
+
+  test('does not treat a seconds-valued timestamp as 1970', async () => {
+    // A row written through a path that stores seconds must survive a normal
+    // age window; the raw comparison would see ~1.7e9 < cutoff and delete it.
+    const secondsNow = Math.floor(Date.now() / 1000);
+    const { sqlite } = await import('../src/db');
+    sqlite.exec(
+      `INSERT INTO message_outbox
+         (id, platform, chat_room_id, room_key, idempotency_key, payload, state,
+          available_at, created_at, updated_at)
+       VALUES ('seconds-row', 'whatsapp', 'room-1', 'room:whatsapp:room-1', 'key-seconds', '{}',
+               'dead_letter', ${secondsNow}, ${secondsNow}, ${secondsNow})`,
+    );
+    expect(OutboxService.prune(60_000)).toBe(0);
+    // A ten-year window still leaves a "now" row alone.
+    expect(OutboxService.prune(10 * 365 * 86_400_000)).toBe(0);
+  });
 });
 
 describe('OutboxService.claim expired lease handling', () => {

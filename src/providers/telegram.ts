@@ -747,7 +747,6 @@ export class TelegramProvider implements BotProvider {
       if (descriptor.state === 'skipped') {
         throw new ProviderOperationError('telegram', 'selectMediaAttachment', descriptor.error ?? 'Attachment is unavailable.', undefined, 'UNSUPPORTED');
       }
-      selectedAttachmentId = id;
       // Selecting an attachment has to make it the tool's target, like WhatsApp
       // (`updateSelected`) and Discord do. Recording only the id left the current
       // message's path in place, so selecting the quoted image and then running
@@ -762,6 +761,9 @@ export class TelegramProvider implements BotProvider {
           throw new ProviderOperationError('telegram', 'selectMediaAttachment', descriptor.error ?? 'Attachment could not be downloaded.', undefined, 'OPERATION_FAILED');
         }
       }
+      // Only claim the selection once it is actually usable, so a failed download
+      // does not leave the context reporting a selected attachment with no bytes.
+      selectedAttachmentId = id;
       // The selected attachment becomes the "current" media slot, exactly as
       // WhatsApp's `updateSelected` does, so `findOnDisk` prefers it over the
       // message's own attachment.

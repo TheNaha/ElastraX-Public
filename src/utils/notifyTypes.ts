@@ -23,7 +23,13 @@ export function parseNotifyTypes(value: string | string[] | null | undefined): s
     const trimmed = value.trim();
     try {
       const parsed = JSON.parse(trimmed) as unknown;
-      rawValues = Array.isArray(parsed) ? parsed : trimmed.split(',');
+      // A JSON scalar (`"all"`, or a hand-written number) is a single value; a
+      // JSON string may still be a comma list.
+      rawValues = Array.isArray(parsed)
+        ? parsed
+        : typeof parsed === 'string'
+          ? parsed.split(',')
+          : [parsed];
     } catch {
       rawValues = trimmed.split(',');
     }
