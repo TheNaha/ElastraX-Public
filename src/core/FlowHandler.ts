@@ -444,7 +444,8 @@ export class FlowHandler {
     if (!userId?.trim() || !flowId?.trim() || !platform?.trim()) return;
     await this.initialize();
     const key = this.sessionKey(userId, platform, roomId);
-    await this.withLock(key, async () => {
+    const baseKey = roomId ? this.sessionKey(userId, platform) : null;
+    const clearWithinLock = async (): Promise<void> => {
       let session = await this.readSession(key);
       let storageKey = key;
       if (!session && roomId) {
@@ -460,6 +461,14 @@ export class FlowHandler {
         await FlowHandler.safeDeleteSession(storageKey, 'Session deletion failed; cleared process-local session');
       } else await this.writeSession(storageKey, session);
       logger.debug({ userId, flowId }, '[FlowHandler] Flow session cleared');
+    };
+    await this.withLock(key, async () => {
+      // A fallback (base-keyed) session is stored under a different key, so the
+      // room-key lock alone let a concurrent `setSession` on the base key land
+      // between this read and write. Both are taken room → base, the same order
+      // `getSessionInternal` uses.
+      if (baseKey && baseKey !== key) await this.withLock(baseKey, clearWithinLock);
+      else await clearWithinLock();
     });
   }
 
