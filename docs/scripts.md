@@ -14,7 +14,7 @@ All scripts run with Bun. Most are invoked via `package.json` scripts; some are 
 | `bun run db:backup` | `scripts/dbBackup.ts backup` | Write a consistent `VACUUM INTO` snapshot. |
 | `bun run db:restore` | `scripts/dbBackup.ts restore` | Restore from a backup (validates integrity/foreign keys/schema version). |
 | `bun run db:room-keys` | `scripts/dbRoomKeys.ts` | Read-only report of canonical room-key coverage and conflicts. |
-| `bun run db:room-keys:record` | `scripts/dbRoomKeys.ts --record-conflicts` | Record conflict audit rows. |
+| `bun run db:room-keys:record` | `scripts/dbRoomKeys.ts --record-conflicts` | Record conflict audit rows. The whole batch is written in one immediate transaction (an interrupt cannot leave a partial audit that looks complete), and the printed connection mode says whether any rows were written. |
 | `bun run db:embed` | `scripts/backfillEmbeddings.ts` | Re-embed stored memories after changing the embedding model. Skips blank content and rows whose embedding comes back empty, so one bad row cannot fail every run. |
 | `bun run db:retention` | `scripts/runRetention.ts` | Dry-run retention (default). Add `-- --apply` to delete. Refuses a missing database file or one without the retention tables. |
 

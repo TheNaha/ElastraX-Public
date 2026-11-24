@@ -121,4 +121,4 @@ Media tools (`media_search`, `media_request`, `media_library`) declare `requires
 
 ### Per-tool parameters
 
-Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.
+Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Free-text parameters that reach per-page layout or file metadata are length-bounded as well as schema-declared: `pdf_tool`'s `watermark_text` is clamped because it is laid out once per page, and the sticker pack name/author written into the WebP container are clamped too. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.

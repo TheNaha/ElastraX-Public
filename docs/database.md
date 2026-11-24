@@ -60,7 +60,7 @@ Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 10000000
 
 ## Backups and restore
 
-- `bun run db:backup` writes consistent `VACUUM INTO` snapshots to `BACKUP_DIR` (default `./data/backups`), keeps `BACKUP_KEEP` (default 7), and prunes older snapshots with their manifests. Pruning refuses a manifest whose `snapshot.file` is not a bare filename inside the backup directory, and sweeps `*.db` snapshots that have no manifest after a 1 h grace (a snapshot is published just before its manifest).
+- `bun run db:backup` writes consistent `VACUUM INTO` snapshots to `BACKUP_DIR` (default `./data/backups`), keeps `BACKUP_KEEP` (default 7), and prunes older snapshots with their manifests. Pruning refuses a manifest whose `snapshot.file` is not a bare filename inside the backup directory, and sweeps `*.db` snapshots that have no manifest after a 1 h grace (a snapshot is published just before its manifest). The same 1 h sweep also removes dot-prefixed `.tmp` siblings left by an interrupted run, since the orphan sweep otherwise skips every dot-file.
 - `bun run db:restore` restores from a backup, validating integrity, foreign keys, the backup's own manifest, and that its schema is **not newer** than this build. A snapshot from an older release is the normal rollback case: the script then runs the pending migrations on the restored copy and validates the schema contract. A destination that still has a `-wal`/`-shm` sidecar is refused.
 - `bun run db:preflight` validates a restored copy before migration (read-only).
 - Never point tests at `data/bot.db`; the test harness uses temp databases and fails the run if anything under repo `data/` changes.
