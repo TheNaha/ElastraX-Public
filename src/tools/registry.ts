@@ -208,7 +208,7 @@ export function resetToolRateLimits(): void {
 export async function runMutatingTool<T>(tool: BaseTool, context: MessageContext, task: () => Promise<T>): Promise<T> {
   if (getToolMutability(tool) === 'read') return task();
   const admission = checkToolAdmission(tool, { userId: context.senderId });
-  if (!admission.allowed) throw new Error(admission.reason ?? 'tool admission denied');
+  if (!admission.allowed) throw new ToolAdmissionError(admission.reason ?? 'tool admission denied');
   const key = `${tool.name}:${context.senderId}`;
   const previous = mutationQueues.get(key) ?? Promise.resolve();
   let release!: () => void;
@@ -328,6 +328,23 @@ export class CommandUsageError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = 'CommandUsageError';
+  }
+}
+
+/**
+ * A self-imposed admission refusal (the per-tool mutation rate limit).
+ *
+ * Thrown as a bare `Error` before, the slash path classified it as an internal
+ * failure ("An internal error occurred" plus ❌) and the model path received a
+ * raw English sentence as a tool result.
+ */
+export class ToolAdmissionError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string, options?: ErrorOptions) {
+    super(reason, options);
+    this.name = 'ToolAdmissionError';
+    this.reason = reason;
   }
 }
 

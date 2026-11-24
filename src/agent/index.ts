@@ -48,6 +48,7 @@ import {
   toolSearchIndex,
   executeAuthorizedCommand,
   CommandUsageError,
+  ToolAdmissionError,
   runMutatingTool,
   secureDefinition,
   validateAndAuthorizeInvocation,
@@ -455,7 +456,9 @@ async function executeRequestedToolCalls(
       // Deliberately NOT routed through turnBudget.constrainTextResult: it
       // throws once the result-byte budget is exhausted, so calling it here
       // would throw out of this catch and discard the entire turn.
-      toolResultText = `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
+      toolResultText = err instanceof ToolAdmissionError
+        ? `Error: ${t(options.ctx.language, 'tool.rate_limited')}`
+        : `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
     }
 
     const stepFailed = toolFailed || /^(\s*(?:Error:|❌))/i.test(toolResultText);
@@ -744,6 +747,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // in favour of "An internal error occurred" — so every typo looked
         // like a crash.
         const detail = getErrorMessage(err);
+        // The mutation rate limit is an expected, self-imposed refusal. It used
+        // to arrive here as a bare Error and render as an internal failure.
+        if (err instanceof ToolAdmissionError) {
+          log.info({ err, command, toolName: tool.name }, 'Slash command refused by tool admission');
+          await deliverDurableText(ctx, t(ctx.language, 'tool.rate_limited'), `command:${command}:limited`);
+          await ctx.react?.('❌').catch(reactErr => log.warn({ err: reactErr, command, chatId }, '[Agent] Reaction failed'));
+          return;
+        }
         // The registry raises `CommandUsageError` for a malformed command. The
         // text patterns stay as a fallback for errors thrown before that class
         // existed (a plugin, an older tool path) and must stay language-neutral.
