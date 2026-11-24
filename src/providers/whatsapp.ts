@@ -57,7 +57,11 @@ type LidMapping = NonNullable<NonNullable<SocketWithSignalRepository['signalRepo
  */
 /** `messages.reaction` delivers an array; `messages.reaction.update` is untyped. */
 type WaReactionItem = { key?: WAMessage['key']; reaction?: string | { text?: string | null } | null };
-type WaReactionUpdate = { key?: WAMessage['key']; reaction?: string; messages: WaReactionItem[] };
+
+/** The glyph a Baileys reaction entry carries (`''` for a removal). */
+function reactionTextOf(entry: WaReactionItem): string {
+  return typeof entry.reaction === 'string' ? entry.reaction : (entry.reaction?.text ?? '');
+}
 
 type ExtendedMessageKey = WAMessage['key'] & {
   // `participantAlt` is the real Baileys field carrying the sender's phone
@@ -282,7 +286,7 @@ export class WhatsAppProvider implements BotProvider {
           platform,
           chatRoomId: key.remoteJid ?? '',
           messageId: key.id,
-          reaction: typeof entry.reaction === 'string' ? entry.reaction : (entry.reaction?.text ?? ''),
+          reaction: reactionTextOf(entry),
           removed,
         });
       } catch (error) {
@@ -459,21 +463,16 @@ export class WhatsAppProvider implements BotProvider {
     // Reactions on the bot's own replies are the cheapest quality signal
     // available. Recorded only when the reacted-to message is one the bot sent
     // recently, so a reaction to someone else's message is never attributed.
+    //
+    // This is the *only* reaction event: Baileys 7.0.0-rc14 emits adds, edits and
+    // removals through `messages.reaction` (a removal carries no glyph). The
+    // `messages.reaction.update` listener that used to sit here could never fire
+    // — the event is not declared and nothing emits it.
     socket.ev.on('messages.reaction', (entries: ReadonlyArray<WaReactionItem>) => {
       if (!this.isCurrent(socket, generation) || !Array.isArray(entries)) return;
-      this.collectReactionFeedback('whatsapp', entries, false);
+      const removed = entries.length > 0 && entries.every(entry => reactionTextOf(entry) === '');
+      this.collectReactionFeedback('whatsapp', entries, removed);
     });
-    // `messages.reaction.update` fires when a reaction is edited or removed; it
-    // is not in Baileys' typed event map, so the name is cast rather than the
-    // whole chain. A null/empty reaction means the reaction was removed.
-    (socket.ev.on as (name: string, handler: (update: WaReactionUpdate) => void) => void)(
-      'messages.reaction.update',
-      update => {
-        if (!this.isCurrent(socket, generation) || !Array.isArray(update?.messages)) return;
-        const removed = update.messages.every(entry => !entry.reaction);
-        this.collectReactionFeedback('whatsapp', update.messages, removed);
-      },
-    );
 
     socket.ev.on('messages.upsert', async event => {
       // `notify` is a live message; `append` is a *new, never-processed* message

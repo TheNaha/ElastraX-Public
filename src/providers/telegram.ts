@@ -28,7 +28,7 @@ import { BotProvider, type BotProviderStatus } from './BotProvider';
 import { createLazyPromise } from './media';
 import { MessageContext, type PlatformName, type ReplyOptions } from '../core/MessageContext';
 import type { MediaAttachmentDescriptor } from '../core/MessageContext';
-import { ProviderError, ProviderLifecycleError, ProviderOperationError } from './errors';
+import { ProviderLifecycleError, ProviderOperationError } from './errors';
 import { chunkTelegramText, clampTelegramCaption, TELEGRAM_TEXT_LIMIT } from './telegramText';
 import { splitTextAtUtf16Limit } from '../utils/textChunking';
 import { logger } from '../utils/logger';
@@ -36,7 +36,7 @@ import { AuthService } from '../utils/AuthService';
 import { IdentityService } from '../utils/IdentityService';
 import { readMediaBuffer, saveMediaResponse, type SavedMedia } from '../utils/MediaStorage';
 import { noteBotMessageSent, recordReactionFeedback } from '../utils/feedback';
-import { getErrorMessage, safeErrorMessage, toError } from '../utils/errorUtils';
+import { safeErrorMessage, toError } from '../utils/errorUtils';
 import { abortable } from '../utils/withTimeout';
 import { roleSatisfies } from '../core/roleAccess';
 
@@ -744,8 +744,32 @@ export class TelegramProvider implements BotProvider {
     const selectMediaAttachment = async (id: string): Promise<MediaAttachmentDescriptor> => {
       const descriptor = attachments.find(candidate => candidate.id === id);
       if (!descriptor) throw new ProviderOperationError('telegram', 'selectMediaAttachment', `Attachment not found: ${id}`, undefined, 'INVALID_TARGET');
+      if (descriptor.state === 'skipped') {
+        throw new ProviderOperationError('telegram', 'selectMediaAttachment', descriptor.error ?? 'Attachment is unavailable.', undefined, 'UNSUPPORTED');
+      }
       selectedAttachmentId = id;
-      return descriptor;
+      // Selecting an attachment has to make it the tool's target, like WhatsApp
+      // (`updateSelected`) and Discord do. Recording only the id left the current
+      // message's path in place, so selecting the quoted image and then running
+      // `sticker`/`convert_media` acted on the *current* image — or, when only
+      // the quoted one existed, on nothing at all.
+      if (descriptor.origin === 'quoted') {
+        const path = await downloadQuotedMedia();
+        if (!path) throw new ProviderOperationError('telegram', 'selectMediaAttachment', 'Quoted attachment could not be downloaded.', undefined, 'OPERATION_FAILED');
+      } else {
+        await mediaReady;
+        if (descriptor.state === 'error') {
+          throw new ProviderOperationError('telegram', 'selectMediaAttachment', descriptor.error ?? 'Attachment could not be downloaded.', undefined, 'OPERATION_FAILED');
+        }
+      }
+      // The selected attachment becomes the "current" media slot, exactly as
+      // WhatsApp's `updateSelected` does, so `findOnDisk` prefers it over the
+      // message's own attachment.
+      if (descriptor.mediaPath) {
+        mediaPath = descriptor.mediaPath;
+        mimeType = descriptor.mimeType;
+      }
+      return { ...descriptor };
     };
 
     let rolesPromise: Promise<string[]> | null = null;
@@ -833,6 +857,12 @@ export class TelegramProvider implements BotProvider {
         const requested = attachmentId
           ? attachments.find(candidate => candidate.id === attachmentId)
           : undefined;
+        // An explicit id that matches nothing is a caller error, not a request
+        // for "whatever this message has". WhatsApp and Discord raise
+        // INVALID_TARGET; falling through here returned an unrelated file.
+        if (attachmentId && !requested) {
+          throw new ProviderOperationError('telegram', 'downloadMedia', `Attachment not found: ${attachmentId}`, undefined, 'INVALID_TARGET');
+        }
         if (requested?.origin === 'quoted') {
           const path = await downloadQuotedMedia();
           return path ? readMediaBuffer(path, MAX_MEDIA_BYTES) : null;
@@ -906,7 +936,10 @@ export class TelegramProvider implements BotProvider {
           );
         }
         const caption = clampTelegramCaption(options.caption);
-        if (buffer.byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES && mime.startsWith('image/')) {
+        // The upload cap was checked above, so these branches no longer repeat
+        // `byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES` — an oversized buffer never
+        // reaches them.
+        if (mime.startsWith('image/')) {
           const sent = await activeBot.api.sendPhoto(chatId, new InputFile(buffer), { caption });
           // The reaction recorder looks a message up by *message id*. Recording
           // the media `file_id` instead made every reaction on a media reply
@@ -918,17 +951,17 @@ export class TelegramProvider implements BotProvider {
         // `ptt: true` (what the media tools pass) was rejected by the API after
         // the whole upload; send it as audio, which is what WhatsApp does for the
         // same request.
-        if (buffer.byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES && mime.startsWith('audio/') && (mime.includes('ogg') || mime.includes('opus'))) {
+        if (mime.startsWith('audio/') && (mime.includes('ogg') || mime.includes('opus'))) {
           const sent = await activeBot.api.sendVoice(chatId, new InputFile(buffer), { caption });
           noteBotMessageSent('telegram', messageIdOf(sent));
           return;
         }
-        if (buffer.byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES && mime.startsWith('audio/')) {
+        if (mime.startsWith('audio/')) {
           const sent = await activeBot.api.sendAudio(chatId, new InputFile(buffer), { caption });
           noteBotMessageSent('telegram', messageIdOf(sent));
           return;
         }
-        if (buffer.byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES && mime.startsWith('video/')) {
+        if (mime.startsWith('video/')) {
           const sent = await activeBot.api.sendVideo(chatId, new InputFile(buffer), { caption });
           noteBotMessageSent('telegram', messageIdOf(sent));
           return;
@@ -1109,5 +1142,3 @@ function guessMime(name: string | undefined): string {
   if (lower.endsWith('.csv')) return 'text/csv';
   return 'application/octet-stream';
 }
-
-export { ProviderError, getErrorMessage };

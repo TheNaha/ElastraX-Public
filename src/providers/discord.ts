@@ -186,6 +186,10 @@ export class DiscordProvider implements BotProvider {
         noteBotMessageSent('discord', (sent as { id?: string } | null)?.id ?? null);
       }
     } catch (error) {
+      // An abort is the caller's decision, not a provider failure. Rewrapping it
+      // made the outbox/inbox ledger record "Discord sendMessage failed" for an
+      // orderly shutdown; WhatsApp and Telegram let it propagate.
+      if (signal?.aborted) throw error;
       throw new ProviderOperationError('discord', 'sendMessage', `Discord sendMessage failed: ${safeErrorMessage(error)}`, error);
     }
   }
