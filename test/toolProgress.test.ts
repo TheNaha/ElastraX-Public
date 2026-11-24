@@ -118,7 +118,8 @@ describe('ToolProgressTracker', () => {
     expect(ctx.editMessage).not.toHaveBeenCalled();
   });
 
-  test('updates icon to ❌ when a step fails', async () => {    const editedMessages: string[] = [];
+  test('updates icon to ❌ when a step fails', async () => {
+    const editedMessages: string[] = [];
     const ctx = {
       chatId: 'test-chat',
       sendMessage: mock(async () => ({ id: 'msg-err' })),
