@@ -134,6 +134,11 @@ export async function readRequestBytesWithLimit(
       throw new WebhookRequestError(400, 'Invalid Content-Length header');
     }
     if (declaredLength > maxBytes) {
+      // Refuse *and* cancel. The streaming branch below cancels the reader for
+      // exactly this reason (a client that keeps writing into a connection
+      // nobody drains makes Bun buffer or reset it on its own); the declared
+      // path threw with the whole body still queued.
+      await req.body?.cancel().catch(() => undefined);
       throw new WebhookRequestError(413, `Request body too large (${declaredLength} bytes). Limit is ${maxBytes} bytes.`);
     }
   }

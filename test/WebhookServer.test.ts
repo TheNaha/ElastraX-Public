@@ -175,6 +175,26 @@ describe('WebhookServer helpers', () => {
     await expect(readRequestBodyWithLimit(req, 100)).rejects.toThrow('Request body too large');
   });
 
+  test('readRequestBodyWithLimit should cancel a body it refuses on its declared length', async () => {
+    // Throwing on the declared length used to leave the body queued, so the
+    // client kept writing into a connection nobody drained. The streaming branch
+    // already cancels; the declared path must too.
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() { cancelled = true; },
+    });
+    const req = new Request('http://localhost/webhook', {
+      method: 'POST',
+      body,
+      headers: { 'Content-Length': '9999' },
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+
+    await expect(readRequestBodyWithLimit(req, 100)).rejects.toThrow('Request body too large');
+    expect(cancelled).toBe(true);
+  });
+
   test('readRequestBodyWithLimit should reject oversized streamed bodies', async () => {
     const req = new Request('http://localhost/webhook', {
       method: 'POST',
