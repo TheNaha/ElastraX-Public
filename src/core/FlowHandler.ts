@@ -336,29 +336,23 @@ export class FlowHandler {
     if (roomId && session.roomId && session.roomId !== roomId) return null;
     const changed = this.pruneExpiredFlows(session);
     if (changed) {
-      // Prune against the key the session was actually read from. Writing to
-      // `key` here created a new room-scoped row and orphaned the base-keyed one
-      // that this fallback had just loaded (as `clearSessionInternal` avoids).
-      if (!this.hasFlows(session.flows)) {
-        this.memorySessions.delete(storageKey);
-        // Delete under the lock after re-reading. A `setSession` that lands
-        // between the read above and the delete would otherwise lose the flow it
-        // just wrote (this path used to fire-and-forget the delete outside the
-        // lock).
-        await this.withLock(storageKey, async () => {
-          const latest = await this.readSession(storageKey);
-          if (!latest) return;
-          const stillChanged = this.pruneExpiredFlows(latest, Date.now());
-          if (this.hasFlows(latest.flows)) {
-            if (stillChanged) await this.writeSession(storageKey, latest);
-            return;
-          }
+      // Re-read and write back under the lock. This used to write the value it
+      // had read *outside* the lock, so a concurrent `setSession` on the same
+      // base key (another room for this user) could be overwritten by a stale
+      // copy — the delete branch below was already fixed the same way.
+      return this.withLock(storageKey, async () => {
+        const latest = await this.readSession(storageKey);
+        if (!latest) return null;
+        if (roomId && latest.roomId && latest.roomId !== roomId) return null;
+        const stillChanged = this.pruneExpiredFlows(latest);
+        if (!this.hasFlows(latest.flows)) {
           this.memorySessions.delete(storageKey);
           await FlowHandler.safeDeleteSession(storageKey, 'Expired session deletion failed');
-        });
-        return null;
-      }
-      await this.writeSession(storageKey, session);
+          return null;
+        }
+        if (stillChanged) await this.writeSession(storageKey, latest);
+        return latest;
+      });
     }
     return session;
   }
