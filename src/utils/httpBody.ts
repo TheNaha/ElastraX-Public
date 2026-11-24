@@ -29,27 +29,41 @@ export class ResponseBodyTooLargeError extends Error {
 }
 
 /**
- * Read `response` as UTF-8, refusing more than `maxBytes`.
+ * Read `response` as bytes, refusing more than `maxBytes`.
+ *
+ * The single bounded reader for `fetch` bodies: `response.text()` /
+ * `arrayBuffer()` buffer the whole payload before any size check can run, so a
+ * chunked response with no `Content-Length` is unbounded in practice. Every
+ * rejection — including the declared-length fast path — cancels the body, so a
+ * gateway does not keep draining a response this module already refused.
  *
  * @param label - used in the error message, e.g. "SearXNG response".
  */
-export async function readResponseTextBounded(
+export async function readResponseBytesBounded(
   response: Response,
   maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
   label = 'Response',
-): Promise<string> {
+): Promise<Buffer> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
     throw new Error('maxBytes must be a positive integer.');
   }
   const tooLarge = (): Error => new ResponseBodyTooLargeError(label, maxBytes);
 
-  const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  const cancelBody = async (): Promise<void> => {
+    await response.body?.cancel().catch(() => undefined);
+  };
+
+  const declaredHeader = response.headers?.get?.('content-length') ?? null;
+  const declared = declaredHeader === null ? 0 : Number(declaredHeader);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await cancelBody();
+    throw tooLarge();
+  }
 
   if (!response.body) {
     const text = await response.text();
     if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooLarge();
-    return text;
+    return Buffer.from(text, 'utf8');
   }
 
   const reader = response.body.getReader();
@@ -75,5 +89,18 @@ export async function readResponseTextBounded(
   } finally {
     reader.releaseLock();
   }
-  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), total).toString('utf8');
+  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), total);
+}
+
+/**
+ * Read `response` as UTF-8, refusing more than `maxBytes`.
+ *
+ * @param label - used in the error message, e.g. "SearXNG response".
+ */
+export async function readResponseTextBounded(
+  response: Response,
+  maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
+  label = 'Response',
+): Promise<string> {
+  return (await readResponseBytesBounded(response, maxBytes, label)).toString('utf8');
 }
