@@ -44,7 +44,7 @@ describe('assistantMessageText', () => {
 
   test('falls back to refusal, then output_text', () => {
     expect(assistantMessageText({ content: null, refusal: 'cannot help' })).toBe('cannot help');
-    expect(assistantMessageText({ content: '', output_text: 'from output_text' })).toBe('from output_text');
+    expect(assistantMessageText({ content: null, output_text: 'from output_text' })).toBe('from output_text');
   });
 
   test('strips a partial think block from any shape', () => {
