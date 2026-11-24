@@ -299,9 +299,11 @@ describe('DigestService.runWeeklyMediaDigest', () => {
     await seedSubscription('dc-room-1', JSON.stringify(['play']));
     await seedSubscription('dc-room-2', JSON.stringify(['digest', 'play']));
     await seedSubscription('dc-room-3', null);
+    // `["all"]` means every type; the digest used to read it as "no digest".
+    await seedSubscription('dc-room-4', JSON.stringify(['all']));
 
     const deps = dailyDeps();
-    expect(await DigestService.runWeeklyMediaDigest(deps)).toBe(3); // room-1 + dc-room-2 + dc-room-3 (dc-room-1 opted out)
+    expect(await DigestService.runWeeklyMediaDigest(deps)).toBe(4); // room-1 + dc-room-2 + dc-room-3 + dc-room-4 (dc-room-1 opted out)
 
     const room1 = deps.sent.find(s => s.roomId === 'room-1@g.us')!;
     expect(room1.platform).toBe('whatsapp');

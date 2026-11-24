@@ -14,6 +14,7 @@ import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { nowISO } from '../utils/date';
 import { t } from '../utils/i18n';
+import { parseNotifyTypes } from '../utils/notifyTypes';
 import { getCanonicalRoomKey, isSameRoom, toRoomKey } from '../agent/roomKey';
 
 const log = logger.child({ module: 'MediaBindTool' });
@@ -361,15 +362,10 @@ export class MediaBindTool extends BaseTool {
         }
         if (visibleSubs.length === 0) return t(ctx.language, 'media.notify_list_empty');
         const lines = visibleSubs.map(({ sub, index }) => {
-          let types = t(ctx.language, 'media.notify_types_all');
-          if (sub.notifyTypes) {
-            try {
-              const parsed = JSON.parse(sub.notifyTypes);
-              if (Array.isArray(parsed) && parsed.length > 0) types = parsed.join(', ');
-            } catch {
-              types = t(ctx.language, 'media.notify_types_all');
-            }
-          }
+          // Same parser as delivery, so the listing cannot disagree with what
+          // the subscription actually receives.
+          const parsed = parseNotifyTypes(sub.notifyTypes);
+          const types = parsed ? parsed.join(', ') : t(ctx.language, 'media.notify_types_all');
           return ` • ${sub.chatRoomId} (${sub.serviceType}) — ${types} (ID: ${index + 1})`;
         });
         return `${t(ctx.language, 'media.notify_list_header')}\n${lines.join('\n\n')}`;
