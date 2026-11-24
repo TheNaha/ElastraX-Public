@@ -33,6 +33,7 @@ The migration is additive. Existing `chat_rooms.id`, `messages.chat_room_id`, an
 
 - `ctx.chatId` is the raw provider room ID and is the only value sent to providers.
 - `ctx.roomKey` is the canonical database identity.
+- The platform segment is normalised (trimmed and lower-cased) by `toRoomKey`, because every comparator matches it exactly; the remote id is preserved as written, because JIDs and provider ids are case-sensitive.
 - `message_inbox.room_key` and `message_outbox.room_key` are the durable dispatch identities.
 - Agent/tools/history queries prefer `room_key` and fall back to the legacy room ID during the migration window.
 - Inbox/outbox workers refuse to send a canonical key to a provider.

@@ -70,7 +70,7 @@ With `CONTEXT_SUMMARIZE` on (the default) history is fetched to `contextLimit + 
 For complex actions that require multiple user steps (like merging 5 PDFs), `FlowHandler` manages room-bound state in SQLite. Sessions are platform/room/user scoped, versioned against lost updates, and resumed after restart.
 
 ### 6. Canonical Room Identity
-ElastraX v8.0.1 (migration `0022_room_keys`) stores a canonical `room:<platform>:<remoteRoomId>` key for every durable room reference. `ctx.chatId` remains the raw provider room ID for provider I/O; `ctx.roomKey` is used for rooms, history, reminders, subscriptions, inbox, and outbox. See [Room Identity Migration](./room-identity-migration.md).
+ElastraX v8.0.1 (migration `0022_room_keys`) stores a canonical `room:<platform>:<remoteRoomId>` key for every durable room reference. `ctx.chatId` remains the raw provider room ID for provider I/O; `ctx.roomKey` is used for rooms, history, reminders, subscriptions, inbox, and outbox. `toRoomKey` lower-cases and trims the platform segment — platform names are identifiers, so `WhatsApp` and `whatsapp` must name the same room — while the remote id stays case-sensitive. See [Room Identity Migration](./room-identity-migration.md).
 
 ### 7. Multi-Provider AI Router (`ModelRouter.ts`)
 The AI layer features a highly resilient Failover Router:
@@ -78,6 +78,7 @@ The AI layer features a highly resilient Failover Router:
 - If the primary tier fails (HTTP 5xx, timeout, or rate-limit), the router circuit-breaks and silently falls back to a lower tier without dropping the user's message. A request-shaped 4xx (400/413/422…) also fails over to the next provider but is not counted against any provider's circuit, because the request — not the provider — is what failed; see [Error Handling](./error-handling.md).
 - "Empty" means no usable text: a response that holds only a reasoning block — including one a truncated stream left open — counts as empty on both the streaming and non-streaming paths. That is what makes a reasoning-only answer a failure worth retrying, and a mid-stream fallback calls the consumer's `onRestart` hook so the abandoned provider's chunks are dropped instead of being glued onto the next answer.
 - A half-open circuit admits one probe. If the caller abandons that stream (turn abort, or a throw inside its `for await`), a `finally` releases the probe without recording a provider failure. A request-shaped 4xx (not a provider fault) also releases the probe rather than leaving the circuit half-open with its single slot occupied. Otherwise one abandoned turn or one bad request would leave the provider skipped for the rest of the process, and a single-provider deployment would fail every later turn.
+- One response (or stream) may carry at most 32 tool calls (`MAX_TOOL_CALLS_PER_RESPONSE`); anything larger is refused as a protocol error instead of being echoed back as tool rows.
 - AI clients are constructed when the `ModelRouter` is built (not lazily). Service-health checks are run by `src/utils/HealthMonitor.ts`; `src/utils/HealthMetrics.ts` records request, latency, and token metrics.
 
 ### 8. Storage & Long-Term Memory
@@ -91,6 +92,8 @@ The AI layer features a highly resilient Failover Router:
 The first chunk of a reply carries `reply_parameters`. If the user deletes their message in the seconds before delivery the Bot API answers `400`, so that chunk is re-sent without `reply_parameters` instead of losing the answer. Replies are chunked by the shared UTF-16 splitter (`chunkTextTelegram` → `chunkTextSmart({ measure: 'utf16' })`), and `editMessage` splits head/remainder with `splitTextAtUtf16Limit`, because the Bot API enforces its 4096 limit in UTF-16 units — 4096 emoji are 8192 units and were rejected when the chunker counted code points. Neither path splits a surrogate pair, and `chunkTelegramText` is a thin alias of the same function.
 
 Reaction feedback needs an explicit `allowed_updates: ['message', 'message_reaction']`; the Bot API's default update set excludes `message_reaction`, so without it incoming thumbs up/down never reached `src/utils/feedback.ts`.
+
+A quoted attachment is described in `mediaAttachments` with a `quoted:telegram:<id>` descriptor. Selecting one downloads it and reflects the path into `ctx.mediaPath`, matching WhatsApp and Discord; recording only the id left the current message's path in place, so `sticker`/`convert_media` acted on the wrong file (or nothing when only the quoted attachment existed). An explicit id that matches no descriptor throws `INVALID_TARGET` rather than silently falling back to the current message.
 
 ### 10. Durable Delivery (Inbox / Outbox)
 
@@ -114,7 +117,7 @@ Reaction feedback needs an explicit `allowed_updates: ['message', 'message_react
 
 - Rate-limiter prune: every 10 minutes (`RateLimiter.prune`).
 - Outbox worker: every 1 second when durable storage is present (`OutboxService.claim` + delivery, concurrency 10).
-- Outbox prune: every hour, removing terminal rows older than `MEDIA_RETENTION_HOURS`.
+- Outbox prune: every hour, removing `dead_letter` rows older than `MEDIA_RETENTION_HOURS` in batches of 500.
 - Inbox recovery: every hour, re-claiming stranded/expired-lease rows (`InboxService.recoverStranded`). Never-claimed rows older than 24 h are failed; expired-lease `processing` rows return to `received` or are dead-lettered at the attempt limit. The inbox claim lease itself is derived from the turn budget (10–60 min).
 - Flow-session TTL prune: every hour (`FlowHandler.pruneAllExpired`, 24 h local TTL).
 - Media cleanup: on startup and every `MEDIA_CLEANUP_INTERVAL_MS` (default 6 h), deleting files older than `MEDIA_RETENTION_HOURS`.
@@ -144,4 +147,4 @@ Reaction feedback needs an explicit `allowed_updates: ['message', 'message_react
 
 ### 17. Reaction Feedback
 
-A thumbs up or thumbs down on a bot reply is recorded as a quality signal (`src/utils/feedback.ts`). Reactions were previously sent but incoming ones ignored. Metrics are always collected and exported on `/metrics` (`elastrax_feedback_total`, `elastrax_feedback_retracted_total`); the optional JSONL eval log (`FEEDBACK_LOG_PATH`, default `data/feedback.jsonl`) is on by default and `FEEDBACK_LOG_ENABLED=false` turns only the log off. `FEEDBACK_MAX_PER_DAY` (default 2000) caps log entries per UTC day, not the counters.
+A thumbs up or thumbs down on a bot reply is recorded as a quality signal (`src/utils/feedback.ts`). Bot message ids are remembered in a bounded recent-send index keyed by platform, room and message id, because provider message ids are only unique within a chat; the same id in another room is not credited as feedback. Reactions were previously sent but incoming ones ignored. Metrics are always collected and exported on `/metrics` (`elastrax_feedback_total`, `elastrax_feedback_retracted_total`); the optional JSONL eval log (`FEEDBACK_LOG_PATH`, default `data/feedback.jsonl`) is on by default and `FEEDBACK_LOG_ENABLED=false` turns only the log off. `FEEDBACK_MAX_PER_DAY` (default 2000) caps log entries per UTC day, not the counters.

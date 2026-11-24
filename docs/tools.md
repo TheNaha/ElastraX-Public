@@ -13,7 +13,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Memory** | `/memory`, `/mem` | Manages private, consented long-term facts (RAG). Storage needs prior consent (`consent` action); `group` scope requires the `admin` role. Stored facts are inert data and are never treated as instructions. See [Architecture §8](./architecture.md#8-storage--long-term-memory). |
 | **Knowledge** | `/kb` | Room shared document knowledge base: index, search, list, remove attached/quoted documents (or remove one entry by `document_id`; omitting the id clears the room). Indexing and removing change shared room state, so they require the `admin` role; search and list are open to any member. Images and scanned PDFs are OCR'd with a vision-capable model when `KB_OCR_ENABLED` is set (default on). |
 | **Translate** | `/translate` | Translates text or quoted messages to specified languages. |
-| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: compress, merge, split, rotate, remove pages, watermark, and convert image-to-PDF. |
+| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: compress, merge, split, rotate, remove pages, watermark, and convert image-to-PDF. `img_to_pdf` rejects an image over 32 MiB and a run whose images total over 128 MiB, before any file is embedded. |
 | **Reminder** | `/remind` | Schedules cron-like or countdown reminders using a background task queue. |
 | **Ping** | `/ping` | Returns exact system latency, uptime, and memory usage. |
 | **Digest** | `/digest` | On-demand conversation digest for the last N hours (1-168); nightly/weekly digests also run automatically. |
@@ -33,7 +33,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | Tool | Alias | Description |
 |------|-------|-------------|
 | **Group Admin**| `/kick`, etc | Group management actions (kick, promote, demote, settings). Mapped to Discord guild kicks where applicable. |
-| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. |
+| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. `setpriv` and `resetpriv` validate the role against the built-in role list, like `grant`/`revoke`. |
 | **Config** | `/config` | Allows the bot owner to hot-reload system prompts, context limits, and temperature at runtime. |
 | **Stats** | `/stats` | Generates SQL-backed analytics for chat room activity (message counts, top users). |
 
@@ -41,7 +41,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 
 | Tool | Alias | Description |
 |------|-------|-------------|
-| **Media Bind** | `/connect`, `/disconnect`, `/notify` | Links the chat room to specific Media Server APIs. |
+| **Media Bind** | `/connect`, `/disconnect`, `/notify` | Links the chat room to specific Media Server APIs. `connect` refuses a second binding for either Jellyfin or Seerr (disconnect removes both). `notify` accepts `here`, `add`, `remove` or `list`; `list` reads no room, so a stray `room_id` is ignored, and only `add`/`remove` may target another room. |
 | **Media Search** | `/search-media`, `/find` | Searches Jellyfin for available movies/shows. |
 | **Media Request** | `/request`, `/request-media` | Submits requests via Overseerr/Jellyseerr. |
 | **Media Library** | `/library`, `/watching` | Browse recently added / available library items. |

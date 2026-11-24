@@ -21,7 +21,7 @@ ElastraX exposes one Bun HTTP listener for inbound webhooks and operational endp
 | `GET` | `/admin/api/*` | Dashboard views (overview, tools, rooms, delivery, reminders, roomkeys, feedback, config, session) |
 | `POST` | `/admin/api/action/*` | Dashboard actions: `reload-registry`, `retry-outbox`, `delete-knowledge`, `retention-report` |
 
-All other paths return `404`. On the webhook routes a known path with the wrong method returns `405` and an `Allow` header. Webhook POST routes require `Content-Type: application/json`; other media types return `415`. Admin POST routes instead require the body to parse as a JSON object (no content-type gate) and enforce their own size caps.
+The `GET` routes also answer `HEAD` (Bun omits the body), because uptime monitors and `curl -I` use it; the `405` on a read route advertises `Allow: GET, HEAD`. All other paths return `404`. On the webhook routes a known path with the wrong method returns `405` and an `Allow` header. Webhook POST routes require `Content-Type: application/json`; other media types return `415`. Admin POST routes instead require the body to parse as a JSON object (no content-type gate) and enforce their own size caps.
 
 Inbound payloads are normalised by adapters: GitHub (HMAC + `X-GitHub-Delivery` replay key), Seerr and Jellyfin (media routes with their own secrets), Grafana (`X-Grafana-Origin`), Apprise, and a generic fallback. All adapters run over the already-sanitised body.
 
@@ -111,7 +111,7 @@ Webhook notices are rendered per destination room in that room's language. The s
 
 The listener rejects:
 
-- bodies over `WEBHOOK_MAX_BODY_BYTES` with `413`;
+- bodies over `WEBHOOK_MAX_BODY_BYTES` with `413`. The check runs before authentication: a declared `Content-Length` over the cap, and a stream that grows past it, both cancel the body instead of leaving a client writing into a connection nobody drains;
 - bodies not completed within `WEBHOOK_BODY_READ_TIMEOUT_MS` with `408`;
 - invalid or excess destinations with `400`;
 - request bursts over the configured rate limit — including the pre-authentication per-peer bucket — with `429` and `Retry-After`.
