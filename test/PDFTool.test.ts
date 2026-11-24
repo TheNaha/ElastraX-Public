@@ -90,6 +90,27 @@ describe('PDFTool', () => {
     expect(result).toContain('Merge mode');
   });
 
+  test('img_to_pdf rejects an oversized image before buffering it', async () => {
+    // The collector can hold MAX_COLLECT_FILES paths, each up to the provider
+    // cap; this action used to read every one of them with no size guard.
+    const { truncateSync, mkdtempSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'elastrax-pdf-'));
+    const big = join(dir, 'big.jpg');
+    try {
+      const { writeFileSync } = await import('node:fs');
+      writeFileSync(big, 'x');
+      truncateSync(big, 33 * 1024 * 1024);
+      const result = await (tool as unknown as {
+        doImgToPdf: (ctx: MessageContext, lang: string, paths: string[], mimes?: string[]) => Promise<string>;
+      }).doImgToPdf(createMockCtx(), 'en', [big], ['image/jpeg']);
+      expect(result).toContain('too large');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('img_to_pdf without image starts collection flow', async () => {
     existsSpy.mockReturnValue(false);
     const ctx = createMockCtx({ mediaPath: undefined, mimeType: undefined });

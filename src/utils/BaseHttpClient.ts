@@ -1,5 +1,6 @@
 import { logger } from './logger';
 import { safeErrorMessage, sanitizeErrorMessage } from './errorUtils';
+import { readResponseBytesBounded, ResponseBodyTooLargeError } from './httpBody';
 
 export interface HttpRequestOptions {
   signal?: AbortSignal;
@@ -223,106 +224,46 @@ function serializeBody(body: unknown, headers: Record<string, string>): BodyInit
   return JSON.stringify(body);
 }
 
-async function readResponseText(response: Response, maxBytes: number, service: string, method: string, path: string): Promise<string> {
-  const contentLength = response.headers?.get?.('content-length');
-  if (contentLength && Number(contentLength) > maxBytes) {
-    throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-  }
-  if (!response.body) {
-    const text = await response.text();
-    if (Buffer.byteLength(text) > maxBytes) throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-    return text;
-  }
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
+/**
+ * Read a response body under the byte ceiling, as the base client's error type.
+ *
+ * The three copies that lived here differed only in whether they returned text
+ * or bytes; none released the reader lock, and none cancelled a body whose
+ * declared `Content-Length` was already over the cap. Both are now handled by
+ * the shared reader in `httpBody.ts`.
+ */
+async function readBoundedBody(
+  response: Response,
+  maxBytes: number,
+  service: string,
+  method: string,
+  path: string,
+): Promise<Buffer> {
   try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      if (!result.value) continue;
-      total += result.value.byteLength;
-      if (total > maxBytes) throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-      chunks.push(Buffer.from(result.value));
-    }
+    return await readResponseBytesBounded(response, maxBytes, `${service} response`);
   } catch (error) {
-    await reader.cancel(error).catch(() => undefined);
+    if (error instanceof ResponseBodyTooLargeError) {
+      throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`, { cause: error });
+    }
     throw error;
   }
-  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+async function readResponseText(response: Response, maxBytes: number, service: string, method: string, path: string): Promise<string> {
+  return (await readBoundedBody(response, maxBytes, service, method, path)).toString('utf8');
 }
 
 async function readJsonResponse<T>(response: Response, maxBytes: number, service = 'HTTP', method = 'GET', path = ''): Promise<T> {
-  const contentLength = response.headers?.get?.('content-length');
-  if (contentLength) {
-    const parsed = Number(contentLength);
-    if (Number.isFinite(parsed) && parsed > maxBytes) {
-      throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-    }
-  }
-  if (!response.body) {
-    if (typeof response.text === 'function') {
-      const text = await response.text();
-      if (Buffer.byteLength(text) > maxBytes) throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-      return JSON.parse(text) as T;
-    }
+  // Minimal test doubles (and some polyfills) expose `json()` only. A real
+  // `Response` always has a body or `text()`, so this only affects those.
+  if (!response.body && typeof response.text !== 'function' && typeof response.json === 'function') {
     return response.json() as Promise<T>;
   }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.byteLength;
-        if (total > maxBytes) throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-        chunks.push(value);
-      }
-    }
-  } catch (error) {
-    await reader.cancel(error).catch(() => undefined);
-    throw error;
-  }
-  const body = Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), total).toString('utf8');
-  return JSON.parse(body) as T;
+  return JSON.parse(await readResponseText(response, maxBytes, service, method, path)) as T;
 }
 
 async function readBinaryResponse(response: Response, maxBytes: number, service: string, method: string, path: string): Promise<Buffer> {
-  const contentLength = response.headers?.get?.('content-length');
-  if (contentLength) {
-    const declared = Number(contentLength);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-    }
-  }
-  if (!response.body) {
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.byteLength > maxBytes) {
-      throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-    }
-    return buffer;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        throw new HttpClientError(service, method, path, 'RESPONSE_TOO_LARGE', `Upstream response exceeds ${maxBytes} bytes.`);
-      }
-      chunks.push(value);
-    }
-  } catch (error) {
-    await reader.cancel(error).catch(() => undefined);
-    throw error;
-  }
-  return Buffer.concat(chunks.map(chunk => Buffer.from(chunk)), total);
+  return readBoundedBody(response, maxBytes, service, method, path);
 }
 
 function sanitizeResponseText(text: string): string {

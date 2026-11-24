@@ -2,6 +2,16 @@ import { AIProtocolError } from './errors';
 import type { StreamingToolCallDelta } from '../types/ai';
 import type { ToolCallAccumulator } from './types';
 
+/**
+ * Hard ceiling on distinct tool calls in one model response.
+ *
+ * The accumulator accepted every index a provider sent. A confused or hostile
+ * backend emitting thousands of calls made the agent execute what the turn
+ * budget allowed and then append one error `tool` row per remaining call, so the
+ * follow-up request grew into megabytes and every provider rejected it.
+ */
+export const MAX_TOOL_CALLS_PER_RESPONSE = 32;
+
 export class StreamingToolCallAccumulator {
   private readonly calls = new Map<number, ToolCallAccumulator>();
 
@@ -15,6 +25,12 @@ export class StreamingToolCallAccumulator {
 
     const existing = this.calls.get(fragment.index);
     if (!existing) {
+      if (this.calls.size >= MAX_TOOL_CALLS_PER_RESPONSE) {
+        throw new AIProtocolError(
+          'invalid_chunk',
+          `Streaming response exceeded ${MAX_TOOL_CALLS_PER_RESPONSE} tool calls.`,
+        );
+      }
       const created: ToolCallAccumulator = {
         index: fragment.index,
         id: fragment.id ?? '',

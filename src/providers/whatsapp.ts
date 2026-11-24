@@ -57,7 +57,11 @@ type LidMapping = NonNullable<NonNullable<SocketWithSignalRepository['signalRepo
  */
 /** `messages.reaction` delivers an array; `messages.reaction.update` is untyped. */
 type WaReactionItem = { key?: WAMessage['key']; reaction?: string | { text?: string | null } | null };
-type WaReactionUpdate = { key?: WAMessage['key']; reaction?: string; messages: WaReactionItem[] };
+
+/** The glyph a Baileys reaction entry carries (`''` for a removal). */
+function reactionTextOf(entry: WaReactionItem): string {
+  return typeof entry.reaction === 'string' ? entry.reaction : (entry.reaction?.text ?? '');
+}
 
 type ExtendedMessageKey = WAMessage['key'] & {
   // `participantAlt` is the real Baileys field carrying the sender's phone
@@ -282,7 +286,7 @@ export class WhatsAppProvider implements BotProvider {
           platform,
           chatRoomId: key.remoteJid ?? '',
           messageId: key.id,
-          reaction: typeof entry.reaction === 'string' ? entry.reaction : (entry.reaction?.text ?? ''),
+          reaction: reactionTextOf(entry),
           removed,
         });
       } catch (error) {
@@ -307,7 +311,7 @@ export class WhatsAppProvider implements BotProvider {
       signal?.throwIfAborted();
       const sent = await sock.sendMessage(chatId, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined });
       // Remember the id so a later reaction can be attributed to the bot.
-      noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+      noteBotMessageSent('whatsapp', chatId, sent?.key?.id ?? null);
     }
   }
 
@@ -459,21 +463,16 @@ export class WhatsAppProvider implements BotProvider {
     // Reactions on the bot's own replies are the cheapest quality signal
     // available. Recorded only when the reacted-to message is one the bot sent
     // recently, so a reaction to someone else's message is never attributed.
+    //
+    // This is the *only* reaction event: Baileys 7.0.0-rc14 emits adds, edits and
+    // removals through `messages.reaction`. A removal carries no glyph, so it
+    // cannot be classified and is ignored (reversal is deferred, audit D-04).
+    // The `messages.reaction.update` listener that used to sit here could never
+    // fire — the event is not declared and nothing emits it.
     socket.ev.on('messages.reaction', (entries: ReadonlyArray<WaReactionItem>) => {
       if (!this.isCurrent(socket, generation) || !Array.isArray(entries)) return;
       this.collectReactionFeedback('whatsapp', entries, false);
     });
-    // `messages.reaction.update` fires when a reaction is edited or removed; it
-    // is not in Baileys' typed event map, so the name is cast rather than the
-    // whole chain. A null/empty reaction means the reaction was removed.
-    (socket.ev.on as (name: string, handler: (update: WaReactionUpdate) => void) => void)(
-      'messages.reaction.update',
-      update => {
-        if (!this.isCurrent(socket, generation) || !Array.isArray(update?.messages)) return;
-        const removed = update.messages.every(entry => !entry.reaction);
-        this.collectReactionFeedback('whatsapp', update.messages, removed);
-      },
-    );
 
     socket.ev.on('messages.upsert', async event => {
       // `notify` is a live message; `append` is a *new, never-processed* message
@@ -839,7 +838,7 @@ export class WhatsAppProvider implements BotProvider {
             caption: clampCaption(options.caption, WHATSAPP_CAPTION_LIMIT),
           }, { quoted: message });
         }
-        noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+        noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
       },
 
       reply: async (replyText: string, options?: ReplyOptions) => {
@@ -848,7 +847,7 @@ export class WhatsAppProvider implements BotProvider {
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           const sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
       },
 
@@ -863,7 +862,7 @@ export class WhatsAppProvider implements BotProvider {
         let sent: WAMessage | undefined;
         for (let index = 0; index < chunks.length; index++) {
           sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
         return sent?.key;
       },
@@ -875,7 +874,9 @@ export class WhatsAppProvider implements BotProvider {
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           sent = await socket.sendMessage(targetChatId, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          // File the id under the room the message was sent to, not the room the
+          // command came from (owner broadcast, webhook fan-out).
+          noteBotMessageSent('whatsapp', targetChatId, sent?.key?.id ?? null);
         }
         return sent?.key;
       },
@@ -890,7 +891,7 @@ export class WhatsAppProvider implements BotProvider {
         // record theirs).
         for (const chunk of chunks.slice(1)) {
           const sent = await socket.sendMessage(jid, { text: chunk });
-          noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+          noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
       },
 
@@ -902,7 +903,7 @@ export class WhatsAppProvider implements BotProvider {
       sendSticker: async (buffer: Buffer) => {
         assertSocket();
         const sent = await socket.sendMessage(jid, { sticker: buffer }, { quoted: message });
-        noteBotMessageSent('whatsapp', sent?.key?.id ?? null);
+        noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
       },
 
       deleteMessage: async (key?: unknown) => {

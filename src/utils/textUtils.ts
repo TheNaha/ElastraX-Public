@@ -36,3 +36,55 @@ export function stripThinkTags(text: string): string {
 export function stripPartialThinkTags(text: string): string {
   return text.replace(THINK_TAG_PATTERN, "").replace(OPEN_THINK_TAG_PATTERN, "").trim();
 }
+
+/** The shapes providers use for an assistant reply, all optional. */
+export interface AssistantTextSource {
+  content?: unknown;
+  refusal?: unknown;
+  output_text?: unknown;
+}
+
+/**
+ * Text of an assistant message, whatever shape the provider returned.
+ *
+ * Some OpenAI-compatible providers answer with an array of `{text}` parts, a
+ * `refusal`, or `output_text` instead of a string `content`. Callers that read
+ * only `typeof content === 'string'` treat those as empty — which made the
+ * summariser throw "empty summary" on every turn and made translation and OCR
+ * report an empty result. Think blocks (including a truncated one) are removed.
+ */
+export function assistantMessageText(message: AssistantTextSource | null | undefined): string {
+  const content = message?.content;
+  if (typeof content === 'string') {
+    return stripPartialThinkTags(content);
+  }
+
+  if (Array.isArray(content)) {
+    let text = '';
+    for (const part of content) {
+      if (typeof part === 'string' && part) {
+        text += (text ? '\n' : '') + part;
+      } else if (
+        typeof part === 'object'
+        && part !== null
+        && 'text' in part
+        && typeof (part as { text?: unknown }).text === 'string'
+        && (part as { text: string }).text
+      ) {
+        text += (text ? '\n' : '') + (part as { text: string }).text;
+      }
+    }
+    text = text.trim();
+    if (text) return stripPartialThinkTags(text);
+  }
+
+  if (typeof message?.refusal === 'string' && message.refusal.trim()) {
+    return stripPartialThinkTags(message.refusal);
+  }
+
+  if (typeof message?.output_text === 'string' && message.output_text.trim()) {
+    return stripPartialThinkTags(message.output_text);
+  }
+
+  return '';
+}

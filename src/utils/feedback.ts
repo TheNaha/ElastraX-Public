@@ -75,9 +75,12 @@ class RecentSendIndex {
   private readonly ids = new Set<string>();
   constructor(private readonly capacity: number = RECENT_SEND_CAPACITY) {}
 
-  add(platform: string, messageId: string): void {
+  add(platform: string, chatRoomId: string, messageId: string): void {
     if (!messageId) return;
-    const key = `${platform}:${messageId}`;
+    // Room-scoped: WhatsApp ids are unique per chat and Telegram ids are
+    // per-chat counters, so a collision with a bot id in another room would
+    // credit a reaction on someone else's message as bot feedback.
+    const key = `${platform}:${chatRoomId}:${messageId}`;
     this.ids.add(key);
     while (this.ids.size > this.capacity) {
       const oldest = this.ids.values().next();
@@ -86,8 +89,8 @@ class RecentSendIndex {
     }
   }
 
-  has(platform: string, messageId: string): boolean {
-    return messageId ? this.ids.has(`${platform}:${messageId}`) : false;
+  has(platform: string, chatRoomId: string, messageId: string): boolean {
+    return messageId ? this.ids.has(`${platform}:${chatRoomId}:${messageId}`) : false;
   }
 
   get size(): number {
@@ -102,12 +105,12 @@ class RecentSendIndex {
 const recentSends = new RecentSendIndex();
 
 /** Record a message the bot just sent, so reactions to it can be attributed. */
-export function noteBotMessageSent(platform: string, messageId: string | null | undefined): void {
-  recentSends.add(platform, messageId ?? '');
+export function noteBotMessageSent(platform: string, chatRoomId: string, messageId: string | null | undefined): void {
+  recentSends.add(platform, chatRoomId, messageId ?? '');
 }
 
-export function isRecentBotMessage(platform: string, messageId: string | null | undefined): boolean {
-  return recentSends.has(platform, messageId ?? '');
+export function isRecentBotMessage(platform: string, chatRoomId: string, messageId: string | null | undefined): boolean {
+  return recentSends.has(platform, chatRoomId, messageId ?? '');
 }
 
 export function recentSendIndexSize(): number {
@@ -172,7 +175,7 @@ export function recordReactionFeedback(input: {
   const sentiment = classifyReaction(input.reaction);
   if (sentiment === null) return { recorded: false, reason: 'reaction carries no verdict' };
 
-  if (!isRecentBotMessage(input.platform, input.messageId)) {
+  if (!isRecentBotMessage(input.platform, input.chatRoomId, input.messageId)) {
     return { recorded: false, reason: 'reaction is not on a recent bot message' };
   }
 

@@ -683,7 +683,7 @@ describe('admin app bundle', () => {
     const responses: Record<string, unknown> = {
       'api/overview': {
         uptimeSeconds: 60, version: 'v1', services: {},
-        messages: { received: 0, errors: 0 }, llm: { durationP95: 0, requests: 0 },
+        messages: { received: 0, errors: 0 }, llm: { latencyP95: 12, requests: 0 },
         tokens: { total: 0, models: [] }, queue: { totalPending: 0, totalRunning: 0 },
         feedback: { positive: 0, negative: 0 },
       },
@@ -721,5 +721,11 @@ describe('admin app bundle', () => {
       const nodes = await views[name]!();
       expect(Array.isArray(nodes)).toBe(true);
     }
+
+    // The overview used to read a `durationP95` field the metrics endpoint never
+    // sends, so the "LLM p95" tile rendered "—ms" on every deployment. Assert the
+    // real field reaches the page.
+    const nodes = await views.overview!();
+    expect(JSON.stringify(nodes)).toContain('"12ms"');
   });
 });

@@ -746,6 +746,86 @@ describe('TelegramProvider lifecycle', () => {
         await provider.stop();
       }
     });
+
+    test('selecting the quoted attachment makes it the tool target', async () => {
+      // The selection used to record only the id. `resolveTargetMedia` then found
+      // the *current* message's cached path first, so a tool asked to process the
+      // quoted image silently processed the current one.
+      process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+      stubBot();
+      let messageCallback: ((ctx: unknown) => Promise<void>) | undefined;
+      telegramProviderDeps.createBot = () => ({
+        on: (event: string, handler: (ctx: unknown) => Promise<void>) => {
+          if (event === 'message') messageCallback = handler;
+        },
+        api: {
+          getFile: async () => ({ file_path: 'photos/file_0.jpg' }),
+          sendMessage: async () => ({ message_id: 1 }),
+        } as never,
+        stop: () => undefined,
+        catch: () => undefined,
+        start: async (options?: { onStart?: (info: { id: number; username: string }) => Promise<void> }) => {
+          await options?.onStart?.({ id: 777, username: 'elastrax_bot' });
+        },
+      }) as never;
+
+      const currentPath = join(tmpdir(), `elastrax-current-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
+      const quotedPath = join(tmpdir(), `elastrax-quoted-sel-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
+      writeFileSync(currentPath, Buffer.from([9, 9, 9]));
+      writeFileSync(quotedPath, Buffer.from([1, 2, 3, 4]));
+
+      const provider = new TelegramProvider();
+      const downloadSpy = spyOn(
+        provider as unknown as { downloadToStorage: (message: unknown) => Promise<{ mediaPath: string; mime: string } | null> },
+        'downloadToStorage',
+      ).mockImplementation(async (message: unknown) => {
+        const id = (message as { message_id?: number }).message_id;
+        return id === 41
+          ? { mediaPath: quotedPath, mime: 'image/jpeg' }
+          : { mediaPath: currentPath, mime: 'image/jpeg' };
+      });
+      let received: MessageContext | null = null;
+      provider.onMessage(async ctx => { received = ctx; });
+      await provider.start();
+
+      try {
+        await messageCallback!(makeContext({
+          update_id: 4,
+          message: {
+            message_id: 44,
+            date: 1000,
+            chat: { id: 12345, type: 'private' },
+            from: { id: 67890, first_name: 'TestUser', is_bot: false },
+            text: 'compare these',
+            photo: [{ file_id: 'c1', file_size: 99, width: 80, height: 60 }],
+            reply_to_message: {
+              message_id: 41,
+              date: 900,
+              chat: { id: 12345, type: 'private' },
+              from: { id: 67890, first_name: 'TestUser', is_bot: false },
+              photo: [{ file_id: 'q1', file_size: 99, width: 80, height: 60 }],
+            },
+            entities: [],
+          },
+        }));
+
+        const quotedDescriptor = received!.mediaAttachments?.find(entry => entry.origin === 'quoted');
+        expect(quotedDescriptor).toBeDefined();
+
+        await received!.selectMediaAttachment!(quotedDescriptor!.id);
+
+        expect(received!.mediaPath).toBe(quotedPath);
+        expect(received!.quoted?.mediaPath).toBe(quotedPath);
+        expect(quotedDescriptor!.state).toBe('ready');
+        // An id that matches nothing is a caller error, as on the other providers.
+        await expect(received!.downloadMedia!('missing:telegram:1')).rejects.toThrow(/Attachment not found/);
+      } finally {
+        downloadSpy.mockRestore();
+        rmSync(currentPath, { force: true });
+        rmSync(quotedPath, { force: true });
+        await provider.stop();
+      }
+    });
   });
 });
 

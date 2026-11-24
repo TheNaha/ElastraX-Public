@@ -10,6 +10,7 @@ import { toError } from './errorUtils';
 import { stripPartialThinkTags } from './textUtils';
 import { getAIRequestConfig, getProviderCooldownMs, readBooleanEnv } from '../config/runtime';
 import { resolveLLMProviders } from '../config/llm';
+import { chatCompletionsUrl } from '../ai/endpoint';
 
 export interface ProviderConfig {
   key: string;
@@ -65,12 +66,6 @@ export interface AdaptedChatRequest {
   tools?: ToolDefinition[];
 }
 
-function resolveChatCompletionsUrl(baseUrl: string): string {
-  const normalized = baseUrl.replace(/\/$/, '');
-  return normalized.endsWith('/chat/completions')
-    ? normalized
-    : `${normalized}/chat/completions`;
-}
 
 function envBoolean(name: string, fallback: boolean): boolean {
   const raw = process.env[name];
@@ -436,7 +431,7 @@ export class ModelRouter {
             provider: provider.name,
             providerKey: provider.key,
             tier: provider.tier,
-            url: resolveChatCompletionsUrl(provider.baseUrl),
+            url: chatCompletionsUrl(provider.baseUrl),
             model: provider.modelName,
             messageCount: adapted.messages.length,
             toolsEnabled: !!adapted.tools?.length,

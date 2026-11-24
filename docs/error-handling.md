@@ -30,6 +30,8 @@ ElastraX uses typed errors with codes and retryability flags. Startup validation
 | `TimeoutError` | `src/utils/withTimeout.ts` | `TIMEOUT` | carries a label and the timeout; the wrapped operation is aborted when it accepts a signal |
 | `FlowVersionConflictError` | `src/core/FlowHandler.ts` | raised when a stale flow writer loses the version race | — |
 | `ScheduledTaskCapabilityError` | `src/runtime/AppRuntime.ts` | raised when a scheduled agent task reaches for a denied capability | — |
+| `ScheduledTaskUnavailableError` | `src/utils/scheduledTasks.ts` | raised by the task runner when a scheduled run could not even start (platform not operational, or the budget/policy refuses it); the scheduler defers instead of counting a delivery | — |
+| `TurnAbortedError` | `src/agent/index.ts` | marker for a turn stopped by its abort signal before it produced an answer; never leaves an assistant row, a ✅/❌, or a completed inbox row | — |
 | `ReadOnlyViolationError` | `scripts/ciDiagnostics.ts` | raised when a non-allowlisted `gh` command is attempted | — |
 
 ### LLM request failures
@@ -49,7 +51,7 @@ Both `InboxService` and `OutboxService` dead-letter a row after 5 failed attempt
 
 ## Message-handling failures
 
-`handleIncomingMessage` (`src/agent/index.ts`) wraps every phase before the AI call — room lookup, role resolution, flow interception and slash routing. If one throws, the handler logs with `(pre-reply)`, records `healthMetrics.recordMessageError()`, reacts ❌, replies with the translated `agent.internal_error` string, and **rethrows**. The rethrow is deliberate: swallowing it made the caller mark the inbox row `completed`, so a transient failure (busy database, a room-config read) was acknowledged and could never be retried. The AI phase is caught inside the handler and produces its own user-facing error instead.
+`handleIncomingMessage` (`src/agent/index.ts`) wraps every phase before the AI call — room lookup, role resolution, flow interception and slash routing. If one throws, the handler logs with `(pre-reply)`, records `healthMetrics.recordMessageError()`, reacts ❌, replies with the translated `agent.internal_error` string, and **rethrows**. The rethrow is deliberate: swallowing it made the caller mark the inbox row `completed`, so a transient failure (busy database, a room-config read) was acknowledged and could never be retried. The AI phase is caught inside the handler and produces its own user-facing error instead. A turn cancelled by its abort signal — a graceful shutdown calls `MessageQueue.beginStop()`, which aborts running turns — throws the internal `TurnAbortedError` instead: no `assistant` row is written, no ✅/❌ is shown, and the inbox row is left retryable rather than marked `completed`, because the user never received an answer. An abort that lands *during* an in-flight model or tool call still finishes that call first (`ctx.signal` is not yet linked into `AIClient`); if that call then fails it is reported as an ordinary error.
 
 ## Timeouts
 

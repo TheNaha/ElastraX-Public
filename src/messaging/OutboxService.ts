@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite, withImmediateTransaction } from '../db';
+import { normalizeTimestampExpression } from '../db/retention';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
 import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
@@ -422,13 +423,30 @@ export class OutboxService {
    */
   static prune(olderThanMs: number): number {
     const cutoff = Date.now() - olderThanMs;
-    const result = sqlite
-      .query<never, [number]>(
-        `DELETE FROM message_outbox
-         WHERE state = 'dead_letter'
-           AND COALESCE(sent_at, updated_at) < ?`,
-      )
-      .run(cutoff);
-    return Number(result.changes);
+    // Same mixed-unit rule as retention, from one shared expression: columns
+    // written through Drizzle hold seconds, columns written with `Date.now()`
+    // hold milliseconds. The plain comparison is implied by the normalised one
+    // and gives the planner a range; before, a seconds value could be deleted on
+    // the spot.
+    const normalized = normalizeTimestampExpression('COALESCE(sent_at, updated_at)');
+    const where = `state = 'dead_letter'
+           AND COALESCE(sent_at, updated_at) < ?
+           AND ${normalized} < ?`;
+    // Batched like retention: one unbounded DELETE held the write lock that
+    // outbox claims need, for as long as the backlog was long.
+    const batchSize = 500;
+    let deleted = 0;
+    while (true) {
+      const result = sqlite
+        .query<never, [number, number, number]>(
+          `DELETE FROM message_outbox
+           WHERE rowid IN (SELECT rowid FROM message_outbox WHERE ${where} LIMIT ?)`,
+        )
+        .run(cutoff, cutoff, batchSize);
+      const changed = Number(result.changes);
+      deleted += changed;
+      if (changed < batchSize) break;
+    }
+    return deleted;
   }
 }

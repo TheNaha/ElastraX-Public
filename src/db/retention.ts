@@ -47,7 +47,23 @@ const ALLOWED_TABLES = new Set([
 ]);
 
 function dayCount(value: number | undefined, fallback: number): number {
-  return value === undefined ? fallback : Math.max(0, Math.floor(value));
+  return value === undefined ? fallback : validateDays(value);
+}
+
+/**
+ * Reject a policy value that cannot mean a number of days.
+ *
+ * `Math.max(0, Math.floor(NaN))` is `NaN`, which bun:sqlite binds as NULL and
+ * the predicate then matches nothing — an apply run logged "cleanup completed"
+ * while deleting nothing. A negative value put the cutoff in the future and
+ * deleted everything. The env path validates, but the exported function is
+ * called directly by `scripts/runRetention.ts` and tests.
+ */
+function validateDays(value: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new TypeError(`Retention day count must be a non-negative finite number, got ${String(value)}.`);
+  }
+  return Math.floor(value);
 }
 
 function validateTableName(tableName: string): void {
@@ -85,12 +101,15 @@ function deleteBatches(
   return deleted;
 }
 
+export function normalizeTimestampExpression(column: string): string {
+  return `CASE WHEN ${column} > 100000000000 THEN ${column} ELSE ${column} * 1000 END`;
+}
+
 // Normalize a stored timestamp to milliseconds. Columns written through Drizzle's
 // `timestamp` mode hold seconds, while columns written with `Date.now()` hold
 // milliseconds; retention must compare them on a common scale. Values above 1e11
 // are treated as milliseconds, smaller ones as seconds.
-const NORMALIZE_TS = (column: string): string =>
-  `CASE WHEN ${column} > 100000000000 THEN ${column} ELSE ${column} * 1000 END`;
+const NORMALIZE_TS = normalizeTimestampExpression;
 
 /**
  * "This timestamp is older than the cutoff, in whichever unit it was stored in".

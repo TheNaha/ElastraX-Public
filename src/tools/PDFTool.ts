@@ -22,6 +22,10 @@ const DONE_WORDS = ['done', 'selesai', 'finish', 'ok', 'beres', 'jadi'];
 const MAX_COLLECT_FILES = 20;
 const COLLECT_TTL = 300;
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
+/** Per-image cap for `img_to_pdf`; a phone photo is a few MiB, so 32 is generous. */
+const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+/** Total bytes embedded by one `img_to_pdf` run (20 images × 32 MiB is not ok). */
+const MAX_IMAGES_TOTAL_BYTES = 128 * 1024 * 1024;
 
 export function validatePdfPageRange(total: number, startValue: unknown, endValue: unknown): { start: number; end: number } | null {
   if (!Number.isInteger(total) || total < 1) return null;
@@ -465,7 +469,20 @@ export class PDFTool extends BaseTool<PDFArgs> {
       const { PDFDocument } = await import('pdf-lib');
       await ctx.react?.('⏳');
       const doc = await PDFDocument.create();
+      let totalBytes = 0;
       for (let i = 0; i < filePaths.length; i++) {
+        // Bound what the process allocates, like `execute` and `doMerge` do. The
+        // collector can hold MAX_COLLECT_FILES paths, each up to the provider cap.
+        const info = await stat(filePaths[i]).catch(() => null);
+        if (!info || info.size > MAX_IMAGE_BYTES) {
+          log.warn({ path: filePaths[i], size: info?.size }, 'pdf img_to_pdf rejected an oversized image');
+          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') });
+        }
+        totalBytes += info.size;
+        if (totalBytes > MAX_IMAGES_TOTAL_BYTES) {
+          log.warn({ totalBytes, count: filePaths.length }, 'pdf img_to_pdf exceeded the total image budget');
+          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') });
+        }
         const imgBytes = await readFile(filePaths[i]);
         const mime = mimeTypes?.[i] || '';
         const isPng = mime.includes('png') || filePaths[i].toLowerCase().endsWith('.png');

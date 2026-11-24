@@ -185,7 +185,7 @@ export class ToolProgressTracker {
     // meant the caller (which skips the finalising edit when adoption succeeds)
     // left the bubble frozen on its streaming cursor forever.
     if (this.disabled) return false;
-    if (key === null || key === undefined || this.statusMessageKey !== null) return false;
+    if (key === null || key === undefined || this.statusMessageKey != null) return false;
     this.statusMessageKey = key;
     return true;
   }
@@ -246,11 +246,18 @@ export class ToolProgressTracker {
     if (!this.isSupported() || this.steps.length === 0) return;
     const text = this.render();
     try {
-      if (this.statusMessageKey === null) {
-        this.statusMessageKey = await this.ctx.sendMessage!(
+      if (this.statusMessageKey == null) {
+        // `sendMessage` may resolve `undefined` (WhatsApp returns `sent?.key`).
+        // Without a key the tracker can never edit this bubble; storing the
+        // undefined value made the next sync call `editMessage(undefined, …)`,
+        // throw, and disable the tracker. Disable it here instead of sending a
+        // second, equally uneditable status message.
+        const sent = (await this.ctx.sendMessage!(
           text,
           this.ctx.signal ? { signal: this.ctx.signal } : undefined,
-        );
+        )) ?? null;
+        this.statusMessageKey = sent;
+        if (sent === null) this.disabled = true;
       } else {
         await this.ctx.editMessage!(this.statusMessageKey, text);
       }

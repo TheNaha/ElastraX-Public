@@ -21,6 +21,7 @@ import { BaseHttpClient } from './BaseHttpClient';
 import { logger } from './logger';
 import { readIntegerEnv, readStringEnv } from '../config/runtime';
 import { FFmpegConverter } from './FFmpegConverter';
+import { EXT_MIME } from './mimeTypes';
 
 const log = logger.child({ module: 'Tts' });
 
@@ -238,7 +239,10 @@ export async function synthesizeSpeech(options: SynthesizeOptions): Promise<TtsA
   log.debug({ provider: config.provider, bytes: buffer.byteLength, ms: Date.now() - started }, 'Speech synthesised');
   return {
     buffer,
-    mimeType: extension === 'ogg' ? 'audio/ogg; codecs=opus' : `audio/${extension}`,
+    // `audio/${extension}` produced `audio/mp3` / `audio/m4a` / `audio/flac`,
+    // none of which are real media types. Providers forward this as the
+    // attachment's mimetype, so the fallback container was mislabelled.
+    mimeType: extension === 'ogg' ? 'audio/ogg; codecs=opus' : (EXT_MIME[extension] ?? 'application/octet-stream'),
     extension,
     durationSeconds: estimateDurationSeconds(text),
   };

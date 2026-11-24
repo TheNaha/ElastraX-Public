@@ -289,6 +289,8 @@ export class RoleTool extends BaseTool {
       if (numValue !== null && Number.isNaN(numValue)) {
         return t(lang, 'role.setpriv_invalid_value');
       }
+      if (!role) return t(lang, 'role.setpriv_no_role');
+      if (!BUILTIN_ROLES.includes(role)) return t(lang, 'role.invalid_role');
       await AuthService.setPrivilegeOverride(role, field, numValue);
       // Localised: the label is interpolated into `role.setpriv.success`, so a
       // hardcoded English word printed English inside an Indonesian reply.
@@ -308,6 +310,7 @@ export class RoleTool extends BaseTool {
         return t(lang, 'role.insufficient', { callerRole: callerAccess.roles.join(','), targetRole: 'owner' });
       }
       if (!role) return t(lang, 'role.resetpriv_no_role');
+      if (!BUILTIN_ROLES.includes(role)) return t(lang, 'role.invalid_role');
       await AuthService.resetPrivilegesToDefaults(role);
       log.info({ role, resetBy: ctx.senderId }, 'Privilege overrides reset to defaults');
       return t(lang, 'role.resetpriv.success', { role });

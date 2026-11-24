@@ -208,7 +208,7 @@ export function resetToolRateLimits(): void {
 export async function runMutatingTool<T>(tool: BaseTool, context: MessageContext, task: () => Promise<T>): Promise<T> {
   if (getToolMutability(tool) === 'read') return task();
   const admission = checkToolAdmission(tool, { userId: context.senderId });
-  if (!admission.allowed) throw new Error(admission.reason ?? 'tool admission denied');
+  if (!admission.allowed) throw new ToolAdmissionError(admission.reason ?? 'tool admission denied');
   const key = `${tool.name}:${context.senderId}`;
   const previous = mutationQueues.get(key) ?? Promise.resolve();
   let release!: () => void;
@@ -331,6 +331,23 @@ export class CommandUsageError extends Error {
   }
 }
 
+/**
+ * A self-imposed admission refusal (the per-tool mutation rate limit).
+ *
+ * Thrown as a bare `Error` before, the slash path classified it as an internal
+ * failure ("An internal error occurred" plus ❌) and the model path received a
+ * raw English sentence as a tool result.
+ */
+export class ToolAdmissionError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string, options?: ErrorOptions) {
+    super(reason, options);
+    this.name = 'ToolAdmissionError';
+    this.reason = reason;
+  }
+}
+
 export function validateAndAuthorizeInvocation(
   tool: BaseTool,
   args: unknown,
@@ -378,8 +395,18 @@ export function getToolByAliasOrName(command: string, context?: ToolAccessContex
   return tool;
 }
 
-export async function executeAuthorizedCommand(command: string, argsString: string, ctx: MessageContext): Promise<ToolResult | undefined> {
-  const tool = await getAuthorizedTool(command, ctx);
+export async function executeAuthorizedCommand(
+  command: string,
+  argsString: string,
+  ctx: MessageContext,
+  /**
+   * A tool the caller already resolved and authorized for this message. Passing
+   * it avoids a second `getAuthorizedTool` — which repeats the binding lookup —
+   * on the hottest command path.
+   */
+  resolvedTool?: BaseTool,
+): Promise<ToolResult | undefined> {
+  const tool = resolvedTool ?? await getAuthorizedTool(command, ctx);
   if (!tool) return undefined;
   const lang = ctx.language ?? 'en';
   let args: Record<string, unknown>;

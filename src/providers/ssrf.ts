@@ -286,7 +286,7 @@ function isPublicIpv4(address: string): boolean {
   if (a === 169 && b === 254) return false;
   if (a === 172 && b >= 16 && b <= 31) return false;
   if (a === 192 && b === 0) return false;
-  if (a === 192 && b === 0 && c === 96) return false;
+  // No separate 192.0.0.96 case: the /16 above already refuses every host in it.
   if (a === 192 && b === 88 && c === 99) return false;
   if (a === 192 && b === 168) return false;
   if (a === 198 && (b === 18 || b === 19)) return false;

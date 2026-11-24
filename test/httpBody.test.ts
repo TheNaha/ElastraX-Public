@@ -27,6 +27,23 @@ describe('readResponseTextBounded', () => {
     await expect(readResponseTextBounded(response, 10)).rejects.toThrow(/exceeds 10 bytes/);
   });
 
+  test('cancels the body when the declared content-length is over the limit', async () => {
+    // Rejecting on the declared length used to leave the body unread and
+    // uncancelled, so fetch kept draining a response this module had refused.
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('ignored'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const response = new Response(body, { headers: { 'content-length': '1000' } });
+    await expect(readResponseTextBounded(response, 10)).rejects.toThrow(/exceeds 10 bytes/);
+    expect(cancelled).toBe(true);
+  });
+
   test('accepts a body exactly at the limit', async () => {
     const response = new Response('abcde');
     expect(await readResponseTextBounded(response, 5)).toBe('abcde');

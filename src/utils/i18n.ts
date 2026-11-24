@@ -141,6 +141,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'agent.internal_error': 'An internal error occurred while processing your message.',
     'agent.rate_limited': '⏳ Slow down! You can send a message every {seconds} seconds. Please wait.',
     'agent.chat_prompt': 'What would you like to talk about?',
+    'tool.rate_limited': '⏳ Too many tool actions in a short time. Please wait a moment and try again.',
 
     // Ping
     'ping.response': '🏓 Pong!\n\n • ⏱ Latency: *{latency}ms*\n\n • ⬆️ Uptime: *{uptime}*',
@@ -858,6 +859,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'agent.internal_error': 'Terjadi kesalahan internal saat memproses pesan Anda.',
     'agent.rate_limited': '⏳ Pelan-pelan ya! Kamu bisa kirim pesan setiap {seconds} detik. Tunggu dulu.',
     'agent.chat_prompt': 'Tentukan apa yang ingin kamu diskusikan.',
+    'tool.rate_limited': '⏳ Terlalu banyak aksi tool dalam waktu singkat. Tunggu sebentar lalu coba lagi.',
 
     // Ping
     'ping.response': '🏓 Pong!\n\n • ⏱ Latensi: *{latency}ms*\n\n • ⬆️ Uptime: *{uptime}*',

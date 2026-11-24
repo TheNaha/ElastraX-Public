@@ -573,6 +573,23 @@ describe('handleIncomingMessage', () => {
       expect(calls).toContain('❌');
     });
 
+    test('replies with the localized rate-limit message when a tool is rate limited', async () => {
+      // A mutation rate-limit refusal used to be a bare Error, so the slash path
+      // answered "An internal error occurred".
+      const limited = new FakeTool('limited_tool', async () => 'never');
+      stubRegistry('getAuthorizedTool', async () => limited);
+      stubRegistry('executeAuthorizedCommand', async () => {
+        throw new toolsModule.ToolAdmissionError('tool rate limit exceeded');
+      });
+
+      const chatId = nextId('room');
+      await seedRoom(chatId, { language: 'en' });
+      const ctx = makeCtx({ chatId, text: '/limited_tool', isGroup: false, resolveRoles: mock(async () => ['user']) });
+      await handleIncomingMessage(ctx);
+      expectReply(ctx.reply, '⏳ Too many tool actions in a short time. Please wait a moment and try again.');
+      expect(ctx.react.mock.calls.map(call => call[0])).toContain('❌');
+    });
+
     test('times out a hanging slash command tool instead of blocking forever', async () => {
       process.env.AI_TOOL_TIMEOUT_MS = '10';
       const stuck = new FakeTool('stuck', () => new Promise<string>(() => {}));
@@ -1166,6 +1183,36 @@ describe('handleIncomingMessage', () => {
 
       const rows = await db.select().from(messages).where(eq(messages.chatRoomId, ctx.chatId));
       expect(rows.filter(row => row.role === 'assistant')).toHaveLength(0);
+    });
+
+    test('an aborted turn does not block the redelivered message', async () => {
+      // The abort path keeps the inbox row retryable, so the provider event is
+      // redelivered. The user row the aborted turn inserted used to remain and
+      // make that redelivery look like a duplicate: the agent returned normally,
+      // the inbox row was completed, and the message was never answered.
+      process.env.AI_STREAMING = 'false';
+      const chatId = nextId('room');
+      const messageId = nextId('msg');
+      const controller = new AbortController();
+      controller.abort();
+      const aborted = makeCtx({ chatId, messageId, text: 'Are you there?', signal: controller.signal });
+      const fetchMock = mock(async () => makeFetchResponse('should never be requested'));
+      global.fetch = fetchMock as unknown as typeof global.fetch;
+
+      await expect(handleIncomingMessage(aborted)).rejects.toThrow('Turn aborted');
+      expect(fetchMock).not.toHaveBeenCalled();
+      const afterAbort = await messagesFor(chatId);
+      expect(afterAbort).toHaveLength(0);
+
+      // Redelivery of the same provider event.
+      global.fetch = mock(async () => makeFetchResponse('Recovered answer.')) as unknown as typeof global.fetch;
+      const retry = makeCtx({ chatId, messageId, text: 'Are you there?' });
+      await handleIncomingMessage(retry);
+
+      expectReply(retry.reply, 'Recovered answer.');
+      const rows = await messagesFor(chatId);
+      expect(rows.filter(row => row.role === 'user')).toHaveLength(1);
+      expect(rows.filter(row => row.role === 'assistant')).toHaveLength(1);
     });
 
     test('does not ship an unterminated think block on the non-streaming path', async () => {

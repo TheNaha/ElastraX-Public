@@ -3,6 +3,7 @@ import { notificationSubscriptions } from '../db/schema';
 import { eq, and, or, type SQL } from 'drizzle-orm';
 import { isUniqueConstraintError } from './errorUtils';
 import { logger } from './logger';
+import { parseNotifyTypes, wantsNotifyType } from './notifyTypes';
 import { ServiceBindingService } from './ServiceBindingService';
 import {
   isRoomKeyFor,
@@ -68,37 +69,14 @@ export function normalizeServiceType(value: string | null | undefined): Notifica
 
 
 
-export function normalizeNotifyTypes(value: string | string[] | null | undefined): string[] | null {
-  if (value === null || value === undefined) return null;
-  let rawValues: unknown[];
-  if (Array.isArray(value)) rawValues = value;
-  else {
-    const trimmed = value.trim();
-    try {
-      const parsed = JSON.parse(trimmed) as unknown;
-      rawValues = Array.isArray(parsed) ? parsed : trimmed.split(',');
-    } catch {
-      rawValues = trimmed.split(',');
-    }
-  }
-  const normalized = [...new Set(rawValues.map((entry) => String(entry).trim().toLowerCase()).filter(Boolean))];
-  if (normalized.length === 0 || normalized.includes('all') || normalized.includes('*')) return null;
-  return normalized;
-}
-
-function storedNotifyTypes(value: string | null | undefined): string[] | null {
-  if (!value) return null;
-  try {
-    return normalizeNotifyTypes(JSON.parse(value) as unknown as string[] | string);
-  } catch {
-    return normalizeNotifyTypes(value);
-  }
-}
+/**
+ * Kept as a named export for callers of this module; the parser itself lives in
+ * `./notifyTypes` so the digest and the media tools share it.
+ */
+export const normalizeNotifyTypes = parseNotifyTypes;
 
 function matchesEvent(value: string | null | undefined, eventType?: string): boolean {
-  if (!eventType) return true;
-  const types = storedNotifyTypes(value);
-  return types === null || types.includes(eventType.trim().toLowerCase()) || types.includes('all');
+  return wantsNotifyType(value, eventType);
 }
 
 export class NotificationSubscriptionService {

@@ -45,6 +45,8 @@ import {
 
 import { readIntegerEnv } from '../config/runtime';
 import { withCancellableTimeout } from './withTimeout.js';
+import { assistantMessageText } from './textUtils';
+import { wantsNotifyType } from './notifyTypes';
 
 const log = logger.child({ module: 'DigestService' });
 
@@ -326,7 +328,7 @@ export async function defaultCallLLM(prompt: string): Promise<string> {
     undefined,
     0.2,
   );
-  return typeof msg.content === 'string' ? msg.content : '';
+  return assistantMessageText(msg);
 }
 
 function localeFor(lang: string | null | undefined): Locale {
@@ -374,14 +376,8 @@ function languageForRoom(roomId: string): Locale {
 
 /** True unless notifyTypes is set and does NOT include 'digest'. */
 function wantsDigest(notifyTypesRaw: string | null): boolean {
-  if (!notifyTypesRaw) return true;
-  try {
-    const parsed = JSON.parse(notifyTypesRaw);
-    if (Array.isArray(parsed)) return parsed.includes('digest');
-  } catch {
-    // fall through to substring match
-  }
-  return notifyTypesRaw.includes('digest');
+  // Shared with event delivery, so `all`/`*` mean "every type" here too.
+  return wantsNotifyType(notifyTypesRaw, 'digest');
 }
 
 // ── Service ───────────────────────────────────────────────────────────────────

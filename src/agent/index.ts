@@ -48,6 +48,7 @@ import {
   toolSearchIndex,
   executeAuthorizedCommand,
   CommandUsageError,
+  ToolAdmissionError,
   runMutatingTool,
   secureDefinition,
   validateAndAuthorizeInvocation,
@@ -78,7 +79,7 @@ import { randomUUID } from 'node:crypto';
 import { isUsableProviderMessageId } from './messageId';
 import { retrieveRoomKnowledge, formatRoomKnowledge } from '../utils/roomKnowledge';
 import { sanitizeRawMessage } from '../utils/rawMessage';
-import { stripPartialThinkTags } from '../utils/textUtils';
+import { assistantMessageText, stripPartialThinkTags } from '../utils/textUtils';
 import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService';
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
@@ -455,7 +456,9 @@ async function executeRequestedToolCalls(
       // Deliberately NOT routed through turnBudget.constrainTextResult: it
       // throws once the result-byte budget is exhausted, so calling it here
       // would throw out of this catch and discard the entire turn.
-      toolResultText = `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
+      toolResultText = err instanceof ToolAdmissionError
+        ? `Error: ${t(options.ctx.language, 'tool.rate_limited')}`
+        : `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
     }
 
     const stepFailed = toolFailed || /^(\s*(?:Error:|❌))/i.test(toolResultText);
@@ -490,49 +493,13 @@ async function executeRequestedToolCalls(
 /**
  * The assistant text of one completion, with reasoning blocks removed.
  *
- * `stripPartialThinkTags`, not `stripThinkTags`: a provider that truncates a
- * reply inside an open ` thinking` block still passes the router's usefulness
- * gate (which also strips the partial tail), so a closed-only stripper left the
- * raw chain of thought in the answer that is delivered and stored in history.
+ * Delegates to {@link assistantMessageText}, the one place that knows the
+ * provider shapes (string, `{text}` array, `refusal`, `output_text`). Keeping a
+ * local copy is how the summariser, digest, translation and OCR callers drifted
+ * apart.
  */
 function extractAssistantText(aiMsgObj: ChatCompletionMessage): string {
-  // Keep content as unknown because some providers may return non-spec formats
-  // (e.g., array-of-parts) even though the typed interface expects string|null.
-  const content: unknown = aiMsgObj?.content;
-  if (typeof content === 'string') {
-    return stripPartialThinkTags(content);
-  }
-
-  if (Array.isArray(content)) {
-    // ⚡ Bolt: Use a single for...of loop instead of chaining .map().filter().join()
-    // to prevent allocating intermediate arrays and reduce GC pressure during message parsing.
-    let text = '';
-    for (const part of content) {
-      if (typeof part === 'string' && part) {
-        text += (text ? '\n' : '') + part;
-      } else if (
-        typeof part === 'object' &&
-        part !== null &&
-        'text' in part &&
-        typeof (part as { text?: unknown }).text === 'string' &&
-        (part as { text: string }).text
-      ) {
-        text += (text ? '\n' : '') + (part as { text: string }).text;
-      }
-    }
-    text = text.trim();
-    if (text) return stripPartialThinkTags(text);
-  }
-
-  if (typeof aiMsgObj?.refusal === 'string' && aiMsgObj.refusal.trim()) {
-    return stripPartialThinkTags(aiMsgObj.refusal);
-  }
-
-  if (typeof aiMsgObj?.output_text === 'string' && aiMsgObj.output_text.trim()) {
-    return stripPartialThinkTags(aiMsgObj.output_text);
-  }
-
-  return '';
+  return assistantMessageText(aiMsgObj);
 }
 
 async function executeToolWithTimeout(
@@ -763,7 +730,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     if (tool) {
       await ctx.react?.('🔧').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
       try {
-        const result = await executeAuthorizedCommand(command, queryStr, ctx);
+        const result = await executeAuthorizedCommand(command, queryStr, ctx, tool);
         if (result === undefined) throw new Error('Command access denied');
         log.debug({ command, toolName: tool.name }, 'Executing slash command');
         if (typeof result === 'object' && result !== null && 'text' in result) {
@@ -780,6 +747,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // in favour of "An internal error occurred" — so every typo looked
         // like a crash.
         const detail = getErrorMessage(err);
+        // The mutation rate limit is an expected, self-imposed refusal. It used
+        // to arrive here as a bare Error and render as an internal failure.
+        if (err instanceof ToolAdmissionError) {
+          log.info({ err, command, toolName: tool.name }, 'Slash command refused by tool admission');
+          await deliverDurableText(ctx, t(ctx.language, 'tool.rate_limited'), `command:${command}:limited`);
+          await ctx.react?.('❌').catch(reactErr => log.warn({ err: reactErr, command, chatId }, '[Agent] Reaction failed'));
+          return;
+        }
         // The registry raises `CommandUsageError` for a malformed command. The
         // text patterns stay as a fallback for errors thrown before that class
         // existed (a plugin, an older tool path) and must stay language-neutral.
@@ -904,12 +879,16 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       mediaPath: ctx.mediaPath,
       mimeType: ctx.mimeType,
       created_at: new Date(),
-    }).onConflictDoNothing().run() as unknown as { changes: number };
+    }).onConflictDoNothing().run() as unknown as { changes: number; lastInsertRowid?: number | bigint };
 
     if (Number(inboundInsert.changes) === 0) {
       log.info({ chatId, messageId: ctx.messageId }, 'Duplicate provider event ignored');
       return;
     }
+    // Rowid of the user message this turn inserted (0/undefined when the driver
+    // does not report one). The abort path uses it to undo the insert, because a
+    // left-behind row makes the retry it promises hit the duplicate guard above.
+    const insertedUserRowId = Number(inboundInsert.lastInsertRowid ?? 0);
 
     // 1.5 Handle Async Media Downloading 
     // WhatsApp/Discord begin their downloads in the background when the message arrives.
@@ -1645,6 +1624,21 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // Nothing was answered, so there is no turn to save. Throwing leaves the
       // durable inbox row failed-but-retryable: marking it completed would
       // acknowledge a message the user never got a reply to.
+      //
+      // The user row this turn inserted has to go with it. Leaving it behind made
+      // the retry re-insert the same `providerMessageId`, hit the duplicate guard
+      // above, return *normally* and complete the inbox row — so the promised
+      // retry silently dropped the message instead of answering it.
+      if (Number.isInteger(insertedUserRowId) && insertedUserRowId > 0) {
+        try {
+          await db.delete(messages).where(eq(messages.id, insertedUserRowId)).run();
+        } catch (rollbackError: unknown) {
+          log.warn(
+            { err: getErrorMessage(rollbackError), chatId, messageId: ctx.messageId },
+            '[Agent] Aborted turn could not roll back its inbound row; the retry may be treated as a duplicate',
+          );
+        }
+      }
       throw new TurnAbortedError(ctx.chatId);
     }
 
