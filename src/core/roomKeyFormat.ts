@@ -43,9 +43,17 @@ export interface RoomKeyParts {
  * Pure and deterministic: no database access, no validation, no throwing. The
  * database lane adds its own validation (see `src/db/rooms.ts`) on top of this
  * format; the format itself is defined here and nowhere else.
+ *
+ * The platform segment is lower-cased because platform names are identifiers,
+ * not payload: `toRoomKey('WhatsApp', id)` and `toRoomKey('whatsapp', id)` must
+ * be the same room. Without this, a producer that passed a mixed-case name built
+ * `room:WhatsApp:<id>`, which every comparator (`isRoomKeyFor`, the registry,
+ * `parseRoomReference` + exact comparison) then rejected — a key that addresses
+ * a room nobody can find. The remote id is left untouched: JIDs and provider ids
+ * are case-sensitive.
  */
 export function toRoomKey(platform: string, remoteRoomId: string): string {
-  const normalizedPlatform = typeof platform === 'string' ? platform.trim() : '';
+  const normalizedPlatform = typeof platform === 'string' ? platform.trim().toLowerCase() : '';
   const normalizedRemoteRoomId = typeof remoteRoomId === 'string' ? remoteRoomId.trim() : '';
   return `${ROOM_KEY_FULL_PREFIX}${normalizedPlatform}${ROOM_KEY_SEPARATOR}${normalizedRemoteRoomId}`;
 }

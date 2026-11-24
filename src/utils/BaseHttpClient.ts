@@ -161,7 +161,7 @@ export abstract class BaseHttpClient {
         );
       }
       if (response.status === 204 || response.status === 205) return undefined as T;
-      const binary = this.binaryPaths.get(`${method} ${path}`);
+      const binary = this.binaryPaths.get(`${method.toUpperCase()} ${path}`);
       if (binary) {
         try {
           return await readBinaryResponse(response, binary.maxBytes, service, method, path) as T;
@@ -193,6 +193,10 @@ export abstract class BaseHttpClient {
    * size cap. This keeps binary downloads (text-to-speech audio) on the same
    * timeout, redirect and protocol policy as everything else instead of
    * introducing a second HTTP client with different rules.
+   *
+   * The method is stored upper-cased and looked up upper-cased, so a caller that
+   * spells the verb `post` cannot silently miss its binary registration and have
+   * the audio bytes fed to `JSON.parse`.
    */
   protected expectBinary(method: string, path: string, maxBytes: number): void {
     this.binaryPaths.set(`${method.toUpperCase()} ${path}`, { maxBytes: normalizePositiveInteger(maxBytes, this.maxResponseBytes) });

@@ -56,6 +56,15 @@ describe('canonical room key format', () => {
     expect(toRoomKey('whatsapp', 'shared')).not.toBe(toRoomKey('discord', 'shared'));
   });
 
+  test('normalises the platform segment but keeps the remote id case-sensitive', () => {
+    // A mixed-case platform used to build `room:WhatsApp:<id>`, which every
+    // comparator rejects — a key that addresses a room nobody can find.
+    expect(toRoomKey('WhatsApp', 'shared')).toBe('room:whatsapp:shared');
+    expect(toRoomKey('  DISCORD ', 'shared')).toBe(toRoomKey('discord', 'shared'));
+    expect(toRoomKey('whatsapp', 'AbC@s.whatsapp.net')).toBe('room:whatsapp:AbC@s.whatsapp.net');
+    expect(toRoomKey('WhatsApp', 'shared')).toBe(toRoomKey('whatsapp', 'shared'));
+  });
+
   test('parses a key back into its platform and remote id', () => {
     expect(parseRoomKey('room:whatsapp:123@g.us')).toEqual({ platform: 'whatsapp', remoteRoomId: '123@g.us' });
     // A raw provider chat id is not a key: it has no platform segment.

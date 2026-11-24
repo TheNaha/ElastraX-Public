@@ -19,6 +19,12 @@ class TestClient extends BaseHttpClient {
   get<T>(path = '/thing'): Promise<T> {
     return this.request<T>('GET', path);
   }
+
+  /** Register a binary endpoint and request it with the caller's verb casing. */
+  binary(method: string, path = '/binary'): Promise<Buffer> {
+    this.expectBinary(method, path, 16);
+    return (this as unknown as { request: (verb: string, path: string) => Promise<Buffer> }).request(method, path);
+  }
 }
 
 const originalFetch = global.fetch;
@@ -76,5 +82,17 @@ describe('BaseHttpClient bounded response reading', () => {
     }), { status: 200 })) as unknown as typeof fetch;
     const error = await new TestClient(1024).get().catch((caught: unknown) => caught);
     expect((error as HttpClientError).code).toBe('RESPONSE_TOO_LARGE');
+  });
+
+  test('finds a binary endpoint whatever the verb casing', async () => {
+    // `expectBinary` stores the verb upper-cased; the lookup used the raw verb,
+    // so a caller spelling it `post` missed its registration and the audio bytes
+    // were handed to `JSON.parse`.
+    global.fetch = mock(async () => new Response(new Uint8Array([1, 2, 3]), {
+      status: 200,
+      headers: { 'content-type': 'audio/ogg' },
+    })) as unknown as typeof fetch;
+    const bytes = await new TestClient().binary('post');
+    expect(Buffer.from(bytes)).toEqual(Buffer.from([1, 2, 3]));
   });
 });

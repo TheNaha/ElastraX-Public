@@ -767,8 +767,11 @@ export class WebhookServer {
     }
 
     if (GET_PATHS.has(url.pathname)) {
-      if (req.method !== 'GET') {
-        return jsonResponse({ error: 'Method Not Allowed' }, 405, { Allow: 'GET' });
+      // HEAD is the same read: HTTP requires a GET route to answer HEAD, and
+      // uptime monitors and `curl -I` probes use it. Bun omits the body for a
+      // HEAD request, so the handler below can answer it unchanged.
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        return jsonResponse({ error: 'Method Not Allowed' }, 405, { Allow: 'GET, HEAD' });
       }
       if (url.pathname === '/health' || url.pathname === '/live') {
         return jsonResponse({ status: 'ok', version: APP_VERSION, releaseTag: APP_RELEASE_TAG });

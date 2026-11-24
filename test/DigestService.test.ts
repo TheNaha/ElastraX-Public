@@ -367,4 +367,28 @@ describe('DigestService.runWeeklyMediaDigest', () => {
     });
     expect(await DigestService.runWeeklyMediaDigest(deps)).toBe(0);
   });
+
+  test('delivers to the raw room id when a legacy row stored the canonical key', async () => {
+    // A pre-migration subscription could hold a canonical key in `chat_room_id`
+    // (migration 0022 explicitly handles that shape). Providers only accept the
+    // raw id, so delivery must unwrap it.
+    const legacyKey = 'room:whatsapp:120363000000000000@g.us';
+    await seedRoom(legacyKey, 'whatsapp');
+    await db.insert(notificationSubscriptions).values({
+      userId: 'legacy',
+      platform: 'whatsapp',
+      serviceType: 'jellyfin',
+      chatRoomId: legacyKey,
+      roomKey: legacyKey,
+      notifyTypes: null,
+      created_at: new Date(),
+    }).run();
+    MEDIA_CLIENT_STATE.items = [
+      { Id: 'i1', Name: 'Fresh Movie', Type: 'Movie', ProductionYear: 2026, DateCreated: '2026-08-20T10:00:00Z' },
+    ];
+
+    const deps = dailyDeps();
+    expect(await DigestService.runWeeklyMediaDigest(deps)).toBe(1);
+    expect(deps.sent[0]?.roomId).toBe('120363000000000000@g.us');
+  });
 });

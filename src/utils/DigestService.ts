@@ -230,7 +230,11 @@ function resolveDigestRoom(roomId: string, platformHint?: string | null, roomKey
   if (storedKey && remoteRoomIdFromKey(storedKey)) {
     return {
       roomKey: storedKey,
-      remoteRoomId: value,
+      // `chat_room_id` normally holds the raw provider id, but a pre-migration
+      // row may have been written with a canonical key instead (migration 0022
+      // explicitly tolerates that). Delivery must always get the raw id: a
+      // `room:` key handed to a provider addresses nothing.
+      remoteRoomId: remoteRoomIdFromKey(value) ?? value,
       platform: normalizeRoomPlatform(platformHint) ?? keyPlatformOf(storedKey) ?? 'whatsapp',
     };
   }
