@@ -599,15 +599,22 @@ export class WhatsAppProvider implements BotProvider {
     if (parsed.quoted) {
       const q = parsed.quoted;
       if (q.hasMedia) {
+        const quotedInfo = getMessageMediaInfo(q.rawMessage);
+        // Same hard cap the current attachment (`currentSource` below) and the
+        // other two providers apply to quoted media. Without it an unknown-length
+        // quoted video was offered as available and streamed up to the cap before
+        // failing.
+        const quotedTooLarge = !!quotedInfo?.sizeBytes && quotedInfo.sizeBytes > HARD_MEDIA_MAX_BYTES;
         quotedSource = {
           descriptor: {
             id: `quoted:${q.stanzaId || 'unknown'}`,
             index: 0,
             origin: 'quoted',
             providerId: q.stanzaId || undefined,
-            mimeType: getMessageMediaInfo(q.rawMessage)?.mimeType,
-            sizeBytes: getMessageMediaInfo(q.rawMessage)?.sizeBytes,
-            state: 'pending',
+            mimeType: quotedInfo?.mimeType,
+            sizeBytes: quotedInfo?.sizeBytes,
+            state: quotedTooLarge ? 'skipped' : 'pending',
+            error: quotedTooLarge ? `WhatsApp media exceeds ${HARD_MEDIA_MAX_BYTES} bytes.` : undefined,
           },
           message: {
             key: {
@@ -618,7 +625,7 @@ export class WhatsAppProvider implements BotProvider {
             },
             message: q.rawMessage,
           } as WAMessage,
-          info: getMessageMediaInfo(q.rawMessage) || {
+          info: quotedInfo || {
             messageType: q.messageType,
             mimeType: undefined,
             fileName: undefined,
@@ -861,6 +868,11 @@ export class WhatsAppProvider implements BotProvider {
         const chunks = chunkWhatsAppText(text);
         let sent: WAMessage | undefined;
         for (let index = 0; index < chunks.length; index++) {
+          // The streaming preview and the tool-progress footer send through this
+          // context sender. `reply` and `sendToChat` already honour the signal;
+          // without the same check a turn cancelled by shutdown or a timeout
+          // could still post one more chunk here (and did).
+          options?.signal?.throwIfAborted();
           sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
           noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
         }
