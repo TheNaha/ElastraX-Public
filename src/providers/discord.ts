@@ -11,7 +11,7 @@ import {
 } from 'discord.js';
 import type { BotProviderStatus } from './BotProvider';
 import type { BotProvider } from './BotProvider';
-import { ProviderError, ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
+import { ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
 import { createLazyPromise, HARD_MEDIA_MAX_BYTES } from './media';
 import { readMediaBuffer, saveMediaResponse } from '../utils/MediaStorage';
 import { MessageContext, ReplyOptions, type MediaAttachmentDescriptor, type RawProviderMessage } from '../core/MessageContext';
@@ -214,8 +214,9 @@ export class DiscordProvider implements BotProvider {
       if (signal?.aborted) throw error;
       // Our own refusal (an empty message is `UNSUPPORTED`) must keep its code:
       // wrapping it here reported `OPERATION_FAILED`, which is what the other two
-      // providers surface for the same input.
-      if (error instanceof ProviderError) throw error;
+      // providers surface for the same input. Only operation errors are passed
+      // through; a lifecycle error keeps the wrap-and-retry classification below.
+      if (error instanceof ProviderOperationError) throw error;
       throw new ProviderOperationError('discord', 'sendMessage', `Discord sendMessage failed: ${safeErrorMessage(error)}`, error);
     }
   }
@@ -284,6 +285,10 @@ export class DiscordProvider implements BotProvider {
     // only on a real backoff -> running transition to avoid a false "resumed".
     const markResumed = (): void => {
       if (this.client !== client || generation !== this.generation) return;
+      // A resume is real readiness evidence: disarm the READY deadline, or a
+      // later `ShardReconnecting` (status backoff) would let the still-armed
+      // guard fire and destroy a client discord.js is already resuming.
+      this.clearReadyGuard();
       const wasBackoff = this.providerStatus === 'backoff';
       this.providerStatus = 'running';
       this.providerError = null;
@@ -418,7 +423,8 @@ export class DiscordProvider implements BotProvider {
    * becomes operational, so no other wiring is needed once this reconnect
    * reaches `clientReady`.
    */
-  private scheduleReconnect(generation: number): void {    if (generation !== this.generation || this.providerStatus === 'stopped' || this.reconnectTimer) return;
+  private scheduleReconnect(generation: number): void {
+    if (generation !== this.generation || this.providerStatus === 'stopped' || this.reconnectTimer) return;
     const delay = Math.min(1500 * 2 ** this.reconnectAttempts, 300_000);
     this.reconnectAttempts += 1;
     this.providerStatus = 'backoff';

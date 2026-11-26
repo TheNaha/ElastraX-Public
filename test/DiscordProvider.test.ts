@@ -232,6 +232,27 @@ describe('DiscordProvider', () => {
     await provider.stop();
   });
 
+  test('a shard resume disarms the READY deadline', async () => {
+    discordProviderDeps.readyTimeoutMs = 5;
+    const client = createFakeClient();
+    // No `clientReady`; readiness comes from `shardReady`, which must also
+    // disarm the deadline: an armed guard that later fires over a `backoff`
+    // reconnect would destroy a client discord.js is already resuming.
+    client.login = mock(async () => {});
+    discordProviderDeps.createClient = () => asDiscordClient(client);
+    const provider = new DiscordProvider();
+
+    await provider.start();
+    await client.emit('shardReady', 0);
+    expect(provider.status).toBe('running');
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(provider.status).toBe('running');
+    expect(client.destroy).not.toHaveBeenCalled();
+
+    await provider.stop();
+  });
+
   test('forwardMessage sends the current message content when no custom text is provided', async () => {
     const send = mock(async () => {});
     const client = createFakeClient();
