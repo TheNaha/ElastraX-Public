@@ -1,8 +1,10 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { EventEmitter } from 'events';
+import net from 'node:net';
 import type { MessageContext } from '../src/core/MessageContext';
 import { DownloadTool, downloadToolDeps } from '../src/tools/DownloadTool';
 import { FFmpegConverter, ffmpegConverterDeps } from '../src/utils/FFmpegConverter';
+import { ssrfDeps } from '../src/providers/ssrf';
 
 const originalDownloadSpawn = downloadToolDeps.spawn;
 const originalDownloadMkdir = downloadToolDeps.fs.mkdir;
@@ -10,6 +12,7 @@ const originalDownloadReaddir = downloadToolDeps.fs.readdir;
 const originalDownloadReadFile = downloadToolDeps.fs.readFile;
 const originalDownloadRm = downloadToolDeps.fs.rm;
 const originalDownloadCrypto = downloadToolDeps.crypto;
+const originalSsrfLookup = ssrfDeps.lookup;
 
 const originalFfmpegSpawn = ffmpegConverterDeps.spawn;
 const originalFfmpegMkdir = ffmpegConverterDeps.fs.mkdir;
@@ -69,6 +72,11 @@ function createFakeChild(args: string[] = [], pid?: number): FakeChild {
 
 describe('Mock isolation regression', () => {
   beforeEach(() => {
+    // Both tools validate the URL through the SSRF seam before spawning. Without
+    // a stub this test resolved `example.com` over the real network, so it
+    // passed only when another file's `ssrfDeps.lookup` mock happened to leak
+    // into this one and failed on its own in a network-less sandbox.
+    ssrfDeps.lookup = async hostname => [{ address: net.isIP(hostname) === 6 ? '::1' : '93.184.216.34', family: net.isIP(hostname) === 6 ? 6 : 4 }];
     downloadToolDeps.fs.mkdir = mock(async () => undefined) as unknown as typeof downloadToolDeps.fs.mkdir;
     downloadToolDeps.fs.readdir = mock(async () => ['feedfacecafebeef.mp4']) as unknown as typeof downloadToolDeps.fs.readdir;
     downloadToolDeps.fs.readFile = mock(async () => Buffer.from('video-bytes')) as unknown as typeof downloadToolDeps.fs.readFile;
@@ -95,6 +103,7 @@ describe('Mock isolation regression', () => {
   });
 
   afterEach(() => {
+    ssrfDeps.lookup = originalSsrfLookup;
     downloadToolDeps.spawn = originalDownloadSpawn;
     downloadToolDeps.fs.mkdir = originalDownloadMkdir;
     downloadToolDeps.fs.readdir = originalDownloadReaddir;
