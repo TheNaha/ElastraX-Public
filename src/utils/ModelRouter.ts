@@ -627,7 +627,11 @@ export class ModelRouter {
   }
 
   getProviders(): Array<Omit<ProviderConfig, 'apiKey'>> {
-    return this.providers.map(({ apiKey: _apiKey, ...provider }) => ({ ...provider }));
+    // `client` is stripped along with `apiKey`. Destructuring only `apiKey` left
+    // it in the spread, and `AIClient` keeps the bearer key in an enumerable
+    // private field, so anything that serialised this result (an admin or
+    // diagnostic JSON) would have emitted every provider token.
+    return this.providers.map(({ apiKey: _apiKey, client: _client, ...provider }) => ({ ...provider }));
   }
 }
 
