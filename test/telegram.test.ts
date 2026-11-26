@@ -826,6 +826,56 @@ describe('TelegramProvider lifecycle', () => {
         await provider.stop();
       }
     });
+
+    test('a skipped oversized attachment is an error, not "no media"', async () => {
+      process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+      stubBot();
+      let messageCallback: ((ctx: unknown) => Promise<void>) | undefined;
+      telegramProviderDeps.createBot = () => ({
+        on: (event: string, handler: (ctx: unknown) => Promise<void>) => {
+          if (event === 'message') messageCallback = handler;
+        },
+        api: {
+          getFile: async () => ({ file_path: 'documents/file_0.bin' }),
+          sendMessage: async () => ({ message_id: 1 }),
+        } as never,
+        stop: () => undefined,
+        catch: () => undefined,
+        start: async (options?: { onStart?: (info: { id: number; username: string }) => Promise<void> }) => {
+          await options?.onStart?.({ id: 777, username: 'elastrax_bot' });
+        },
+      }) as never;
+
+      const provider = new TelegramProvider();
+      let received: MessageContext | null = null;
+      provider.onMessage(async ctx => { received = ctx; });
+      await provider.start();
+      try {
+        await messageCallback!(makeContext({
+          update_id: 9,
+          message: {
+            message_id: 90,
+            date: 1000,
+            chat: { id: 12345, type: 'private' },
+            from: { id: 67890, first_name: 'TestUser', is_bot: false },
+            document: {
+              file_id: 'big',
+              file_name: 'big.bin',
+              mime_type: 'application/octet-stream',
+              file_size: 201 * 1024 * 1024,
+            },
+            entities: [],
+          },
+        }));
+
+        expect(received!.mediaAttachments?.[0]?.state).toBe('skipped');
+        // WhatsApp and Discord raise for this case; returning null made a file
+        // the bot refused to download look like a message with no attachment.
+        await expect(received!.downloadMedia!()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
+      } finally {
+        await provider.stop();
+      }
+    });
   });
 });
 
