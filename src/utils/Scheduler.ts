@@ -5,7 +5,7 @@ import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t } from './i18n';
 import { exponentialBackoff } from './backoff';
-import { withCancellableTimeout } from './withTimeout.js';
+import { drainWithin, withCancellableTimeout } from './withTimeout.js';
 import {
   canonicalRoomKeyForStoredRoom,
   keyPlatformOf,
@@ -354,18 +354,7 @@ export class Scheduler {
     this.stop();
     const inflight = this.inflight;
     if (!inflight) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        inflight.catch(() => undefined),
-        new Promise<void>(resolve => {
-          timer = setTimeout(resolve, Math.max(1, graceMs));
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    await drainWithin(inflight, graceMs);
   }
 
   private static runOnce(): void {

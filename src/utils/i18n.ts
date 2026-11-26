@@ -224,7 +224,7 @@ export const translations: Record<Locale, Record<string, string>> = {
 
     // Media Convert
     'convert.no_media': '❌ Please attach or reply to a media file to convert.',
-    'convert.unsupported': '❌ Unsupported conversion: {from} → {to}',
+    'convert.unsupported': '❌ Unsupported conversion target: {to}',
     'convert.starting': '⚙️ Converting media...',
     'convert.success': '✅ Conversion complete!',
     'convert.error': '❌ Conversion failed: {msg}',
@@ -436,6 +436,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'media_request.not_configured': 'Media request service is not configured.',
     'media_request.no_media_type': 'Please specify a media_type (movie or tv).',
     'media_request.invalid_media_id': 'Please provide a valid media_id.',
+    'media_request.invalid_seasons': '❌ seasons must be "all" or a comma-separated list of positive numbers.',
     'media_request.not_linked_connect': 'You need to link your account first.',
     'media_request.request_failed': 'Request failed: {msg}',
     'media_request.only_own': 'Only your own requests have IDs.',
@@ -592,6 +593,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'reminder.invalid_length': 'Message must contain 1-1000 characters',
     'reminder.max_active': 'Maximum {max} active reminders reached',
     'reminder.room_not_found': 'Chat room not found',
+    'reminder.insert_failed': 'Could not save the reminder. Please try again.',
     'pdf.too_large': 'PDF file is too large to process safely (max 100MB).',
     'pdf.too_many_files': 'Too many files selected.',
     'pdf.unknown_action': 'Unknown action: {action}',
@@ -967,7 +969,7 @@ export const translations: Record<Locale, Record<string, string>> = {
 
     // Media Convert
     'convert.no_media': '❌ Lampirkan atau balas file media untuk dikonversi.',
-    'convert.unsupported': '❌ Konversi tidak didukung: {from} → {to}',
+    'convert.unsupported': '❌ Target konversi tidak didukung: {to}',
     'convert.starting': '⚙️ Mengonversi media...',
     'convert.success': '✅ Konversi selesai!',
     'convert.error': '❌ Konversi gagal: {msg}',
@@ -1179,6 +1181,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'media_request.not_configured': 'Layanan permintaan media belum dikonfigurasi.',
     'media_request.no_media_type': 'Harap tentukan media_type (movie atau tv).',
     'media_request.invalid_media_id': 'Harap berikan media_id yang valid.',
+    'media_request.invalid_seasons': '❌ seasons harus "all" atau daftar angka positif yang dipisahkan koma.',
     'media_request.not_linked_connect': 'Anda perlu menghubungkan akun Anda terlebih dahulu.',
     'media_request.request_failed': 'Permintaan gagal: {msg}',
     'media_request.only_own': 'Hanya permintaan Anda sendiri yang memiliki ID.',
@@ -1298,6 +1301,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'reminder.invalid_length': 'Pesan harus berisi 1-1000 karakter',
     'reminder.max_active': 'Batas maksimum {max} pengingat aktif tercapai',
     'reminder.room_not_found': 'Ruangan chat tidak ditemukan',
+    'reminder.insert_failed': 'Gagal menyimpan pengingat. Silakan coba lagi.',
     'pdf.too_large': 'File PDF terlalu besar untuk diproses dengan aman (maks 100MB).',
     'pdf.too_many_files': 'Terlalu banyak file dipilih.',
     'pdf.unknown_action': 'Aksi tidak dikenal: {action}',

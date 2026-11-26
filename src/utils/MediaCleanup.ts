@@ -23,6 +23,9 @@ export class MediaCleanup {
     const maxAgeMs = maxAgeHours * 60 * 60 * 1000;
     const cutoff = (options.now ?? Date.now()) - maxAgeMs;
     const deleted: string[] = [];
+    /** Files that exist but could not be removed (permissions, I/O); capped sample. */
+    const unprunable: Array<{ path: string; error: unknown }> = [];
+    let unprunableCount = 0;
 
     try {
       const names = await mediaCleanupDeps.readdir(MEDIA_DIR);
@@ -35,9 +38,22 @@ export class MediaCleanup {
             await mediaCleanupDeps.unlink(filePath);
             deleted.push(filePath);
           }
-        } catch {
-          continue;
+        } catch (error) {
+          // A file that vanished between `readdir` and `stat` is not a problem.
+          // Anything else (a container uid change leaving the file owned by
+          // another user, an I/O error) used to be skipped in silence: the bytes
+          // then accumulated until new saves hit the storage quota, with no log
+          // ever naming the reason.
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') continue;
+          unprunableCount += 1;
+          if (unprunable.length < 3) unprunable.push({ path: filePath, error });
         }
+      }
+      if (unprunableCount > 0) {
+        logger.warn(
+          { count: unprunableCount, sample: unprunable.map(entry => entry.path), err: unprunable[0]?.error },
+          '[MediaCleanup] Some expired media files could not be removed',
+        );
       }
       const quota = await reconcileMediaQuota(0, undefined, 0);
       deleted.push(...quota.deleted.filter(path => !deleted.includes(path)));

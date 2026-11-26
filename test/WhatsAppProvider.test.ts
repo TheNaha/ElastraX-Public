@@ -8,6 +8,7 @@ const mockIdentityUpsert = mock(async () => {});
 const mockSetRole = mock(async () => {});
 
 import { WhatsAppProvider, whatsAppProviderDeps } from '../src/providers/whatsapp';
+import { HARD_MEDIA_MAX_BYTES } from '../src/providers/media';
 
 type FakeWhatsAppListener = (payload: unknown) => unknown;
 type WhatsAppSocketInstance = ReturnType<typeof whatsAppProviderDeps.createSocket>;
@@ -476,5 +477,54 @@ describe('WhatsAppProvider', () => {
     expect(provider.status).toBe('backoff');
     expect((provider as unknown as { reconnectTimer: unknown }).reconnectTimer).not.toBeNull();
     await provider.stop();
+  });
+
+  test('the context sendMessage honours an aborted signal', async () => {
+    const { sock } = createFakeSocket();
+    whatsAppProviderDeps.useAuthState = async () => createFakeAuthState();
+    whatsAppProviderDeps.fetchLatestVersion = async () => ({ version: [1, 2, 3], isLatest: true });
+    whatsAppProviderDeps.createSocket = () => asWhatsAppSocket(sock);
+    const provider = new WhatsAppProvider();
+    await provider.start();
+    const ctx = await (provider as unknown as { createContext(message: unknown): Promise<MessageContext> }).createContext({
+      key: { id: 'msg-abort', remoteJid: 'chat-1', fromMe: false },
+      message: { conversation: 'hi' },
+      pushName: 'Alice',
+    });
+
+    const controller = new AbortController();
+    controller.abort(new Error('turn cancelled'));
+    await expect(ctx.sendMessage?.('streamed preview', { signal: controller.signal })).rejects.toThrow('turn cancelled');
+    expect(sock.sendMessage).not.toHaveBeenCalled();
+    await provider.stop();
+  });
+
+  test('marks a quoted attachment above the hard media cap as skipped', async () => {
+    const { sock } = createFakeSocket();
+    whatsAppProviderDeps.useAuthState = async () => createFakeAuthState();
+    whatsAppProviderDeps.fetchLatestVersion = async () => ({ version: [1, 2, 3], isLatest: true });
+    whatsAppProviderDeps.createSocket = () => asWhatsAppSocket(sock);
+    const provider = new WhatsAppProvider();
+    await provider.start();
+    const ctx = await (provider as unknown as { createContext(message: unknown): Promise<MessageContext> }).createContext({
+      key: { id: 'msg-quoted-big', remoteJid: 'chat-1', fromMe: false },
+      message: {
+        extendedTextMessage: {
+          text: 'what is this?',
+          contextInfo: {
+            stanzaId: 'quoted-big',
+            participant: '628999@s.whatsapp.net',
+            quotedMessage: {
+              videoMessage: { mimetype: 'video/mp4', fileLength: String(HARD_MEDIA_MAX_BYTES + 1) },
+            },
+          },
+        },
+      },
+      pushName: 'Alice',
+    });
+
+    const quoted = ctx.mediaAttachments?.find(attachment => attachment.origin === 'quoted');
+    expect(quoted?.state).toBe('skipped');
+    expect(quoted?.error).toContain('exceeds');
   });
 });

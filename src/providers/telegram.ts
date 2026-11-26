@@ -867,9 +867,36 @@ export class TelegramProvider implements BotProvider {
         }
         if (requested?.origin === 'quoted') {
           const path = await downloadQuotedMedia();
-          return path ? readMediaBuffer(path, MAX_MEDIA_BYTES) : null;
+          if (path) return readMediaBuffer(path, MAX_MEDIA_BYTES);
+          // Same rule as the current-attachment branch below: a size skip is a
+          // refusal, not an empty message. Returning null here made an explicitly
+          // selected oversized quoted file look like "no media".
+          if (requested.state === 'skipped') {
+            throw new ProviderOperationError(
+              'telegram',
+              'downloadMedia',
+              requested.error ?? 'Attachment is unavailable.',
+              undefined,
+              'UNSUPPORTED',
+            );
+          }
+          return null;
         }
         await mediaReady;
+        // A descriptor skipped because its declared size exceeds the cap is not
+        // "no media": WhatsApp and Discord raise here so the tool can explain the
+        // real reason. Returning null made a too-large attachment look like a
+        // message that carries none.
+        const skippedTarget = requested ?? attachments[0];
+        if (!mediaPath && skippedTarget?.state === 'skipped') {
+          throw new ProviderOperationError(
+            'telegram',
+            'downloadMedia',
+            skippedTarget.error ?? 'Attachment is unavailable.',
+            undefined,
+            'UNSUPPORTED',
+          );
+        }
         // No id and nothing attached to this message: the quoted attachment is
         // the only target there is (the contract is "current OR quoted").
         if (!mediaPath && !media) {

@@ -154,8 +154,9 @@ export class HealthMonitor {
     resolveUrl: () => string,
     init?: RequestInit,
   ): Promise<void> {
+    let response: Response | undefined;
     try {
-      const response = await this.fetchWithTimeout(resolveUrl(), init);
+      response = await this.fetchWithTimeout(resolveUrl(), init);
       healthMetrics.setServiceHealth(
         name,
         response.ok ? 'healthy' : 'unhealthy',
@@ -163,6 +164,15 @@ export class HealthMonitor {
       );
     } catch (error) {
       healthMetrics.setServiceHealth(name, 'unhealthy', getErrorMessage(error));
+    } finally {
+      // A health check classifies the status only. The body is never read, and
+      // the timeout controller is dropped as soon as `fetch` resolves, so an
+      // unread body stays attached to a pooled socket: four checks per minute
+      // (`/models` on an aggregator is tens of KB) leaked one connection each.
+      // Cancel rather than drain: the settle timer is gone by now, so draining a
+      // body that never ends would hold the check (and its `inFlight` slot)
+      // forever. Closing the connection costs one handshake per minute.
+      await response?.body?.cancel().catch(() => undefined);
     }
   }
 
@@ -220,7 +230,14 @@ export class HealthMonitor {
         });
         timer = setTimeout(() => {
           settle();
-          child.kill('SIGTERM');
+          // `SIGTERM` alone let a probe that ignores it survive: the promise
+          // rejected and the next tick spawned another child, so a wedged
+          // `yt-dlp` accumulated one process (and its pipes) per minute for the
+          // life of the bot. Escalate immediately and release the pipes, the way
+          // `providers/process.ts` terminates tracked children.
+          child.kill('SIGKILL');
+          child.stdout?.destroy();
+          child.stderr?.destroy();
           reject(new Error('timed out'));
         }, 10_000);
         timer.unref?.();

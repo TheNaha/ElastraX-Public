@@ -329,6 +329,20 @@ describe('ModelRouter', () => {
     expect(new Set(keys).size).toBe(2);
   });
 
+  test('getProviders never exposes the client or the bearer key', () => {
+    process.env.AI_PROVIDERS = 'primary';
+    process.env.AI_PRIMARY_BASE_URL = 'https://primary.example.com/v1';
+    process.env.AI_PRIMARY_API_KEY = 'secret-key';
+    process.env.AI_PRIMARY_MODEL = 'model';
+    const router = new ModelRouter();
+
+    const serialized = JSON.stringify(router.getProviders());
+    expect(serialized).not.toContain('secret-key');
+    expect(serialized).not.toContain('chatCompletion');
+    expect(router.getProviders()[0]).not.toHaveProperty('client');
+    expect(router.getProviders()[0]).not.toHaveProperty('apiKey');
+  });
+
   test('records final streaming token usage', async () => {
     const router = new ModelRouter();
     const providers = providersOf(router);

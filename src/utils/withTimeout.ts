@@ -119,6 +119,30 @@ function validateTimeout(timeoutMs: number): void {
   }
 }
 
+/**
+ * Wait for `work` to settle, but no longer than `graceMs`.
+ *
+ * Used by every service's `stopAndDrain` so a shutdown waits for the pass that
+ * is already writing without hanging on one that never finishes. The three
+ * copies had drifted: `Scheduler` and `DigestService` cleared their grace timer
+ * in `finally`, `MessageQueue` did not, leaving it alive for the full grace on
+ * the fast path.
+ */
+export async function drainWithin(work: Promise<unknown>, graceMs: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work.catch(() => undefined),
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, Math.max(1, graceMs));
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new Error('Operation aborted.');
 }

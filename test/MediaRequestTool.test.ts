@@ -76,6 +76,35 @@ describe('MediaRequestTool', () => {
     expect(createRequest).toHaveBeenCalled();
   });
 
+  test('keeps only positive season numbers and refuses a list with none', async () => {
+    const createRequest = mock(async () => ({
+      id: 56,
+      status: 1,
+      type: 'tv',
+      media: { tmdbId: 202 },
+      requestedBy: { id: 12, displayName: 'Alice' },
+      createdAt: '2026-03-18T00:00:00.000Z',
+    }));
+    MediaService.createSeerrClient = () => ({ isConfigured: true, createRequest }) as any;
+    MediaService.bindingService = {
+      getBinding: mock(async () => ({ externalUserId: '12' })),
+    } as any;
+
+    await new MediaRequestTool().execute(
+      { action: 'request', media_type: 'tv', media_id: 202, seasons: '1,2,2,0,-3' },
+      createMockCtx(),
+    );
+    expect(createRequest).toHaveBeenCalledWith('tv', 202, expect.objectContaining({ seasons: [1, 2] }));
+
+    createRequest.mockClear();
+    const refused = await new MediaRequestTool().execute(
+      { action: 'request', media_type: 'tv', media_id: 202, seasons: '0,-3' },
+      createMockCtx(),
+    );
+    expect(refused).toContain('positive numbers');
+    expect(createRequest).not.toHaveBeenCalled();
+  });
+
   test('returns request status details for the bound owner', async () => {
     MediaService.bindingService = {
       getBinding: mock(async () => ({ externalUserId: '12', platform: 'discord' })),

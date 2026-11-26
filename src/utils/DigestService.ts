@@ -9,8 +9,11 @@
  *   digest:media:<roomId>:<weekStartDate>  — one weekly media rollup per room/week
  *
  * A marker is INSERTed (ON CONFLICT DO NOTHING) BEFORE sending; only the
- * winner of that insert delivers. On delivery failure the marker is deleted so
- * the next poll retries.
+ * winner of that insert delivers. On delivery failure the marker is released so
+ * the next poll retries, but only for a bounded number of attempts
+ * (`MAX_DIGEST_ATTEMPTS` daily, `MAX_WEEKLY_DIGEST_ATTEMPTS` weekly). After that
+ * the marker is kept for the rest of the period, so a permanently failing room
+ * does not pay for a fresh LLM summary every 60 s.
  *
  * Configuration (all optional — feature off unless enabled):
  *   DIGEST_ENABLED          'true' → nightly conversation digests
@@ -44,9 +47,10 @@ import {
 } from '../messaging/roomKeys';
 
 import { readIntegerEnv } from '../config/runtime';
-import { withCancellableTimeout } from './withTimeout.js';
+import { drainWithin, withCancellableTimeout } from './withTimeout.js';
 import { assistantMessageText } from './textUtils';
 import { wantsNotifyType } from './notifyTypes';
+import { getRoomLanguage } from '../db/roomLanguage';
 
 const log = logger.child({ module: 'DigestService' });
 
@@ -375,7 +379,10 @@ export async function summarizeRoom(
 // ── Platform/room helpers ─────────────────────────────────────────────────────
 
 function languageForRoom(roomId: string): Locale {
-  return localeFor(roomConfig(roomId)?.language);
+  // Shared with the reminder and webhook lanes (AGENTS.md requires every
+  // out-of-context path to read the room language through this helper). The
+  // local copy had already drifted from it in column order.
+  return localeFor(getRoomLanguage(roomId));
 }
 
 /** True unless notifyTypes is set and does NOT include 'digest'. */
@@ -443,18 +450,7 @@ export class DigestService {
     this.stop();
     const inflight = this.inflight;
     if (!inflight) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        inflight.catch(() => undefined),
-        new Promise<void>(resolve => {
-          timer = setTimeout(resolve, Math.max(1, graceMs));
-          timer.unref?.();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    await drainWithin(inflight, graceMs);
   }
 
   private static async processDue(): Promise<void> {

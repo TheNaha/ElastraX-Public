@@ -56,6 +56,7 @@ function asDiscordClient(client: FakeDiscordClient): DiscordClientInstance {
 describe('DiscordProvider', () => {
   const originalCreateClient = discordProviderDeps.createClient;
   const originalFetch = discordProviderDeps.fetch;
+  const originalReadyTimeout = discordProviderDeps.readyTimeoutMs;
   const originalMediaStorage = { ...mediaStorageDeps };
 
   beforeEach(() => {
@@ -65,6 +66,7 @@ describe('DiscordProvider', () => {
   afterEach(() => {
     discordProviderDeps.createClient = originalCreateClient;
     discordProviderDeps.fetch = originalFetch;
+    discordProviderDeps.readyTimeoutMs = originalReadyTimeout;
     Object.assign(mediaStorageDeps, originalMediaStorage);
     delete process.env.DISCORD_BOT_TOKEN;
   });
@@ -195,6 +197,60 @@ describe('DiscordProvider', () => {
 
     await provider.stop();
     expect(reconnectTimer()).toBeNull();
+  });
+
+  test('an empty send keeps the UNSUPPORTED code instead of OPERATION_FAILED', async () => {
+    const client = createFakeClient();
+    client.channels.fetch = mock(async () => ({ isTextBased: () => true, send: mock(async () => ({})) }));
+    discordProviderDeps.createClient = () => asDiscordClient(client);
+    const provider = new DiscordProvider();
+    await provider.start();
+
+    await expect(provider.sendMessage('channel-1', '   ')).rejects.toMatchObject({
+      code: 'UNSUPPORTED',
+    });
+    await provider.stop();
+  });
+
+  test('a login that never reaches READY is retried instead of hanging in starting', async () => {
+    discordProviderDeps.readyTimeoutMs = 5;
+    const client = createFakeClient();
+    // The socket opens (`login` resolves) but the gateway never sends READY.
+    client.login = mock(async () => {});
+    discordProviderDeps.createClient = () => asDiscordClient(client);
+    const provider = new DiscordProvider();
+
+    await provider.start();
+    expect(provider.status).toBe('starting');
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(provider.status).toBe('backoff');
+    expect(provider.isOperational).toBe(false);
+    expect(client.destroy).toHaveBeenCalled();
+    expect((provider as unknown as { reconnectTimer: unknown }).reconnectTimer).not.toBeNull();
+
+    await provider.stop();
+  });
+
+  test('a shard resume disarms the READY deadline', async () => {
+    discordProviderDeps.readyTimeoutMs = 5;
+    const client = createFakeClient();
+    // No `clientReady`; readiness comes from `shardReady`, which must also
+    // disarm the deadline: an armed guard that later fires over a `backoff`
+    // reconnect would destroy a client discord.js is already resuming.
+    client.login = mock(async () => {});
+    discordProviderDeps.createClient = () => asDiscordClient(client);
+    const provider = new DiscordProvider();
+
+    await provider.start();
+    await client.emit('shardReady', 0);
+    expect(provider.status).toBe('running');
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(provider.status).toBe('running');
+    expect(client.destroy).not.toHaveBeenCalled();
+
+    await provider.stop();
   });
 
   test('forwardMessage sends the current message content when no custom text is provided', async () => {

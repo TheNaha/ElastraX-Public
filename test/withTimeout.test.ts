@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { withTimeout, withCancellableTimeout, abortable, TimeoutError } from '../src/utils/withTimeout';
+import { withTimeout, withCancellableTimeout, abortable, drainWithin, TimeoutError } from '../src/utils/withTimeout';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -104,5 +104,21 @@ describe('abortable', () => {
     // Give the work a tick to reject; the no-op handler attached by `abortable`
     // must prevent an unhandled-rejection crash.
     await sleep(30);
+  });
+});
+
+describe('drainWithin', () => {
+  test('returns as soon as the work settles, even before the grace expires', async () => {
+    const started = Date.now();
+    await drainWithin(sleep(5), 1_000);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  test('returns after the grace when the work never settles, and swallows its rejection', async () => {
+    const started = Date.now();
+    await expect(drainWithin(new Promise(() => {}), 20)).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeGreaterThanOrEqual(15);
+
+    await expect(drainWithin(Promise.reject(new Error('late failure')), 50)).resolves.toBeUndefined();
   });
 });

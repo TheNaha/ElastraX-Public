@@ -1,4 +1,5 @@
 import { logger } from './logger';
+import { drainWithin } from './withTimeout';
 
 type Task = (signal: AbortSignal) => Promise<void>;
 
@@ -264,13 +265,7 @@ export class MessageQueue {
     this.beginStop();
     const tasks = Array.from(this.runningTasks.values());
     if (tasks.length === 0) return;
-    await Promise.race([
-      Promise.allSettled(tasks),
-      new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, Math.max(1, graceMs));
-        timer.unref?.();
-      }),
-    ]);
+    await drainWithin(Promise.allSettled(tasks), graceMs);
   }
 
   private beginStop(): void {
