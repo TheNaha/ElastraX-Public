@@ -11,7 +11,7 @@ import {
 } from 'discord.js';
 import type { BotProviderStatus } from './BotProvider';
 import type { BotProvider } from './BotProvider';
-import { ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
+import { ProviderError, ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
 import { createLazyPromise, HARD_MEDIA_MAX_BYTES } from './media';
 import { readMediaBuffer, saveMediaResponse } from '../utils/MediaStorage';
 import { MessageContext, ReplyOptions, type MediaAttachmentDescriptor, type RawProviderMessage } from '../core/MessageContext';
@@ -26,6 +26,17 @@ export const DISCORD_TEXT_LIMIT = 2000;
 
 /** Deadline for one attachment download from the Discord CDN. */
 const DISCORD_MEDIA_TIMEOUT_MS = 60_000;
+
+/**
+ * How long a login may sit between "WebSocket open" and "gateway READY".
+ *
+ * `Client.login()` resolves once the raw socket is up, before the gateway sends
+ * READY, and only the `clientReady`/`shardReady` handlers may declare the
+ * provider operational. Telegram guards the same window with a 30 s boot timer;
+ * Discord had no analogue, so a gateway that stalled before READY left the
+ * provider `starting` for the life of the process.
+ */
+const DISCORD_READY_TIMEOUT_MS = 45_000;
 
 type DiscordAttachment = {
   id: string;
@@ -67,6 +78,11 @@ export const discordProviderDeps = {
     partials: [Partials.Channel, Partials.Message, Partials.Reaction],
   }),
   fetch: globalThis.fetch,
+  /**
+   * Deadline for a login that opened the socket but never reached READY.
+   * Overridable so a test can exercise the guard without waiting 45 s.
+   */
+  readyTimeoutMs: DISCORD_READY_TIMEOUT_MS,
 };
 
 export function chunkDiscordText(text: string, limit = DISCORD_TEXT_LIMIT): string[] {
@@ -100,6 +116,8 @@ export class DiscordProvider implements BotProvider {
   private readonly mediaControllers = new Set<AbortController>();
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Fails a login whose gateway socket opened but never reached READY. */
+  private readyGuardTimer: ReturnType<typeof setTimeout> | null = null;
 
   get status(): BotProviderStatus {
     return this.providerStatus;
@@ -138,6 +156,7 @@ export class DiscordProvider implements BotProvider {
   async stop(): Promise<void> {
     this.generation++;
     this.providerStatus = 'stopped';
+    this.clearReadyGuard();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -170,9 +189,12 @@ export class DiscordProvider implements BotProvider {
         throw new Error(`Discord channel ${chatId} is not text-based or cannot send messages.`);
       }
       const chunks = chunkDiscordText(text);
-      if (chunks.length === 0) {
+      if (chunks.length === 0 || text.trim().length === 0) {
         // Empty or whitespace-only text: returning normally recorded the outbox
         // row as delivered while nothing was sent. Telegram already refuses.
+        // The trim check matters: the chunker keeps a whitespace-only string as
+        // one chunk, so the length test alone let `'   '` through and Discord
+        // rejected it with its own 50006 instead of our typed refusal.
         throw new ProviderOperationError('discord', 'sendMessage', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
       }
       for (let index = 0; index < chunks.length; index++) {
@@ -190,6 +212,10 @@ export class DiscordProvider implements BotProvider {
       // made the outbox/inbox ledger record "Discord sendMessage failed" for an
       // orderly shutdown; WhatsApp and Telegram let it propagate.
       if (signal?.aborted) throw error;
+      // Our own refusal (an empty message is `UNSUPPORTED`) must keep its code:
+      // wrapping it here reported `OPERATION_FAILED`, which is what the other two
+      // providers surface for the same input.
+      if (error instanceof ProviderError) throw error;
       throw new ProviderOperationError('discord', 'sendMessage', `Discord sendMessage failed: ${safeErrorMessage(error)}`, error);
     }
   }
@@ -228,6 +254,7 @@ export class DiscordProvider implements BotProvider {
       // read-then-insert raced the unique role index.
       const first = !readyAnnounced;
       readyAnnounced = true;
+      this.clearReadyGuard();
       this.providerStatus = 'running';
       this.providerError = null;
       this.reconnectAttempts = 0;
@@ -334,6 +361,7 @@ export class DiscordProvider implements BotProvider {
       // WebSocket is up, before the gateway has sent READY. Only the clientReady
       // handler above may declare the provider operational, so /ready cannot
       // report success over a connection that never became usable.
+      this.armReadyGuard(client, generation);
     } catch (error) {
       if (this.client === client) this.client = null;
       await destroyQuietly(client);
@@ -348,14 +376,49 @@ export class DiscordProvider implements BotProvider {
     }
   }
 
+  private clearReadyGuard(): void {
+    if (this.readyGuardTimer) {
+      clearTimeout(this.readyGuardTimer);
+      this.readyGuardTimer = null;
+    }
+  }
+
+  /**
+   * Fail a login whose gateway socket opened but never became usable.
+   *
+   * Without this deadline a gateway that connected and then stalled before READY
+   * left the provider `starting` for the process's life: `isOperational` never
+   * turned true, so /ready reported `discord: false` forever, no reconnect was
+   * armed (`login()` had resolved, so the catch below never ran), and
+   * `reconcileProviderAdmission` never wired the outbound lanes.
+   */
+  private armReadyGuard(client: Client, generation: number): void {
+    this.clearReadyGuard();
+    const timer = setTimeout(() => {
+      this.readyGuardTimer = null;
+      if (this.client !== client || generation !== this.generation) return;
+      if (this.providerStatus === 'running' || this.providerStatus === 'stopped') return;
+      this.providerError = new ProviderLifecycleError('discord', 'READY after login');
+      logger.error(
+        { attempt: this.reconnectAttempts },
+        '[Discord] Gateway did not become ready within the deadline; retrying',
+      );
+      // Drop the half-open client so the retry builds a fresh one.
+      this.client = null;
+      void destroyQuietly(client);
+      this.scheduleReconnect(generation);
+    }, discordProviderDeps.readyTimeoutMs);
+    timer.unref?.();
+    this.readyGuardTimer = timer;
+  }
+
   /**
    * Retry a failed start with exponential backoff, mirroring the WhatsApp and
    * Telegram providers. `reconcileProviderAdmission` re-admits a provider that
    * becomes operational, so no other wiring is needed once this reconnect
    * reaches `clientReady`.
    */
-  private scheduleReconnect(generation: number): void {
-    if (generation !== this.generation || this.providerStatus === 'stopped' || this.reconnectTimer) return;
+  private scheduleReconnect(generation: number): void {    if (generation !== this.generation || this.providerStatus === 'stopped' || this.reconnectTimer) return;
     const delay = Math.min(1500 * 2 ** this.reconnectAttempts, 300_000);
     this.reconnectAttempts += 1;
     this.providerStatus = 'backoff';
