@@ -715,7 +715,10 @@ export class WhatsAppProvider implements BotProvider {
           descriptor.state = 'pending';
           descriptor.error = undefined;
         } else {
-          if (throwOnFailure) throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.');
+          // Size-capped media is a refusal (`UNSUPPORTED`), the same code
+          // Telegram and Discord now raise for it; the default
+          // `OPERATION_FAILED` made the same input look retryable.
+          if (throwOnFailure) throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.', undefined, 'UNSUPPORTED');
           return null;
         }
       }
