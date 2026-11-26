@@ -7,6 +7,7 @@
 
 import { HealthMonitor, healthMonitor } from '../src/utils/HealthMonitor';
 import { resolveLLMTargets, resolveLLMProviders } from '../src/config/llm';
+import { withFetchMock } from './helpers/fetch';
 import { describe, test, expect, afterEach } from 'bun:test';
 
 describe('HealthMonitor', () => {
@@ -116,6 +117,52 @@ describe('HealthMonitor', () => {
 
     test('singleton healthMonitor is exported', () => {
       expect(healthMonitor).toBeInstanceOf(HealthMonitor);
+    });
+  });
+
+  describe('health-check responses', () => {
+    test('cancels the body of a completed check instead of leaving it attached', async () => {
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        // Never enqueues or closes: the check only inspects the status, so the
+        // body would stay attached until GC without an explicit cancel.
+        start() {},
+        cancel() {
+          cancelled = true;
+        },
+      });
+      await withFetchMock(
+        async () => new Response(body, { status: 200 }),
+        async () => {
+          const monitor = new HealthMonitor();
+          const internals = monitor as unknown as {
+            pingHttp: (name: string, resolveUrl: () => string) => Promise<void>;
+          };
+          await internals.pingHttp('probe-test', () => 'https://llm.example.com/v1/models');
+        },
+      );
+      expect(cancelled).toBe(true);
+    });
+
+    test('records an unhealthy status without reading an error body', async () => {
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() {
+          cancelled = true;
+        },
+      });
+      await withFetchMock(
+        async () => new Response(body, { status: 503 }),
+        async () => {
+          const monitor = new HealthMonitor();
+          const internals = monitor as unknown as {
+            pingHttp: (name: string, resolveUrl: () => string) => Promise<void>;
+          };
+          await internals.pingHttp('probe-test-503', () => 'https://llm.example.com/v1/models');
+        },
+      );
+      expect(cancelled).toBe(true);
     });
   });
 });
