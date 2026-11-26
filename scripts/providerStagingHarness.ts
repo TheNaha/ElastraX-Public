@@ -928,6 +928,11 @@ export function parseStagingArgs(argv: readonly string[]): {
       const taken = readValue(index, inline);
       if (taken.value == null) return { options, json, help, error: '--only requires a scenario list' };
       const names = taken.value.split(',').map(entry => entry.trim()).filter(Boolean);
+      // `--only ""` / `--only ,` used to produce an empty selection, which the
+      // runner treats as "all nothing": `passed === scenarios.length` is
+      // `0 === 0`, so a CI matrix that expanded to a trailing comma reported a
+      // green gate it never ran. An empty list is a usage error.
+      if (names.length === 0) return { options, json, help, error: '--only requires at least one scenario' };
       const unknown = names.filter(entry => !STAGING_SCENARIOS.includes(entry as StagingScenarioName));
       if (unknown.length > 0) return { options, json, help, error: `unknown scenario(s): ${unknown.join(', ')}` };
       options.scenarios = names as StagingScenarioName[];

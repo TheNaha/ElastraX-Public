@@ -270,4 +270,10 @@ describe('provider staging harness CLI parsing', () => {
     expect(parseStagingArgs(['--only']).error).toContain('--only');
     expect(parseStagingArgs(['--nope']).error).toContain('unknown argument');
   });
+
+  test('rejects an empty --only selection instead of running nothing and passing', () => {
+    expect(parseStagingArgs(['--only', '']).error).toContain('at least one scenario');
+    expect(parseStagingArgs(['--only', ',']).error).toContain('at least one scenario');
+    expect(parseStagingArgs(['--only=']).error).toContain('at least one scenario');
+  });
 });
