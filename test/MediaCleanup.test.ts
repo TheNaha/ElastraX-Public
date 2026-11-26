@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { MediaCleanup, mediaCleanupDeps } from '../src/utils/MediaCleanup';
 import { mediaStorageDeps } from '../src/utils/MediaStorage';
+import { logger } from '../src/utils/logger';
 
 const original = {
   cleanupStat: mediaCleanupDeps.stat,
@@ -64,6 +65,22 @@ describe('MediaCleanup', () => {
   test('handles ENOENT gracefully', async () => {
     mocks.readdir.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
     await expect(MediaCleanup.pruneOldFiles({ clearReferences: false })).resolves.toBeUndefined();
+  });
+
+  test('reports an expired file it cannot remove instead of skipping it silently', async () => {
+    mocks.readdir.mockImplementation(async () => ['old.jpg']);
+    mocks.unlink.mockImplementation(async () => {
+      throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    });
+    const warnSpy = spyOn(logger, 'warn');
+
+    await expect(MediaCleanup.pruneOldFiles({ clearReferences: false })).resolves.toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ count: 1 }),
+      expect.stringContaining('could not be removed'),
+    );
+
+    warnSpy.mockRestore();
   });
 
   test('invalid retention falls back to the default window', async () => {
