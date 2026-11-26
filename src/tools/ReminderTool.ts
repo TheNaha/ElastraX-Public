@@ -461,7 +461,7 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
       });
     } catch (error: unknown) {
       log.error({ err: error, senderId: ctx.senderId }, 'Failed to insert reminder');
-      return t(lang, 'reminder.error', { msg: 'Unable to create reminder' });
+      return t(lang, 'reminder.error', { msg: t(lang, 'reminder.insert_failed') });
     }
   }
 }

@@ -171,7 +171,17 @@ export class MediaRequestTool extends BaseTool {
       if (args.seasons === 'all') {
         seasons = 'all';
       } else if (typeof args.seasons === 'string') {
-        seasons = args.seasons.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n));
+        // Only positive whole numbers address a season. `!isNaN` kept `0` and
+        // negatives, so `seasons=0,-3` was forwarded to Seerr and failed with an
+        // opaque "Request failed" instead of a usage answer.
+        const parsed = Array.from(new Set(
+          args.seasons
+            .split(',')
+            .map(entry => Number.parseInt(entry.trim(), 10))
+            .filter(value => Number.isInteger(value) && value >= 1),
+        ));
+        if (parsed.length === 0) return t(lang, 'media_request.invalid_seasons');
+        seasons = parsed;
       }
     }
 

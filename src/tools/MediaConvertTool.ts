@@ -213,7 +213,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
 
     // Security: Validate the requested format safely to prevent prototype pollution
     if (!Object.prototype.hasOwnProperty.call(FORMAT_ARGS, targetFmt)) {
-      return t(lang, 'convert.unsupported', { from: 'source', to: targetFmt });
+      return t(lang, 'convert.unsupported', { to: targetFmt });
     }
 
     if (!ctx.sendMedia) return t(lang, 'convert.not_supported');
