@@ -87,18 +87,25 @@ export async function searchSearXng(
   const all: SearXngRawResult[] = [];
   let anyOk = false;
   for (const res of responses) {
-    if (res && res.ok) {
-      anyOk = true;
-      try {
-        // Bounded: res.json() buffers the whole body, so a captive portal or a
-        // misconfigured instance could return an arbitrarily large error page -
-        // twice, since both queries are read.
-        const body = await readResponseTextBounded(res, 2 * 1024 * 1024, 'SearXNG response');
-        const data = JSON.parse(body) as { results?: SearXngRawResult[] };
-        if (data.results) all.push(...data.results);
-      } catch (err) {
-        log.warn({ err }, 'Failed to parse SearXNG JSON response');
-      }
+    if (!res) continue;
+    if (!res.ok) {
+      // Only the status decides whether the instance is usable, and the error
+      // body is never read. Leaving it attached kept a pooled connection open on
+      // every call — `web_search` is always-loaded and hot, so a misconfigured
+      // instance (401/5xx for both queries) accumulated one per search.
+      await res.body?.cancel().catch(() => undefined);
+      continue;
+    }
+    anyOk = true;
+    try {
+      // Bounded: res.json() buffers the whole body, so a captive portal or a
+      // misconfigured instance could return an arbitrarily large error page -
+      // twice, since both queries are read.
+      const body = await readResponseTextBounded(res, 2 * 1024 * 1024, 'SearXNG response');
+      const data = JSON.parse(body) as { results?: SearXngRawResult[] };
+      if (data.results) all.push(...data.results);
+    } catch (err) {
+      log.warn({ err }, 'Failed to parse SearXNG JSON response');
     }
   }
 

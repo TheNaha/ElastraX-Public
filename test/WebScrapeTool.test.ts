@@ -157,4 +157,21 @@ describe('WebScrapeTool', () => {
     expect(result).toBeString();
     expect(result).toContain('HTTP 404');
   });
+
+  test('cancels the body of a failed reader response', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start() {},
+      cancel() {
+        cancelled = true;
+      },
+    });
+    global.fetch = mock(async () => new Response(body, { status: 429 })) as unknown as typeof fetch;
+
+    const tool = new WebScrapeTool();
+    const result = await tool.execute({ url: 'https://example.com/rate-limited' }, createMockCtx());
+
+    expect(result).toContain('HTTP 429');
+    expect(cancelled).toBe(true);
+  });
 });

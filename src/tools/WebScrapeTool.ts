@@ -80,7 +80,13 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
       const signal = ctx.signal ? AbortSignal.any([timeout, ctx.signal]) : timeout;
 
       const response = await fetch(`https://r.jina.ai/${url.toString()}`, { headers, signal });
-      if (!response.ok) return t(lang, 'web_scrape.http_error', { status: String(response.status) });
+      if (!response.ok) {
+        // Status-only branch: the error body is not shown to the user, and an
+        // unread body stays attached to a pooled connection (a rate-limited
+        // reader answers this way on every scrape).
+        await response.body?.cancel().catch(() => undefined);
+        return t(lang, 'web_scrape.http_error', { status: String(response.status) });
+      }
       // Bounded read: response.text() buffers the whole body before the 25k
       // character cap below can run, so a huge page was fully allocated first.
       const text = await readResponseTextBounded(response, 4 * 1024 * 1024, 'Scraped page');
