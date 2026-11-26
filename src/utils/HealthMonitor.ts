@@ -169,7 +169,9 @@ export class HealthMonitor {
       // the timeout controller is dropped as soon as `fetch` resolves, so an
       // unread body stays attached to a pooled socket: four checks per minute
       // (`/models` on an aggregator is tens of KB) leaked one connection each.
-      // Every other HTTP call site in the repo cancels or drains its body.
+      // Cancel rather than drain: the settle timer is gone by now, so draining a
+      // body that never ends would hold the check (and its `inFlight` slot)
+      // forever. Closing the connection costs one handshake per minute.
       await response?.body?.cancel().catch(() => undefined);
     }
   }
