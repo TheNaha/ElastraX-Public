@@ -137,7 +137,7 @@ bun run test:webhooks
 bun run test:coverage
 ```
 
-`bun run check` runs lint, typecheck, and the full test suite. Database commands are:
+`bun run check` runs lint, typecheck, the full test suite, and `db:check`. Database commands are:
 
 ```bash
 bun run db:generate
@@ -151,7 +151,7 @@ bun run db:restore
 
 ## CI and releases
 
-CI performs frozen installation, secret scanning, fatal migration-drift detection, migration smoke, lint, typecheck, tests, Compose validation, a pinned Docker build, and a non-root/read-only webhook smoke. The image publish workflow supports `linux/amd64` and `linux/arm64` and attaches an SBOM and provenance. It publishes artifacts only and does not deploy.
+CI performs frozen installation, secret scanning, the dependency advisory gate (`bun audit --audit-level=high`), fatal migration-drift detection, migration smoke, lint, typecheck, the hermetic test run, the credential-free provider staging harness, Compose validation, a pinned Docker build, and a non-root/read-only webhook smoke. The image publish workflow supports `linux/amd64` and `linux/arm64` and attaches an SBOM and provenance. It publishes artifacts only and does not deploy.
 
 ## Configuration
 

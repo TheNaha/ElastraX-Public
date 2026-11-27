@@ -45,6 +45,7 @@ Provider failures surface as `ProviderError` subclasses. WhatsApp reconnect poli
 
 - Every disconnect reason **except** `DisconnectReason.loggedOut` schedules a reconnect (backoff 1500 ms, doubling, capped at 300 000 ms); status goes `backoff` → `running`, and readiness is 503 transiently then recovers without a restart. Code `515` (connection closed) is the common case.
 - `401` (`loggedOut`): terminal. No reconnect is scheduled; status is `error` and the account must be re-paired.
+- A refusal the caller must explain is `UNSUPPORTED`, not `OPERATION_FAILED`: media skipped for exceeding the 200 MiB hard cap, and an empty or whitespace-only outbound message. `OPERATION_FAILED` marks a transfer or send that failed and is worth retrying, so using it for a permanent refusal made the same input look recoverable.
 
 ## Inbox / Outbox dead-lettering
 
@@ -56,7 +57,20 @@ Both `InboxService` and `OutboxService` dead-letter a row after 5 failed attempt
 
 ## Timeouts
 
-`withTimeout` / `withCancellableTimeout` (`src/utils/withTimeout.ts`) race an operation against `TimeoutError`. Both settle the returned promise **before** invoking `onTimeout` and the abort controller, so a throwing abort listener cannot leave the caller awaiting a promise that never resolves. `withCancellableTimeout` passes the generated signal to the operation, so an HTTP client or child process is actually cancelled rather than merely ignored. `timeoutSignal(ms)` is the shared, `unref`'d alternative for `fetch` calls that only need a signal.
+`withTimeout` / `withCancellableTimeout` (`src/utils/withTimeout.ts`) race an operation against `TimeoutError`. Both settle the returned promise **before** invoking `onTimeout` and the abort controller, so a throwing abort listener cannot leave the caller awaiting a promise that never resolves. `withCancellableTimeout` passes the generated signal to the operation, so an HTTP client or child process is actually cancelled rather than merely ignored. `timeoutSignal(ms)` is the shared, `unref`'d alternative for `fetch` calls that only need a signal. `drainWithin(work, graceMs)` is the bounded drain shared by `Scheduler`, `DigestService` and `MessageQueue` on shutdown.
+
+## HTTP response bodies
+
+A `Response` whose body is never read keeps its pooled connection attached to the dead request. Every path that decides on the status alone therefore cancels the body before throwing or returning:
+
+```ts
+if (!response.ok) {
+  await response.body?.cancel().catch(() => undefined);
+  throw new ProviderOperationError(platform, 'downloadMedia', `HTTP ${response.status}`);
+}
+```
+
+The pattern is required in `src/utils/transcription.ts`, `src/utils/MediaStorage.ts`, both provider media paths, `src/tools/searchUtils.ts`, `src/tools/WebScrapeTool.ts` and `src/utils/HealthMonitor.ts`. Cancel rather than drain: a settle timer may already be gone, so draining a body that never ends would hold the connection (and, in the health monitor, its in-flight slot) indefinitely. A response whose body **is** read goes through a bounded reader — `readResponseTextBounded` (`src/utils/httpBody.ts`), or the provider's own size-capped buffer reader — never an unbounded `.text()`/`.json()`.
 
 ## Transactions
 

@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `7f6ce27` (code through maintenance pass 12; docs re-verified 2026-11-25)
-**Date:** 2026-11-25
+**Recorded Commit:** `231b64c` (merge of maintenance pass 13, plus the pass-14 working tree; docs re-verified 2026-11-27)
+**Date:** 2026-11-27
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
@@ -137,6 +137,12 @@ ElastraX/
 - Dynamic tools in `src/plugins/` must export a `pluginManifest`.
 - The loader validates that plugin tool actions are explicitly covered by the manifest's declared permissions before registering, and rejects a tool whose name or alias collides with an already-admitted tool.
 - Roles (`user`, `premium`, `admin`, `owner`) restrict mutating or administrative tools. A check needs the exact role; `owner` satisfies every role and `user` is implicit.
+- Tools that act on another person (`role`, `groupadmin`) resolve the target through `resolveTargetUser` (`src/utils/resolveTargetUser.ts`): mention → quoted → platform-specific explicit id (WhatsApp phone/JID/LID, Discord snowflake, Telegram numeric id). See `docs/tools.md` "Target users".
+
+### Delivery Admission & Readiness
+- `AppRuntime.operationalProviders()` is the single "can deliver" predicate (`isOperational === true`, or an undefined flag plus a resolved `start()`). The outbox claim/drain, webhook enqueue, scheduled-run dispatch and the `/ready` provider map all read it.
+- Scheduler/digest senders are registered per provider admitted at boot and reconciled later by `reconcileProviderAdmission()`.
+- A provider refusal is `UNSUPPORTED` (size-capped media, empty text) and keeps its code; `OPERATION_FAILED` is reserved for retryable transfer/send failures.
 
 ### Database & Migrations
 - SQLite accessed via Bun's native driver (`bun:sqlite`), wrapped by Drizzle ORM.

@@ -32,8 +32,8 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 
 | Tool | Alias | Description |
 |------|-------|-------------|
-| **Group Admin**| `/kick`, etc | Group management actions (kick, promote, demote, settings). Mapped to Discord guild kicks where applicable. |
-| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. `setpriv` and `resetpriv` validate the role against the built-in role list, like `grant`/`revoke`. |
+| **Group Admin**| `/kick`, etc | Group management actions (kick, promote, demote, settings). Mapped to Discord guild kicks where applicable. Target selection follows [Target users](#target-users). |
+| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. `setpriv` and `resetpriv` validate the role against the built-in role list, like `grant`/`revoke`. Target selection follows [Target users](#target-users). |
 | **Config** | `/config` | Allows the bot owner to hot-reload system prompts, context limits, and temperature at runtime. |
 | **Stats** | `/stats` | Generates SQL-backed analytics for chat room activity (message counts, top users). |
 
@@ -43,7 +43,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 |------|-------|-------------|
 | **Media Bind** | `/connect`, `/disconnect`, `/notify` | Links the chat room to specific Media Server APIs. `connect` refuses a second binding for either Jellyfin or Seerr (disconnect removes both). `notify` accepts `here`, `add`, `remove` or `list`; `list` reads no room, so a stray `room_id` is ignored, and only `add`/`remove` may target another room. |
 | **Media Search** | `/search-media`, `/find` | Searches Jellyfin for available movies/shows. |
-| **Media Request** | `/request`, `/request-media` | Submits requests via Overseerr/Jellyseerr. |
+| **Media Request** | `/request`, `/request-media` | Submits requests via Overseerr/Jellyseerr. `seasons` accepts `all` or a comma-separated list of positive whole numbers; duplicates are collapsed, and a list with no valid entry (including `0` or negatives) is answered as a usage error instead of being forwarded. |
 | **Media Library** | `/library`, `/watching` | Browse recently added / available library items. |
 
 ## Misc & Discovery
@@ -121,4 +121,16 @@ Media tools (`media_search`, `media_request`, `media_library`) declare `requires
 
 ### Per-tool parameters
 
-Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Free-text parameters that reach per-page layout or file metadata are length-bounded as well as schema-declared: `pdf_tool`'s `watermark_text` is clamped because it is laid out once per page, and the sticker pack name/author written into the WebP container are clamped too. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.
+Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Free-text parameters that reach per-page layout or file metadata are length-bounded as well as schema-declared: `pdf_tool`'s `watermark_text` is clamped because it is laid out once per page, and the sticker pack name/author written into the WebP container are clamped too. Truncated tool output (`pdf_tool` `to_text`, `web_scrape`) is cut with `clampTextEnd`, so a cut never splits a surrogate pair. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.
+
+### Target users
+
+Tools that act on another person (`role` and `groupadmin`) share one resolver, `resolveTargetUser` (`src/utils/resolveTargetUser.ts`), so a grant or moderation action addresses the same identity the tool checks later. The `user` argument resolves in this order:
+
+1. **Mention** — with no argument, the first mentioned user, falling back to the quoted sender when there is no mention. `mentioned` restricts the choice to mentions; `quoted` restricts it to the sender of the replied-to message.
+2. **Explicit value**, interpreted per platform:
+   - WhatsApp: a phone number of 8–20 digits (`0…` is rewritten to `62…`), a `…@s.whatsapp.net` JID, or a `…@lid` id.
+   - Discord: a 5–24 digit user id.
+   - Telegram: a 5–24 digit user id, kept verbatim. It is **not** a phone number, and a WhatsApp JID is rejected rather than matched against no one.
+
+A value that matches none of these resolves to `null`, and the tool answers its localised "invalid target" message instead of acting on a fabricated identity. Telegram `@username` is not resolved: the Bot API exposes no username-to-id lookup without an extra call.

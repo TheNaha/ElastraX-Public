@@ -22,7 +22,8 @@ A shorter token disables both `/metrics` and `/admin` (they fail closed) and log
 2. The response carries an `HttpOnly; SameSite=Strict` session cookie and a CSRF token.
 3. Send the CSRF token in the `x-admin-csrf` header on every mutating request.
 4. The cookie carries the `Secure` attribute except for a loopback request over plain HTTP, because a browser silently refuses to store a `Secure` cookie without TLS. Remote deployments keep the attribute; `ADMIN_COOKIE_INSECURE=true` relaxes it for a LAN address over plain HTTP.
-5. `POST /admin/api/logout` ends the session.
+5. A session lasts 8 hours, and at most 32 sessions are kept (the oldest is evicted on login), so a restart or a flood of logins cannot grow the table without bound.
+6. `POST /admin/api/logout` ends the session.
 
 ## Route table
 

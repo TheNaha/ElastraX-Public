@@ -42,7 +42,7 @@
 | `sendToChat` | `(chatId, text, options?) => Promise<unknown>` | Send to a different chat (optional). |
 | `editMessage` | `(key, text) => Promise<void>` | Edit a previously sent message by key (streaming updates). |
 | `react` | `(emoji) => Promise<void>` | React with an emoji. |
-| `downloadMedia` | `(attachmentId?) => Promise<Buffer \| null>` | Download media buffer from current or quoted message. |
+| `downloadMedia` | `(attachmentId?) => Promise<Buffer \| null>` | Download media buffer from current or quoted message. `null` means there is no media; a selection that cannot be served throws instead — `UNSUPPORTED` for an attachment skipped at the hard size cap, `INVALID_TARGET` for an id matching no descriptor. |
 | `sendMedia` | `(buffer, options?) => Promise<void>` | Send binary media (image/audio/video/document). `options.ptt` for WhatsApp voice notes. |
 | `sendSticker` | `(buffer) => Promise<void>` | Send a composed WebP sticker natively. |
 | `deleteMessage` | `(key?) => Promise<void>` | Delete a message (defaults to current incoming). WhatsApp: only bot's own messages deletable for everyone. |
@@ -70,6 +70,9 @@ Providers must:
 3. Begin lazy media downloads and resolve `mediaReady`.
 4. Set `mediaPath` / `mimeType` once downloaded.
 5. Never receive `roomKey` for I/O — only `chatId`.
+6. Honour `options.signal` on every send path (`reply`, `sendMessage`, `sendToChat`), so a cancelled turn stops posting instead of finishing its chunk loop.
+7. Refuse empty or whitespace-only text as `UNSUPPORTED` rather than returning normally, which would record a delivered outbox row for a message nobody received.
+8. Keep the code of a typed refusal it raises itself; wrapping every error as `OPERATION_FAILED` makes a permanent refusal look retryable.
 
 ## Synthetic context (scheduled tasks)
 

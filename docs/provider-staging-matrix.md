@@ -17,7 +17,7 @@ bun run scripts/providerStagingHarness.ts --platform whatsapp
 bun test --no-env-file test/ProviderStagingHarness.test.ts
 ```
 
-The harness reads no environment variable, opens no socket, spawns no subprocess, and touches no database or repository file. It models seven scenarios on both platforms (14 scenario runs):
+The harness reads no environment variable, opens no socket, spawns no subprocess, and touches no database or repository file. `--only` with an empty list (`--only ""` or `--only ,`) is a usage error rather than a 0/0 pass, so a matrix that expands to a trailing comma cannot report a green gate it never ran. It models seven scenarios on both platforms (14 scenario runs):
 
 | Scenario | What the fake proves | Representative checks |
 |----------|----------------------|-----------------------|

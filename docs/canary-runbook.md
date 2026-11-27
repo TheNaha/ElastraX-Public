@@ -146,7 +146,7 @@ Probe in this order. `/live` is liveness only and must not be used as a readines
 | Webhook auth | `curl -sS -o /dev/null -w '%{http_code}' -X POST .../webhook -d '{}'` | 401 | 2xx would mean unauthenticated intake is open — stop the canary |
 | Duplicate protection | Replay the same authenticated body **with the same delivery id** | First: 202 `status: queued`. Replay: 202 `status: duplicate`, `duplicate: true`, no second delivery | Two `status: queued` responses for one delivery id mean replay protection regressed |
 
-Readiness is the composed check: the runtime has started, the database schema is ready, the message queue is not stopped, and **at least one** provider is operational. A 503 therefore has exactly three possible causes: schema not ready, queue stopped, or no operational provider. Get the reason from the container log rather than restarting.
+Readiness is the composed check: the runtime has started, the database schema is ready, the message queue is not stopped, and **at least one** provider is operational. A 503 therefore has exactly three possible causes: schema not ready, queue stopped, or no operational provider. The `checks` field of the 503 body names them (`database`, `queue`, `provider:<name>`; redacted). If it is absent — a probe timed out — read the container log; do not restart blindly.
 
 The container `HEALTHCHECK` polls `/ready` every 30 s with a 45 s start period and 3 retries. Allow the start period to elapse before judging readiness; WhatsApp QR pairing and Discord login can legitimately take longer on a cold start, and Discord reaching `not_configured` never becomes ready on its own.
 

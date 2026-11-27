@@ -120,11 +120,13 @@ full `.env` file.
 
 A release is publishable only after CI passes all gates:
 
-1. frozen dependency installation;
-2. Gitleaks scan with no blanket fixture allowlist;
-3. fatal migration-generation drift check and fresh migration smoke;
-4. lint, typecheck, and tests;
-5. Compose validation;
-6. pinned Docker build and non-root/read-only webhook smoke.
+1. frozen dependency installation (`bun install --frozen-lockfile`);
+2. Gitleaks over the full history, extending the default ruleset with a scoped allowlist for documented placeholders and `test/fixtures/` (`.gitleaks.toml`);
+3. `bun audit --audit-level=high` with no high-severity advisory;
+4. fatal migration-generation drift check and fresh migration smoke;
+5. lint, typecheck, and the hermetic test run (`test:hermetic`);
+6. the credential-free provider staging harness (`provider:staging`);
+7. Compose validation;
+8. pinned Docker build and non-root/read-only webhook smoke.
 
 The publish workflow builds `linux/amd64` and `linux/arm64`, pushes only from a successful `main` CI run or an explicitly approved manual dispatch, and attaches provenance and an SBOM. It does not deploy. For a release, tag the verified commit, then dispatch the workflow with `release_tag` and `publish_latest`.
