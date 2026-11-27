@@ -1133,11 +1133,13 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       const embedInlet = !!isCurrentMessage;
       let finalContent = await buildMediaParts(m.mediaPath || '', m.mimeType || '', textContent, embedInlet);
 
-      // Inject quoted media inline into the context of the CURRENT message only.
-      // When the current message embeds its own image `finalContent` is already an
-      // array of content parts; replacing it with the plain text dropped the
-      // user's attachment entirely, so the model never saw an image sent as a
-      // reply to a media message.
+      // A quoted attachment is described, not embedded: only the current
+      // message's own image is inlined (a quoted image would double the image
+      // cost of every reply). When the current message embeds its own image
+      // `finalContent` is already an array of content parts, so the note is
+      // appended to that array rather than replacing it — replacing it dropped
+      // the user's attachment entirely, so the model never saw an image sent as
+      // a reply to a media message.
       if (isCurrentMessage && ctx.quoted?.hasMedia) {
         const note = '[Quoted attachment omitted from inline model context]';
         finalContent = Array.isArray(finalContent)
