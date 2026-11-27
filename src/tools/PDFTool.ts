@@ -49,6 +49,29 @@ function hasPdfSignature(bytes: Uint8Array): boolean {
   return bytes.length >= 5 && new TextDecoder().decode(bytes.slice(0, 5)) === '%PDF-';
 }
 
+/**
+ * Reduce `text` to the characters `font` can encode.
+ *
+ * `pdf-lib`'s standard fonts are WinAnsi-only and `drawText` throws for anything
+ * outside their character set (emoji, CJK, …). Line breaks in a watermark would
+ * also be meaningless, so they become spaces; the result is collapsed and
+ * trimmed so a partially-encodable label still reads cleanly.
+ */
+function encodableText(font: { getCharacterSet(): number[] }, text: string): string {
+  const charset = new Set(font.getCharacterSet());
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    if (code === undefined) continue;
+    if (char === '\n' || char === '\r' || char === '\t') {
+      out += ' ';
+      continue;
+    }
+    if (charset.has(code)) out += char;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
 type PDFArgs = ToolArgs & {
   action?: PDFAction | string;
   start_page?: number;
@@ -299,10 +322,16 @@ export class PDFTool extends BaseTool<PDFArgs> {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
           // Clamped as well as schema-bounded: a provider that ignores schema
           // hints still cannot hand over an unbounded string.
-          const wmText = String(args.watermark_text || 'WATERMARK').slice(0, 200);
+          const requested = String(args.watermark_text || 'WATERMARK').slice(0, 200);
           await ctx.react?.('⏳');
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.HelveticaBold);
+          // The standard fonts are WinAnsi-encoded, and `drawText` throws for a
+          // character they cannot encode (an emoji, CJK, …), which surfaced as a
+          // raw "WinAnsi cannot encode" error instead of a watermark or a
+          // localized refusal.
+          const wmText = encodableText(font, requested);
+          if (!wmText) return t(lang, 'pdf.watermark_unencodable');
           for (const page of doc.getPages()) {
             const { width, height } = page.getSize();
             const fontSize = Math.min(width, height) / 8;
@@ -378,8 +407,29 @@ export class PDFTool extends BaseTool<PDFArgs> {
     if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
     await ctx.mediaReady;
 
+    // Only the *current* message's attachment is downloaded by `mediaReady`;
+    // every provider skips the quoted one while the current message has media
+    // (`whatsapp.ts` picks `currentSource || (!hasMedia ? quotedSource : null)`,
+    // Telegram does the same, Discord downloads only `defaultDescriptor`). The
+    // documented "quote one PDF, attach another" fast path therefore never had
+    // its `ctx.quoted.mediaPath`, and the quoted PDF was silently dropped into
+    // the collection flow. Selecting the quoted descriptor forces its download
+    // and reflects the path onto `ctx.quoted`. Capture the current path first:
+    // selecting the quoted attachment swaps the context's selected path too.
+    const attachedPath = ctx.mediaPath;
+    if (!ctx.quoted?.mediaPath && ctx.quoted?.hasMedia && ctx.selectMediaAttachment) {
+      const quotedDescriptor = ctx.mediaAttachments?.find(descriptor => descriptor.origin === 'quoted');
+      if (quotedDescriptor) {
+        await ctx.selectMediaAttachment(quotedDescriptor.id).catch((error: unknown) => {
+          // A size-capped or failed quoted download degrades to the collection
+          // flow below instead of failing the whole action.
+          log.debug({ err: error, chatId: ctx.chatId }, 'Quoted PDF could not be downloaded for merge');
+        });
+      }
+    }
+
     const file1 = ctx.quoted?.mediaPath;
-    const file2 = ctx.mediaPath;
+    const file2 = attachedPath;
     const hasTwoFiles = file1 && file2 && existsSync(file1) && existsSync(file2);
 
     // Fast path: quote one PDF + attach another → instant merge

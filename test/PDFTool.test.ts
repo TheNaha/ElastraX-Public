@@ -155,4 +155,86 @@ describe('PDFTool', () => {
     expect(patterns.some(p => p.test('application/pdf'))).toBe(true);
     expect(patterns.some(p => p.test('convert this pdf'))).toBe(true);
   });
+
+  test('merge pairs the attached PDF with the quoted one', async () => {
+    // `mediaReady` only downloads the current attachment when the message also
+    // has media, so the quoted descriptor has to be selected to get its path.
+    const mergeTool = new PDFTool();
+    const quoted = {
+      messageType: 'documentMessage',
+      body: '',
+      text: '',
+      senderId: 'user-2',
+      hasMedia: true,
+      stanzaId: 'quoted-1',
+      mimeType: 'application/pdf',
+      rawMessage: {},
+    } as NonNullable<MessageContext['quoted']>;
+    const selectMediaAttachment = mock(async (attachmentId: string) => {
+      quoted.mediaPath = '/tmp/quoted.pdf';
+      return {
+        id: attachmentId,
+        index: 1,
+        origin: 'quoted' as const,
+        state: 'ready' as const,
+        mediaPath: '/tmp/quoted.pdf',
+        mimeType: 'application/pdf',
+      };
+    });
+    const ctx = createMockCtx({
+      hasMedia: true,
+      mediaPath: '/tmp/current.pdf',
+      mimeType: 'application/pdf',
+      quoted,
+      mediaAttachments: [{ id: 'quoted:1', index: 1, origin: 'quoted', state: 'pending' }],
+      selectMediaAttachment,
+    });
+    const doMerge = mock(async () => 'merged');
+    (mergeTool as unknown as { doMerge: typeof doMerge }).doMerge = doMerge;
+
+    const result = await mergeTool.execute({ action: 'merge' }, ctx);
+
+    expect(result).toBe('merged');
+    expect(selectMediaAttachment).toHaveBeenCalledTimes(1);
+    expect(doMerge).toHaveBeenCalledWith(ctx, 'en', ['/tmp/quoted.pdf', '/tmp/current.pdf']);
+  });
+
+  test('a watermark keeps the characters its font can encode', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'elastrax-pdf-wm-'));
+    const file = join(dir, 'source.pdf');
+    try {
+      const source = await PDFDocument.create();
+      source.addPage([200, 200]);
+      writeFileSync(file, await source.save());
+      const ctx = createMockCtx({ mediaPath: file, mimeType: 'application/pdf' });
+      const result = await tool.execute({ action: 'add_watermark', watermark_text: 'RAHASIA 🚫' }, ctx);
+      // The emoji is dropped instead of making pdf-lib throw "WinAnsi cannot encode".
+      expect(result).toContain('Watermark applied');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a watermark with nothing encodable is refused in the room language', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const dir = mkdtempSync(join(tmpdir(), 'elastrax-pdf-wm-'));
+    const file = join(dir, 'source.pdf');
+    try {
+      const source = await PDFDocument.create();
+      source.addPage([200, 200]);
+      writeFileSync(file, await source.save());
+      const ctx = createMockCtx({ mediaPath: file, mimeType: 'application/pdf' });
+      const result = await tool.execute({ action: 'add_watermark', watermark_text: '机密 🚫' }, ctx);
+      expect(result).toContain('no characters the PDF font can render');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
