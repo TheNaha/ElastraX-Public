@@ -1,6 +1,7 @@
 import type { AIChatMessage, AIContentPart } from '../ai/client';
 import { logger } from './logger';
 import { nowISO } from './date';
+import { clampTextEnd } from './textUtils';
 
 export interface SummaryResult {
   summary: string;
@@ -52,11 +53,10 @@ export interface ConversationSummaryRun extends SummaryResult {
 function messageText(message: AIChatMessage): string {
   if (typeof message.content === 'string') return message.content;
   const parts = message.content as AIContentPart[];
-  return parts
+  return clampTextEnd(parts
     .filter(part => part.type === 'text' && typeof part.text === 'string')
     .map(part => part.text)
-    .join(' ')
-    .slice(0, 400) || '[media]';
+    .join(' '), 400) || '[media]';
 }
 
 export function buildSummaryMessages(

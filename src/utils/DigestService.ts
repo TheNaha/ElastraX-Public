@@ -48,7 +48,7 @@ import {
 
 import { readIntegerEnv } from '../config/runtime';
 import { drainWithin, withCancellableTimeout } from './withTimeout.js';
-import { assistantMessageText } from './textUtils';
+import { assistantMessageText, clampTextEnd } from './textUtils';
 import { wantsNotifyType } from './notifyTypes';
 import { getRoomLanguage } from '../db/roomLanguage';
 
@@ -314,7 +314,7 @@ export function fetchRoomTranscript(
   // which is exactly what a "last N hours" digest is about.
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const r = rows[index]!;
-    const text = (r.content ?? '').trim().slice(0, 2_000);
+    const text = clampTextEnd((r.content ?? '').trim(), 2_000);
     if (!text) continue;
     const hh = String(r.created_at.getHours()).padStart(2, '0');
     const mm = String(r.created_at.getMinutes()).padStart(2, '0');

@@ -23,7 +23,7 @@ import { logger } from '../utils/logger';
 import { getModelRouter } from '../utils/ModelRouter';
 import { ParameterValidator } from './ParameterValidator';
 import { getErrorMessage } from '../utils/errorUtils';
-import { assistantMessageText } from '../utils/textUtils';
+import { assistantMessageText, clampTextEnd } from '../utils/textUtils';
 
 const log = logger.child({ module: 'TranslateTool' });
 
@@ -149,7 +149,7 @@ export class TranslateTool extends BaseTool<TranslateArgs> {
     // text here too: this is a read-mutability tool, so this call is outside the
     // mutation cost bucket and the only bound on one paid request.
     if (sourceText.length > TRANSLATE_MAX_CHARS) {
-      sourceText = sourceText.slice(0, TRANSLATE_MAX_CHARS);
+      sourceText = clampTextEnd(sourceText, TRANSLATE_MAX_CHARS);
     }
 
     try {
