@@ -79,7 +79,7 @@ import { randomUUID } from 'node:crypto';
 import { isUsableProviderMessageId } from './messageId';
 import { retrieveRoomKnowledge, formatRoomKnowledge } from '../utils/roomKnowledge';
 import { sanitizeRawMessage } from '../utils/rawMessage';
-import { assistantMessageText, stripPartialThinkTags } from '../utils/textUtils';
+import { assistantMessageText, clampTextEnd, stripPartialThinkTags } from '../utils/textUtils';
 import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService';
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
@@ -826,7 +826,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     const isFromBot = ctx.quoted.rawMessage?.key?.fromMe;
     const quoteSender = isFromBot ? `${BOT_NAME} (You)` : (ctx.quoted.senderId ? jidBareId(ctx.quoted.senderId) : 'unknown');
     let quoteText = ctx.quoted.text || '';
-    if (quoteText.length > 150) quoteText = quoteText.substring(0, 150) + '...';
+    if (quoteText.length > 150) quoteText = clampTextEnd(quoteText, 150) + '...';
     
     const mediaNote = ctx.quoted.hasMedia ? '<Media attached>' : '';
     const combinedQuoteText = quoteText ? `"${quoteText}"` : mediaNote;

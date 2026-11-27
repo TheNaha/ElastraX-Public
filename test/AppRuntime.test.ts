@@ -478,6 +478,35 @@ describe('AppRuntime', () => {
     await runtime.stop();
   });
 
+  test('does not report a provider up when it never advertised operational state and its start failed', async () => {
+    // `operationalProviders()` (used by every delivery lane) requires
+    // `isOperational === true`, or `undefined` plus a resolved start. `/ready`
+    // used to treat any value other than `false` as up, so an adapter that only
+    // models `status` reported up while nothing could actually be delivered.
+    const provider = createProvider('whatsapp');
+    Object.defineProperty(provider, 'isOperational', { get: () => undefined, configurable: true });
+    provider.start = mock(async () => { throw new Error('boot failed'); });
+    const messageQueue = { enqueue: mock(() => {}), stop: mock(() => {}) };
+    const runtime = new AppRuntime({
+      providers: [provider],
+      messageQueue,
+      webhookServer: {
+        registerSender: mock(() => {}),
+        start: mock(() => {}),
+        stop: mock(() => {}),
+      },
+      scheduler: {
+        registerSender: mock(() => {}),
+        start: mock(() => {}),
+        stop: mock(() => {}),
+      },
+    });
+
+    await runtime.start();
+    expect(runtime.getReadiness().checks.providers.whatsapp).toBe(false);
+    await runtime.stop();
+  });
+
   test('drops incoming messages when stopRequested is set', async () => {
     const provider = createProvider('whatsapp');
     let enqueued = false;

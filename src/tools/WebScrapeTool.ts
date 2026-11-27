@@ -4,6 +4,7 @@ import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { timeoutSignal } from '../utils/withTimeout';
 import { readResponseTextBounded } from '../utils/httpBody';
+import { clampTextEnd } from '../utils/textUtils';
 import { validateSsrfUrl } from '../providers/ssrf';
 import { redactUrl } from './DownloadTool';
 import { t } from '../utils/i18n';
@@ -93,7 +94,7 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
       
       // Cap at 25,000 chars to avoid LLM context explosion
       if (text.length > 25000) {
-        return `${text.substring(0, 25000)}\n\n${t(lang, 'web_scrape.truncated')}`;
+        return `${clampTextEnd(text, 25000)}\n\n${t(lang, 'web_scrape.truncated')}`;
       }
       return text;
     } catch (e) {

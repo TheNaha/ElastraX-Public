@@ -167,7 +167,12 @@ export async function saveMediaResponse(
   response: Response,
   options: SaveMediaStreamOptions = {},
 ): Promise<SavedMedia> {
-  if (!response.ok) throw new Error(`Media request failed with HTTP ${response.status}.`);
+  if (!response.ok) {
+    // Status-only refusal: `saveMediaStream` never sees this body, so leaving it
+    // attached to the pooled connection leaks one socket per failed download.
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Media request failed with HTTP ${response.status}.`);
+  }
   if (!response.body) throw new Error('Media response did not include a readable body.');
   const contentLengthHeader = response.headers.get('content-length');
   const contentLength = contentLengthHeader ? Number(contentLengthHeader) : null;

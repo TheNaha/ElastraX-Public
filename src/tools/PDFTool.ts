@@ -8,6 +8,7 @@ import { readFile, stat } from 'fs/promises';
 import { existsSync } from 'fs';
 import { resolveTargetMedia } from '../utils/mediaResolve';
 import { extractPdfText, PdfTextExtractionUnavailableError } from '../utils/pdfText';
+import { clampTextEnd } from '../utils/textUtils';
 
 const log = logger.child({ module: 'PDFTool' });
 
@@ -327,7 +328,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
           try {
             const text = await extractPdfText(pdfBytes);
             if (!text) return t(lang, 'pdf.no_text');
-            return text.length > 4000 ? text.slice(0, 4000) + t(lang, 'pdf.truncated') : text;
+            return text.length > 4000 ? clampTextEnd(text, 4000) + t(lang, 'pdf.truncated') : text;
           } catch (error: unknown) {
             if (error instanceof PdfTextExtractionUnavailableError) {
               return `${t(lang, 'pdf.parse_not_installed')}${t(lang, 'pdf.parse_install_hint')}`;

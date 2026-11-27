@@ -37,6 +37,23 @@ export function stripPartialThinkTags(text: string): string {
   return text.replace(THINK_TAG_PATTERN, "").replace(OPEN_THINK_TAG_PATTERN, "").trim();
 }
 
+/**
+ * Clamp `text` to at most `maxLength` UTF-16 units without splitting a surrogate
+ * pair.
+ *
+ * A plain `slice(0, n)` can end between the two halves of an astral character
+ * (most emoji, many CJK symbols), and the lone high surrogate renders as U+FFFD
+ * at the truncation point. Every user-visible truncation goes through this.
+ */
+export function clampTextEnd(text: string, maxLength: number): string {
+  if (!Number.isSafeInteger(maxLength) || maxLength <= 0) return '';
+  if (text.length <= maxLength) return text;
+  let end = maxLength;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
 /** The shapes providers use for an assistant reply, all optional. */
 export interface AssistantTextSource {
   content?: unknown;

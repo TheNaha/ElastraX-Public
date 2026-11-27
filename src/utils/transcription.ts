@@ -87,7 +87,14 @@ export async function requestTranscription(
     body,
     signal,
   });
-  if (!response.ok) throw new Error(`Transcription request failed with HTTP ${response.status}.`);
+  if (!response.ok) {
+    // The body is never read here, and the timeout signal only bounds time. An
+    // unread body stays attached to a pooled connection, so every failed
+    // transcription leaked one socket — the same leak fixed on the search,
+    // scrape and health-check paths. Cancel before throwing.
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`Transcription request failed with HTTP ${response.status}.`);
+  }
   // `response.json()` buffered the whole body first: the timeout bounds time, not
   // size, so a misconfigured or hostile endpoint could allocate without limit.
   const raw = await readResponseTextBounded(response, 1024 * 1024, 'Transcription response');

@@ -161,6 +161,16 @@ describe('resolveTargetUser', () => {
     expect(resolveTargetUser({ user: 'somehandle' }, discordCtx)).toBeNull();
     expect(resolveTargetUser({ user: '628444@s.whatsapp.net' }, discordCtx)).toBeNull();
   });
+
+  test('keeps a numeric Telegram id as-is instead of rewriting it as a WhatsApp JID', () => {
+    const telegramCtx = createMockCtx({ platform: 'telegram' });
+    const resolved = resolveTargetUser({ user: '123456789' }, telegramCtx);
+    expect(resolved).not.toBeNull();
+    expect(resolved!.jid).toBe('123456789');
+    expect(resolved!.source).toBe('telegram');
+    // A WhatsApp JID is not a Telegram identity and must not be accepted.
+    expect(resolveTargetUser({ user: '628444@s.whatsapp.net' }, telegramCtx)).toBeNull();
+  });
 });
 
 describe('resolveAllTargetUsers', () => {

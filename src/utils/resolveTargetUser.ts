@@ -1,7 +1,7 @@
 import type { MessageContext } from '../core/MessageContext';
 import { jidBareId as bareId } from './jid';
 
-export type ResolvedUserSource = 'mention' | 'quoted' | 'phone' | 'jid' | 'lid' | 'discord';
+export type ResolvedUserSource = 'mention' | 'quoted' | 'phone' | 'jid' | 'lid' | 'discord' | 'telegram';
 
 export interface ResolvedUser {
   jid: string;
@@ -24,6 +24,15 @@ function resolveExplicit(raw: string, platform: string): ResolvedUser | null {
   if (platform === 'discord') {
     if (!/^\d{5,24}$/.test(raw)) return null;
     return { jid: raw, display: raw, source: 'discord' };
+  }
+
+  // Telegram user ids are bare numeric ids, not phone numbers. Without this
+  // branch a numeric id fell through to `phoneToJid`, which produced
+  // `<id>@s.whatsapp.net` — a role grant or moderation target that matched no
+  // Telegram user (and could collide with a real WhatsApp number).
+  if (platform === 'telegram') {
+    if (!/^\d{5,24}$/.test(raw)) return null;
+    return { jid: raw, display: raw, source: 'telegram' };
   }
 
   if (raw.includes('@')) {

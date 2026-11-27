@@ -558,7 +558,12 @@ export class TelegramProvider implements BotProvider {
       const file = await abortable(bot.api.getFile(media.fileId), controller.signal);
       if (!file.file_path) return null;
       const response = await download(`https://api.telegram.org/file/bot${bot.token}/${file.file_path}`, controller.signal);
-      if (!response.ok) throw new ProviderOperationError('telegram', 'downloadMedia', `Download failed with status ${response.status}.`, undefined, 'OPERATION_FAILED');
+      if (!response.ok) {
+        // Nothing reads a failed response body, and the abort controller is not
+        // triggered on this path, so the body would hold its connection open.
+        await response.body?.cancel().catch(() => undefined);
+        throw new ProviderOperationError('telegram', 'downloadMedia', `Download failed with status ${response.status}.`, undefined, 'OPERATION_FAILED');
+      }
       const mime = media.mime ?? guessMime(media.name);
       // Stream straight to disk rather than buffering: an attachment can be up
       // to 200 MB and the quota path already enforces the cap.

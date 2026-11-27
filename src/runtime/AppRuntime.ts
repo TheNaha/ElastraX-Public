@@ -575,7 +575,13 @@ export class AppRuntime {
      */
     providerErrors: Record<string, string>;
   } {
-    const providers = Object.fromEntries(this.providers.map(provider => [provider.name, provider.isOperational !== false]));
+    // Derive the map from the same predicate every delivery lane uses. Testing
+    // `isOperational !== false` called a provider with no `isOperational` (a test
+    // double, or an adapter that only models `status`) "up" even when its
+    // `start()` had rejected, so `/ready` could claim a platform that
+    // `operationalProviders()` would never let deliver anything.
+    const operational = new Set(this.operationalProviders().map(provider => provider.name));
+    const providers = Object.fromEntries(this.providers.map(provider => [provider.name, operational.has(provider.name)]));
     const providerErrors = Object.fromEntries(
       this.providers
         .filter(provider => provider.isOperational !== true)

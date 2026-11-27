@@ -1,9 +1,27 @@
 import { describe, expect, test } from 'bun:test';
-import { assistantMessageText, stripPartialThinkTags, stripThinkTags } from '../src/utils/textUtils';
+import { assistantMessageText, clampTextEnd, stripPartialThinkTags, stripThinkTags } from '../src/utils/textUtils';
 
 // Built from parts so the literal tags below cannot be reformatted or lost.
 const OPEN = '<' + 'think>';
 const CLOSE = '<' + '/think>';
+
+describe('clampTextEnd', () => {
+  test('returns the input unchanged when it fits', () => {
+    expect(clampTextEnd('hello', 5)).toBe('hello');
+    expect(clampTextEnd('hello', 10)).toBe('hello');
+  });
+
+  test('never splits a surrogate pair', () => {
+    // '😀' is one code point but two UTF-16 units.
+    expect(clampTextEnd('ab😀cd', 3)).toBe('ab');
+    expect(clampTextEnd('ab😀cd', 4)).toBe('ab😀');
+  });
+
+  test('returns empty for a non-positive limit', () => {
+    expect(clampTextEnd('abc', 0)).toBe('');
+    expect(clampTextEnd('abc', -1)).toBe('');
+  });
+});
 
 describe('stripThinkTags', () => {
   test('removes a closed think block', () => {

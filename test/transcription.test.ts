@@ -67,6 +67,17 @@ describe('transcription helpers', () => {
     await expect(requestTranscription(ogg(), 'audio/ogg', 'en', failed as unknown as typeof fetch, { TRANSCRIBE_ENDPOINT: 'https://stt.example' })).rejects.toThrow('HTTP 503');
   });
 
+  test('cancels the body of a failed response instead of leaking its connection', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('service down')); },
+      cancel() { cancelled = true; },
+    });
+    const failed = mock(async () => new Response(body, { status: 500 }));
+    await expect(requestTranscription(ogg(), 'audio/ogg', 'en', failed as unknown as typeof fetch, { TRANSCRIBE_ENDPOINT: 'https://stt.example' })).rejects.toThrow('HTTP 500');
+    expect(cancelled).toBe(true);
+  });
+
   test('uses ffprobe for unknown declared-audio content and requires an audio stream', async () => {
     transcriptionDeps.runProcess = mock(async () => ({ stdout: Buffer.from(JSON.stringify({ streams: [{ codec_type: 'audio', codec_name: 'opus' }] })) }));
     await expect(validateAudioBuffer(Buffer.from('unknown-audio'), 'application/octet-stream')).resolves.toBe('audio/opus');

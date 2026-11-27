@@ -4,6 +4,7 @@ import {
   mediaStorageDeps,
   reconcileMediaQuota,
   saveMediaBuffer,
+  saveMediaResponse,
   saveMediaStream,
 } from '../src/utils/MediaStorage';
 import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../src/providers/media';
@@ -65,6 +66,16 @@ describe('MediaStorage', () => {
   test('accepts recognized audio magic without trusting MIME alone', () => {
     expect(isAudioMagic(Buffer.from([0x4f, 0x67, 0x67, 0x53]), 'application/octet-stream')).toBe(true);
     expect(isAudioMagic(Buffer.from('%PDF-1.7'), 'audio/ogg')).toBe(false);
+  });
+
+  test('cancels the body of a failed media response', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('nope')); },
+      cancel() { cancelled = true; },
+    });
+    await expect(saveMediaResponse(new Response(body, { status: 502 }))).rejects.toThrow('HTTP 502');
+    expect(cancelled).toBe(true);
   });
 
   test('quota reconciliation evicts the oldest files before accepting new media', async () => {

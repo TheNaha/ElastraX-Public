@@ -690,10 +690,14 @@ export class DiscordProvider implements BotProvider {
               const forwardSignal = AbortSignal.any([forwardController.signal, AbortSignal.timeout(30_000)]);
               const response = await discordProviderDeps.fetch(attachment.url, { redirect: 'error', signal: forwardSignal });
               if (!response.ok) {
+                // A failed fetch is never read; cancel it or the body keeps its
+                // pooled connection until the signal's 30 s timeout fires.
+                await response.body?.cancel().catch(() => undefined);
                 throw new ProviderOperationError('discord', 'forwardMessage', `Discord attachment fetch failed: HTTP ${response.status}`);
               }
               const declared = Number(response.headers.get('content-length'));
               if (Number.isSafeInteger(declared) && declared > HARD_MEDIA_MAX_BYTES) {
+                await response.body?.cancel().catch(() => undefined);
                 throw new ProviderOperationError('discord', 'forwardMessage', `Discord attachment exceeds ${HARD_MEDIA_MAX_BYTES} bytes.`);
               }
               const buffer = await readBoundedBody(response, HARD_MEDIA_MAX_BYTES, 'Discord attachment');
