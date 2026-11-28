@@ -28,7 +28,12 @@ function isWatermark(value: unknown, scope: string): value is SummaryWatermark {
     && typeof row.updatedAt === 'string';
 }
 
-class AppKvSummaryStore implements SummaryStore {
+/**
+ * Durable {@link SummaryStore} over `app_kv`. Exported so the compare-and-set
+ * guard in `save` can be characterised directly; production code obtains it via
+ * {@link createPersistentSummaryService}.
+ */
+export class AppKvSummaryStore implements SummaryStore {
   async load(scope: string): Promise<SummaryWatermark | null> {
     const rows = await db.select({ value: appKv.value })
       .from(appKv)
