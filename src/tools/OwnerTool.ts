@@ -208,15 +208,18 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
     if (!ctx.isGroup) {
       return t(lang, 'owner.leave_not_group');
     }
+    // Check the capability *before* announcing the departure. The goodbye used
+    // to be sent first, so on a provider without `leaveGroup` (Discord) the room
+    // was told the bot was leaving and then received "not supported": the bot
+    // stayed, having already said it was going.
+    if (!ctx.leaveGroup) {
+      return t(lang, 'owner.leave_not_supported');
+    }
 
     try {
       log.info({ chatId: ctx.chatId, requestedBy: ctx.senderId }, 'Bot leaving group');
       await ctx.reply(t(lang, 'owner.leave_goodbye'));
-      if (ctx.leaveGroup) {
-        await ctx.leaveGroup();
-      } else {
-        return t(lang, 'owner.leave_not_supported');
-      }
+      await ctx.leaveGroup();
       return '';
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'Failed to leave group');
@@ -256,16 +259,24 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
         .filter((entry) => entry.isFile() && /\.log(\.\d+)?$/.test(entry.name))
         .sort((_a: Dirent<string>, _b: Dirent<string>) => _b.name.localeCompare(_a.name));
 
+      // Size every shard, but list only the newest 25. Summing only the ones
+      // that were printed made the "total size" line understate a directory
+      // with more than 25 shards, and one unreadable shard aborted the whole
+      // listing (the catch below) instead of being skipped.
+      const sized: Array<{ name: string; size: number; mtimeMs: number }> = [];
       for (const file of logFiles) {
-        if (shards.length >= 25) {
-          const remaining = logFiles.length - 25;
-          if (remaining > 0) shards.push(t(lang, 'owner.pinout_more', { count: String(remaining) }));
-          break;
+        try {
+          const stat = await fsPromises.stat(pathJoin(logPath, file.name));
+          totalSizeMB += stat.size / 1024 / 1024;
+          sized.push({ name: file.name, size: stat.size, mtimeMs: stat.mtimeMs });
+        } catch (error) {
+          log.debug({ err: error, file: file.name }, 'Could not stat a log shard');
         }
-        const stat = await fsPromises.stat(pathJoin(logPath, file.name));
-        const sizeMB = stat.size / 1024 / 1024;
-        totalSizeMB += sizeMB;
-        const ageMs = Date.now() - stat.mtimeMs;
+      }
+
+      for (const file of sized.slice(0, 25)) {
+        const sizeMB = file.size / 1024 / 1024;
+        const ageMs = Date.now() - file.mtimeMs;
         const age = ageMs >= 86400000
           ? t(lang, 'owner.pinout_age_days', { days: String((ageMs / 86400000).toFixed(0)) })
           : t(lang, 'owner.pinout_age_hours', { hours: String(Math.round(ageMs / 3600000)) });
@@ -277,6 +288,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
           rotated: rotated ? t(lang, 'owner.pinout_rotated') : '',
         }));
       }
+      if (sized.length > 25) shards.push(t(lang, 'owner.pinout_more', { count: String(sized.length - 25) }));
     } catch (error) {
       log.warn({ err: error }, 'Could not scan log directory');
       shards.push(t(lang, 'owner.pinout_unreadable', { error: String(error).slice(0, 80) }));

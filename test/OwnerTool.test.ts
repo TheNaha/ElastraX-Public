@@ -105,12 +105,14 @@ describe('OwnerTool', () => {
     expect(result).toBe('');
   });
 
-  test('action=leave without leaveGroup returns leave_not_supported', async () => {
+  test('action=leave without leaveGroup returns leave_not_supported and stays silent', async () => {
     const ctx = createMockCtx({ isGroup: true });
     // Ensure leaveGroup is not set
     delete (ctx as any).leaveGroup;
     const result = await tool.execute({ action: 'leave' }, ctx);
     expect(result).toContain('not supported');
+    // The farewell must not be announced when the bot cannot actually leave.
+    expect(ctx.reply).not.toHaveBeenCalled();
   });
 
   test('action=system_info returns system info text', async () => {
