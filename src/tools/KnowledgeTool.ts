@@ -176,22 +176,35 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
 
     let text: string;
     if (isPdf) {
+      // Fall back to vision when there is no text layer (a scan), or when the
+      // deployment has no PDF text extractor at all. Both use the same guarded
+      // path: a failing vision call is reported with `kb.ocr_failed`, the same
+      // as an image — it used to escape to the outer catch and surface the raw
+      // provider error through `kb.error`.
+      let extractionUnavailable = false;
       try {
         text = await extractPdfText(buffer);
       } catch (error: unknown) {
         if (error instanceof PdfTextExtractionUnavailableError) {
-          // The deployment has no PDF text extractor at all. Saying so beats the
-          // generic "no text could be extracted", which reads as if the document
-          // were blank.
-          if (!ocrConfig.enabled) return t(ctx.language, 'kb.pdf_unsupported');
-          text = await viaOcr();
+          extractionUnavailable = true;
         } else {
           log.debug({ err: error }, 'PDF text extraction failed');
-          text = '';
         }
+        text = '';
       }
-      // A scan has no text layer; fall back to vision before giving up.
-      if (!text.trim() && ocrConfig.enabled) text = await viaOcr();
+      if (!text.trim() && ocrConfig.enabled) {
+        try {
+          text = await viaOcr();
+        } catch (error: unknown) {
+          log.warn({ err: error }, 'PDF transcription failed');
+          return t(ctx.language, 'kb.ocr_failed', { msg: getErrorMessage(error) });
+        }
+      } else if (!text.trim() && extractionUnavailable) {
+        // A deployment with no PDF text extractor at all: saying so beats the
+        // generic "no text could be extracted", which reads as if the document
+        // were blank.
+        return t(ctx.language, 'kb.pdf_unsupported');
+      }
     } else if (mime.startsWith('text/') || /\.(txt|md|markdown|csv|json|log)$/i.test(media.path ?? '')) {
       text = buffer.toString('utf8');
     } else if (mime.startsWith('image/')) {
