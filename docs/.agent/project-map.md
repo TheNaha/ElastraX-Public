@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `231b64c` (merge of maintenance pass 13, plus the pass-14 working tree; docs re-verified 2026-11-27)
-**Date:** 2026-11-27
+**Recorded Commit:** `fcfda9e` (maintenance pass 16; docs re-verified 2026-11-29)
+**Date:** 2026-11-29
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
@@ -123,6 +123,8 @@ ElastraX/
 - Every provider translates incoming socket/API payloads into `MessageContext`.
 - Core conversational logic never interacts with raw Baileys/Discord/Telegram objects directly.
 - Standard capabilities: `reply()`, `react()`, `sendMedia()`, `downloadMedia()`, `deleteMessage()`.
+- A quoted attachment is described to the model with a short note, not inlined; only the current message's own image is embedded. Tools that need the quoted file select its descriptor on demand (for example `pdf_tool merge`).
+- Optional capabilities are genuinely optional: `ctx.leaveGroup` exists only on WhatsApp and Telegram, so a tool that uses one must check for it before acting or announcing that it will (`OwnerTool` `/leave`).
 
 ### Canonical Room Key vs Transport Chat ID
 - `ctx.chatId`: Raw transport ID (e.g. `123456789@g.us`, Discord snowflake, Telegram chat ID) used solely for provider I/O.
@@ -138,6 +140,7 @@ ElastraX/
 - The loader validates that plugin tool actions are explicitly covered by the manifest's declared permissions before registering, and rejects a tool whose name or alias collides with an already-admitted tool.
 - Roles (`user`, `premium`, `admin`, `owner`) restrict mutating or administrative tools. A check needs the exact role; `owner` satisfies every role and `user` is implicit.
 - Tools that act on another person (`role`, `groupadmin`) resolve the target through `resolveTargetUser` (`src/utils/resolveTargetUser.ts`): mention → quoted → platform-specific explicit id (WhatsApp phone/JID/LID, Discord snowflake, Telegram numeric id). See `docs/tools.md` "Target users".
+- Every truncation that reaches the user or a model prompt uses `clampTextEnd` (`src/utils/textUtils.ts`), so a cut cannot split an emoji surrogate pair.
 
 ### Delivery Admission & Readiness
 - `AppRuntime.operationalProviders()` is the single "can deliver" predicate (`isOperational === true`, or an undefined flag plus a resolved `start()`). The outbox claim/drain, webhook enqueue, scheduled-run dispatch and the `/ready` provider map all read it.

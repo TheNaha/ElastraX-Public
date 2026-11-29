@@ -11,9 +11,9 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Web Search** | `/search` | Queries SearXNG (`SEARXNG_URL`) to fetch live search engine results. |
 | **Web Scrape** | `/scrape` | Reads and extracts the full markdown text of any URL via Jina AI. URLs are SSRF-validated (internal, loopback, and metadata targets are rejected) and the logged URL is redacted. |
 | **Memory** | `/memory`, `/mem` | Manages private, consented long-term facts (RAG). Storage needs prior consent (`consent` action); `group` scope requires the `admin` role. Stored facts are inert data and are never treated as instructions. See [Architecture §8](./architecture.md#8-storage--long-term-memory). |
-| **Knowledge** | `/kb` | Room shared document knowledge base: index, search, list, remove attached/quoted documents (or remove one entry by `document_id`; omitting the id clears the room). Indexing and removing change shared room state, so they require the `admin` role; search and list are open to any member. Images and scanned PDFs are OCR'd with a vision-capable model when `KB_OCR_ENABLED` is set (default on). |
+| **Knowledge** | `/kb` | Room shared document knowledge base: index, search, list, remove attached/quoted documents (or remove one entry by `document_id`; omitting the id clears the room). Indexing and removing change shared room state, so they require the `admin` role; search and list are open to any member. Images and scanned PDFs are OCR'd with a vision-capable model when `KB_OCR_ENABLED` is set (default on); a failed transcription of either answers the localised `kb.ocr_failed`, not a raw provider error. |
 | **Translate** | `/translate` | Translates text or quoted messages to specified languages. |
-| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: compress, merge, split, rotate, remove pages, watermark, and convert image-to-PDF. `img_to_pdf` rejects an image over 32 MiB and a run whose images total over 128 MiB, before any file is embedded. |
+| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: compress, merge, split, rotate, remove pages, watermark, and convert image-to-PDF. `merge` merges immediately when one PDF is quoted and another attached; with only one file it starts the collection flow. `add_watermark` draws with a WinAnsi standard font, so characters it cannot encode (emoji, CJK) are dropped from the label; a label with nothing encodable left is refused with a localised message instead of a raw font error. `img_to_pdf` rejects an image over 32 MiB and a run whose images total over 128 MiB, before any file is embedded. |
 | **Reminder** | `/remind` | Schedules cron-like or countdown reminders using a background task queue. |
 | **Ping** | `/ping` | Returns exact system latency, uptime, and memory usage. |
 | **Digest** | `/digest` | On-demand conversation digest for the last N hours (1-168); nightly/weekly digests also run automatically. |
@@ -59,7 +59,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Game Search** | `/searchgame`, `/findgame` | Searches trusted repack sites for PC games. Opt-in: registered only when `ENABLE_GAME_SEARCH` is set. |
 | **Software Search** | `/searchsoftware`, `/findsoftware` | Searches trusted sites for desktop software. Opt-in: registered only when `ENABLE_SOFTWARE_SEARCH` is set. |
 | **Reload Plugins** | `/reload` | Owner-only: reloads the tool registry and re-evaluates plugin files from `src/plugins/` so edited code takes effect (opt-in: requires `ENABLE_PLUGIN_RELOAD=true` and `PLUGIN_ALLOWED_PERMISSIONS` including `owner`). |
-| **Owner Admin** | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` | Owner-only: broadcast to all chats, leave a group, `system_info` (memory/uptime/room count), and `pinout` (log inventory under `LOG_ROOT`). |
+| **Owner Admin** | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` | Owner-only: broadcast to all chats, leave a group, `system_info` (memory/uptime/room count), and `pinout` (log inventory under `LOG_ROOT`). `leave` checks the platform capability first, so a platform without `leaveGroup` (Discord) answers "not supported" instead of announcing a departure. `pinout` sizes every rotated shard, lists the newest 25 and an "…and N more" line, and reports one unreadable shard instead of failing the whole listing. |
 
 ## Execution model
 
@@ -81,7 +81,7 @@ Mutating (non-`read`) tools and their overrides (`src/tools/registry.ts`, `MUTAB
 
 | Tool | Mutability | Notes |
 |---|---|---|
-| `owner_admin` | `admin` | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` — owner only; `leave`/`botleave` are group-only. |
+| `owner_admin` | `admin` | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` — owner only; `leave`/`botleave` are group-only and need a provider that implements `leaveGroup` (WhatsApp, Telegram). |
 | `config` | `admin` | `/config set`/`reset` — admin only. |
 | `language` | `local-write` | `/language <en\|id>` — an admin changes it in a group; any participant may change it in a DM. |
 | `reminder` | `local-write` | `/remind` — local state write. |
@@ -121,7 +121,7 @@ Media tools (`media_search`, `media_request`, `media_library`) declare `requires
 
 ### Per-tool parameters
 
-Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Free-text parameters that reach per-page layout or file metadata are length-bounded as well as schema-declared: `pdf_tool`'s `watermark_text` is clamped because it is laid out once per page, and the sticker pack name/author written into the WebP container are clamped too. Truncated tool output (`pdf_tool` `to_text`, `web_scrape`) is cut with `clampTextEnd`, so a cut never splits a surrogate pair. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.
+Each tool's JSON Schema parameter definition lives in its own file under `src/tools/` (the `definition` getter on `BaseTool`). Parameters are validated server-side by `validateToolArguments` regardless of what the model is told; `additionalProperties` is closed to prevent injection. Free-text parameters that reach per-page layout or file metadata are length-bounded as well as schema-declared: `pdf_tool`'s `watermark_text` is clamped because it is laid out once per page, and the sticker pack name/author written into the WebP container are clamped too. Truncated tool output (`pdf_tool` `to_text`, `web_scrape`) and the `translate` input are cut with `clampTextEnd`, so a cut never splits a surrogate pair. Inspect live definitions via `/find_tools` or the admin dashboard Tools view.
 
 ### Target users
 

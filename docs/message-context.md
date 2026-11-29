@@ -27,7 +27,7 @@
 | `mediaAttachments` | `MediaAttachmentDescriptor[]` | no | Attachment descriptors with `id`, `index`, `origin` (`current`\|`quoted`), `state` (`pending`\|`ready`\|`skipped`\|`error`), `providerId`, `filename`, `mimeType`, `sizeBytes`, `mediaPath`, `error`. |
 | `selectedAttachmentId` | `string` | no | Currently selected attachment id. |
 | `selectMediaAttachment` / `getMediaAttachment` | function | no | Attachment accessors. |
-| `quoted` | `{ messageType, body, text, senderId, hasMedia, stanzaId?, mediaPath?, mimeType?, rawMessage }` | no | Quoted/replied-to message context. |
+| `quoted` | `{ messageType, body, text, senderId, hasMedia, stanzaId?, mediaPath?, mimeType?, rawMessage }` | no | Quoted/replied-to message context. A quoted attachment is described to the model with a short note, not embedded as an image: only the current message's own image is sent inline, because inlining a quoted image would double the image cost of every reply. Tools that need the file select the quoted descriptor. |
 | `messageId` | `string` | yes | Unique provider message id. |
 | `rawMessage` | `RawProviderMessage \| null` | yes | Raw original provider metadata. Nullable: the scheduled-task path builds a synthetic context with no provider message behind it. |
 | `signal` | `AbortSignal` | no | Cancellation signal for the current turn. The agent passes it to `sendMessage`/`reply` so a shutdown or timeout aborts in-flight output. |
@@ -50,7 +50,7 @@
 | `updateGroupParticipants` | `(action, userIds) => Promise<void>` | Group admin: add/remove/promote/demote. |
 | `getGroupInviteLink` | `(chatId) => Promise<string>` | Group invite link. |
 | `setGroupSettings` | `(chatId, setting) => Promise<void>` | `announcement` \| `not_announcement`. |
-| `leaveGroup` | `() => Promise<void>` | Leave the current group. |
+| `leaveGroup` | `() => Promise<void>` | Leave the current group. Implemented by WhatsApp and Telegram only; on a platform without it the method is absent and `/leave` answers "not supported" without sending a goodbye. |
 | `checkPermissions` | `(required) => Promise<boolean>` | Check whether the sender holds a role. |
 | `resolveRoles` | `() => Promise<string[]>` | Resolve the full set of roles the sender holds (always includes `'user'`). |
 

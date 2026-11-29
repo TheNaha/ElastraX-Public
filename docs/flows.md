@@ -20,7 +20,7 @@ ElastraX supports multi-step interactive flows (for example collecting several i
 | `media_connect` | `MediaBindTool` | Link a chat room to Seerr/Jellyfin accounts. |
 | `menfess_confirm` | `MenfessTool` | Confirm an anonymous confession before relay. |
 | `pdf_img_collect` | `PDFTool` | Collect multiple images before producing a PDF. |
-| `pdf_merge_collect` | `PDFTool` | Collect multiple PDFs before merging. |
+| `pdf_merge_collect` | `PDFTool` | Collect multiple PDFs before merging. `PDFTool` reaches this flow only when it cannot merge instantly: quoting one PDF while attaching another merges both files directly, and a quoted download that fails (for example a size-capped attachment) falls back here with whatever files are available. |
 
 ## Cancellation
 
