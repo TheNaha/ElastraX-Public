@@ -33,7 +33,7 @@ bun run scripts/ciDiagnostics.ts --help
 ### Decision rules, in order
 
 1. Run not `completed` → `in_progress`.
-2. Run conclusion `skipped` → `skipped` (this is how the `Docker Publish` gate behaves on `main`, and it is **not** a failure).
+2. Run conclusion `skipped` → `skipped` (this is how the `Docker Publish` gate used to behave on `main` while it was triggered by `workflow_run`; it is **not** a failure).
 3. Run conclusion `cancelled` → `cancelled`.
 4. Job details were never fetched → `configuration_failure` only when a configuration signature is present, otherwise `unknown`. The script never invents a classification.
 5. Run finished with **zero jobs** and a failure conclusion → `configuration_failure`: the workflow was rejected before a job graph existed. Zero jobs with a `success` conclusion stays `success`.
@@ -56,6 +56,8 @@ Annotations are not fetched by the script. If you have check-run annotations, pa
 ## Current repository state
 
 This section is a point-in-time snapshot, not a permanent fact. Re-run the script rather than trusting it.
+
+Since 2026-11-29 both workflows are **manual-only** (`workflow_dispatch`; the `push`, `pull_request`, and `workflow_run` triggers are gone because the account's Actions minutes are exhausted). From here on, any run is one a person dispatched, so `no_step_scheduling_failure` and `externalEvidence` mention billing rather than a trigger nobody asked for. The snapshot below predates that change and is kept as the record of the account-side outage.
 
 As of 2026-11-15 (`bun run scripts/ciDiagnostics.ts --limit 8`):
 

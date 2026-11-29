@@ -6,6 +6,7 @@ Bun 1.3.14 TypeScript bot (WhatsApp/Baileys, Discord, Telegram) with an LLM tool
 
 - Full local gate: `bun run check` (lint -> typecheck -> test -> `drizzle-kit check`).
 - CI runs more than `check`. It also runs: gitleaks, `bun audit --audit-level=high`, the migration drift gate (`bun run db:generate` must leave `drizzle/` and `src/db/schema.ts` unchanged), `bun test test/migration.test.ts`, `bun run test:hermetic` (isolated and randomized), `bun run provider:staging`, and a Docker build plus a read-only, non-root container smoke test.
+- Both workflows (`ci.yml`, `docker-publish.yml`) are `workflow_dispatch`-only: nothing runs on push, pull request, or after CI. Start one with `gh workflow run ci.yml --ref main` / `gh workflow run docker-publish.yml --ref main`. The gates above are therefore advisory until someone dispatches them, so run `bun run check` locally before merging.
 - Single test file: `bun test --no-env-file test/PingTool.test.ts`. Always pass `--no-env-file` so the local `.env` stays out of the run.
 - Lint runs with `--max-warnings=0`, so `no-explicit-any` and `no-unused-vars` warnings fail the build. Prefix unused args with `_`. `any` is allowed under `test/`.
 - If a test passes in a normal run but fails in CI, rerun it with `bun run test:random` to catch order or mock-leak dependence.

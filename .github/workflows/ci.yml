@@ -1,12 +1,11 @@
 name: CI
 
+# Manual-only while the repository's GitHub Actions minutes are exhausted:
+# the push and pull_request triggers were removed so no run starts on its own.
+# Start one from the Actions tab ("Run workflow on main") or with:
+#   gh workflow run ci.yml --ref main
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: read

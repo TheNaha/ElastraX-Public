@@ -1,10 +1,10 @@
 name: Docker Publish
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  # Manual-only: the workflow_run trigger on CI was removed so publishing never
+  # starts on its own while the repository's GitHub Actions minutes are
+  # exhausted. Start it from the Actions tab or with:
+  #   gh workflow run docker-publish.yml --ref main
   workflow_dispatch:
     inputs:
       release_tag:
@@ -31,16 +31,9 @@ env:
 
 jobs:
   publish:
-    # A `workflow_run` job executes with this repository's token and secrets but
-    # checks out `head_sha` from the triggering run. Only runs whose head
-    # repository is this repository may be built: otherwise a pull request whose
-    # head branch is named `main` satisfies `branches: [main]` (which matches the
-    # *head* branch for `workflow_run`) and gets untrusted code built and pushed
-    # with `packages: write`.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+    # `workflow_dispatch` is now the only entry point, so every run checks out a
+    # ref an authorized actor chose (`release_tag` or the dispatched sha) and no
+    # untrusted pull-request code can reach `packages: write`.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -52,7 +45,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.release_tag || github.sha) || github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.release_tag || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
