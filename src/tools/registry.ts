@@ -664,6 +664,18 @@ function buildCoreTools(): BaseTool[] {
 }
 
 /**
+ * Anything that can answer "is this key already taken?".
+ *
+ * Accepted instead of `ReadonlySet<string>` so the caller can pass the
+ * registry's `Map`s directly; `registrationConflict` used to be handed freshly
+ * built `Set`s on every candidate, which is O(n²) over the registry (small
+ * today, pure waste).
+ */
+export interface MembershipIndex {
+  has(value: string): boolean;
+}
+
+/**
  * The key a candidate tool would capture from an already admitted one, or `null`.
  *
  * Both maps hold names *and* aliases, so a candidate must collide with neither:
@@ -674,8 +686,8 @@ function buildCoreTools(): BaseTool[] {
  */
 export function registrationConflict(
   candidate: { name: string; aliases: readonly string[] },
-  admittedNames: ReadonlySet<string>,
-  admittedAliases: ReadonlySet<string>,
+  admittedNames: MembershipIndex,
+  admittedAliases: MembershipIndex,
 ): string | null {
   const name = candidate.name.toLowerCase();
   if (admittedNames.has(name) || admittedAliases.has(name)) return name;
@@ -704,8 +716,8 @@ function applyCandidates(candidates: BaseTool[]): void {
     }
     const collision = registrationConflict(
       { name, aliases },
-      new Set(nextToolsMap.keys()),
-      new Set(nextAliasMap.keys()),
+      nextToolsMap,
+      nextAliasMap,
     );
     if (collision) {
       log.warn({ toolName: tool.name, collision }, 'Tool name or alias collision rejected');

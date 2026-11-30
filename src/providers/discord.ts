@@ -47,7 +47,7 @@ type DiscordAttachment = {
 };
 
 type DiscordEditableMessage = {
-  edit(payload: { content: string }): Promise<unknown>;
+  edit(payload: { content: string; allowedMentions?: MessageMentionOptions }): Promise<unknown>;
 };
 
 type DiscordTypingChannel = {
@@ -771,7 +771,7 @@ export class DiscordProvider implements BotProvider {
         // the edit "succeeded" the agent considered the reply already delivered.
         // Send the head as the edit and the remainder as follow-up messages.
         const head = truncateDiscordText(text);
-        await key.edit({ content: head, allowedMentions: { parse: [], users: [] } } as unknown as { content: string });
+        await key.edit({ content: head, allowedMentions: { parse: [], users: [] } });
         if (head.length < text.length) {
           const channel = msg.channel;
           if (!channel?.isTextBased() || !('send' in channel) || typeof channel.send !== 'function') {
