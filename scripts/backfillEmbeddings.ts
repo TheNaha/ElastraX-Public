@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm';
 import { createDatabase, ensureDatabaseSchema, type DatabaseHandle } from '../src/db';
 import { memories } from '../src/db/schema';
 import { resolveDatabasePath } from '../src/config/database';
@@ -11,9 +11,22 @@ export async function backfillEmbeddings(
   onProgress?: (done: number, pending: number) => void,
 ): Promise<number> {
   let done = 0;
+  /**
+   * Last row of the previous batch, in `(created_at, id)` order.
+   *
+   * Rows are selected oldest-first. Without a cursor a row the provider cannot
+   * embed (its content is blank after JS `trim()` but not after SQLite's
+   * ASCII-only `trim()`, so `embed()` returns `null`) stays unembedded and is
+   * selected again on the next iteration: one such row re-selects itself
+   * forever, and a batch of them makes the loop spin with no progress. The
+   * cursor moves past every row it has offered, so each row is attempted at
+   * most once per run and the loop always terminates.
+   */
+  let cursor: { createdAt: Date; id: string } | null = null;
+  type PendingRow = { id: string; content: string; createdAt: Date };
   while (true) {
-    const pending = handle.db
-      .select({ id: memories.id, content: memories.content })
+    const pending: PendingRow[] = handle.db
+      .select({ id: memories.id, content: memories.content, createdAt: memories.created_at })
       .from(memories)
       .where(and(
         or(
@@ -21,15 +34,34 @@ export async function backfillEmbeddings(
           isNull(memories.embeddingModel),
           ne(memories.embeddingModel, model),
         ),
-        // A blank row yields an empty vector by design, which can never be
-        // stored — selecting it made every run fail on the same row forever.
+        // A blank row yields no vector by design. SQLite's `trim()` removes
+        // ASCII spaces only, so this is a cheap pre-filter, not a guarantee;
+        // `embed()`'s `null` result below is the authoritative skip.
         sql`trim(${memories.content}) <> ''`,
+        cursor
+          ? or(
+            gt(memories.created_at, cursor.createdAt),
+            and(eq(memories.created_at, cursor.createdAt), gt(memories.id, cursor.id)),
+          )
+          : undefined,
       ))
       .orderBy(asc(memories.created_at), asc(memories.id))
       .limit(MAX_BATCH_SIZE)
       .all();
 
-    if (pending.length === 0) return done;
+    if (pending.length === 0) {
+      // Nothing was embeddable at all — more useful than a silent "Completed 0".
+      if (done === 0 && cursor !== null) {
+        throw new Error(
+          'Embedding provider produced no vectors for any pending memory; nothing was updated. '
+          + 'Fix the provider/model, or delete the offending rows.',
+        );
+      }
+      return done;
+    }
+    const last = pending[pending.length - 1]!;
+    cursor = { createdAt: last.createdAt, id: last.id };
+
     const vectors = await EmbeddingService.embed(pending.map(row => row.content));
     if (vectors.length !== pending.length) {
       throw new Error(`Embedding provider returned ${vectors.length} vectors for ${pending.length} memories`);
@@ -37,10 +69,12 @@ export async function backfillEmbeddings(
 
     handle.db.transaction(transaction => {
       for (let index = 0; index < pending.length; index++) {
-        const vector = vectors[index]!;
-        // Defensive: `embed()` already filters blank input, but a provider that
-        // returns a zero-length vector for one row must not abort the backfill.
-        if (vector.length === 0) continue;
+        const vector = vectors[index];
+        // `null` is the documented "no vector" value `embed()` returns for input
+        // that is blank after JS `trim()`. Treating it as a vector threw on
+        // `.length` and aborted the whole backfill. A zero-length vector from a
+        // provider is skipped for the same reason.
+        if (!vector || vector.length === 0) continue;
         transaction
           .update(memories)
           .set({ embedding: float32ToBytes(vector), embeddingModel: model, embeddedAt: new Date() })
