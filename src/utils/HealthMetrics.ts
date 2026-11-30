@@ -39,6 +39,20 @@ export interface TokenStats {
   total: number;
 }
 
+/**
+ * Cap on distinct model names tracked for token usage.
+ *
+ * The model name comes from the provider's response body, so a gateway that
+ * echoes a per-request string (or a stuck client sending garbage) adds a
+ * permanent map entry and three permanent Prometheus series per request. The
+ * `/health` JSON and the scrape payload grow without bound. Beyond the cap,
+ * usage is folded into {@link OTHER_MODEL_KEY} so totals stay correct while the
+ * series set stays bounded.
+ */
+export const MAX_TRACKED_MODELS = 50;
+/** Series name that receives usage from models beyond {@link MAX_TRACKED_MODELS}. */
+export const OTHER_MODEL_KEY = 'other';
+
 export interface MetricsSnapshot {
   uptime: number;
   messages: {
@@ -159,10 +173,15 @@ export class HealthMetricsCollector {
     const prompt = Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 0;
     const completion = Number.isFinite(completionTokens) && completionTokens > 0 ? completionTokens : 0;
     const total = Number.isFinite(totalTokens) && totalTokens > 0 ? totalTokens : prompt + completion;
-    if (!this.tokenStats.has(model)) {
-      this.tokenStats.set(model, { prompt: 0, completion: 0, total: 0 });
+    // Bound the series set: an unbounded map keyed on a provider-supplied string
+    // lets one misbehaving gateway add a permanent Prometheus series per request.
+    const key = !this.tokenStats.has(model) && this.tokenStats.size >= MAX_TRACKED_MODELS
+      ? OTHER_MODEL_KEY
+      : model;
+    if (!this.tokenStats.has(key)) {
+      this.tokenStats.set(key, { prompt: 0, completion: 0, total: 0 });
     }
-    const stats = this.tokenStats.get(model)!;
+    const stats = this.tokenStats.get(key)!;
     stats.prompt += prompt;
     stats.completion += completion;
     stats.total += total;

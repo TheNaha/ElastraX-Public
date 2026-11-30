@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 
-import { HealthMetricsCollector } from '../src/utils/HealthMetrics';
+import { HealthMetricsCollector, MAX_TRACKED_MODELS, OTHER_MODEL_KEY } from '../src/utils/HealthMetrics';
 import type { MetricsSnapshot } from '../src/utils/HealthMetrics';
 
 describe('HealthMetrics', () => {
@@ -99,6 +99,22 @@ describe('HealthMetrics', () => {
     expect(m.tokens['test_model'].completion).toBeGreaterThanOrEqual(20);
     expect(m.tokens['test_model'].total).toBeGreaterThanOrEqual(35);
     expect(healthMetrics.getPrometheusMetrics()).toContain('type="total"');
+  });
+
+  test('recordTokenUsage caps the number of tracked model series', () => {
+    const capped = new HealthMetricsCollector();
+    const overflow = 10;
+    for (let index = 0; index < MAX_TRACKED_MODELS + overflow; index++) {
+      // One provider-supplied name per request, the pathological case.
+      capped.recordTokenUsage(`model-${index}`, 1, 1, 2);
+    }
+    const m = capped.getMetrics();
+    expect(Object.keys(m.tokens)).toHaveLength(MAX_TRACKED_MODELS + 1);
+    // The overflow is folded, not dropped: totals still add up.
+    expect(m.tokens[OTHER_MODEL_KEY]?.total).toBe(overflow * 2);
+    expect(m.tokens['model-0']?.total).toBe(2);
+    const text = capped.getPrometheusMetrics();
+    expect(text).toContain(`elastrax_tokens_total{model="${OTHER_MODEL_KEY}",type="total"} ${overflow * 2}`);
   });
 
   test('recordMessageDuration tracks message processing latency', () => {
