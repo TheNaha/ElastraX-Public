@@ -50,8 +50,13 @@ export interface TokenStats {
  * series set stays bounded.
  */
 export const MAX_TRACKED_MODELS = 50;
-/** Series name that receives usage from models beyond {@link MAX_TRACKED_MODELS}. */
-export const OTHER_MODEL_KEY = 'other';
+/**
+ * Series name that receives usage from models beyond {@link MAX_TRACKED_MODELS}.
+ *
+ * Deliberately not a name a provider is likely to return, so the overflow
+ * bucket cannot be confused with a real model.
+ */
+export const OTHER_MODEL_KEY = '__other__';
 
 export interface MetricsSnapshot {
   uptime: number;
