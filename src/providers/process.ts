@@ -146,6 +146,10 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
     let child: ChildProcessWithoutNullStreams;
     let stdout = Buffer.alloc(0);
     let stderr = Buffer.alloc(0);
+    // Declared (and initialized) before `cleanup` needs it: `cleanup` closes over
+    // it, and a `const` declared further down left a temporal-dead-zone trap for
+    // any future path that settles before the timer is created.
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined = undefined;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let watchTimer: ReturnType<typeof setInterval> | undefined;
     let watchingDirectory = false;
@@ -218,7 +222,7 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
       options.signal.addEventListener('abort', externalAbortListener, { once: true });
       if (options.signal.aborted) externalAbortListener();
     }
-    const timeoutTimer = setTimeout(() => {
+    timeoutTimer = setTimeout(() => {
       abortKind = 'timeout';
       controller.abort(new ProcessExecutionError('PROCESS_TIMEOUT', `Process timed out after ${timeoutMs}ms.`));
     }, timeoutMs);
