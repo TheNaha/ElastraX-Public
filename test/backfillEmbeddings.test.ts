@@ -1,5 +1,6 @@
 import { describe, test, expect, afterEach } from 'bun:test';
-import { inArray } from 'drizzle-orm';import { db } from '../src/db';
+import { inArray } from 'drizzle-orm';
+import { db } from '../src/db';
 import { memories } from '../src/db/schema';
 import { EmbeddingService } from '../src/utils/EmbeddingService';
 import { backfillEmbeddings } from '../scripts/backfillEmbeddings';
@@ -12,6 +13,11 @@ import type { DatabaseHandle } from '../src/db';
  * filter does not make (SQLite's `trim()` strips ASCII spaces only), so a
  * non-breaking-space row reaches the loop with a `null` vector. The script used
  * to read `.length` off it and abort the whole backfill.
+ *
+ * The backfill is not owner-scoped: it walks every pending memory in the worker
+ * database. These tests only assert on the rows they insert; pending rows left
+ * by another file are offered to the stubbed embedder too, which is harmless in
+ * a temp database.
  */
 describe('backfillEmbeddings', () => {
   const handle = { db } as unknown as DatabaseHandle;
@@ -70,12 +76,29 @@ describe('backfillEmbeddings', () => {
     expect(blank?.embedding).toBeNull();
   });
 
-  test('stops with an error when a batch makes no progress instead of looping forever', async () => {
+  test('fails the run when real text still yields no vector', async () => {
     const owner = nextOwner();
-    await insertMemory(owner, `${owner}-blank`, '\u00A0');
+    await insertMemory(owner, `${owner}-text`, 'a real fact');
     EmbeddingService.embed = async (texts: string[]) => texts.map(() => null);
 
     await expect(backfillEmbeddings(handle, 'test-model')).rejects.toThrow(/produced no vectors/i);
   });
 
+  test('reports zero, not a failure, when only permanently-unembeddable rows remain', async () => {
+    const owner = nextOwner();
+    await insertMemory(owner, `${owner}-blank`, '\u00A0');
+
+    // Settle any rows another test file left pending, leaving only our blank
+    // row, so this assertion is not order-dependent.
+    EmbeddingService.embed = async (texts: string[]) =>
+      texts.map(text => (text.trim() === '' ? null : new Float32Array([0.1])));
+    await backfillEmbeddings(handle, 'settle-model');
+
+    // A resume run over a database whose last pending rows are blank after
+    // `String.trim()` must finish normally: `db:embed` used to exit 0 here and
+    // must keep doing so.
+    EmbeddingService.embed = async (texts: string[]) => texts.map(() => null);
+    const done = await backfillEmbeddings(handle, 'blank-model');
+    expect(done).toBe(0);
+  });
 });

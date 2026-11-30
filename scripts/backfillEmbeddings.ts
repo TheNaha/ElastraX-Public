@@ -23,6 +23,8 @@ export async function backfillEmbeddings(
    * most once per run and the loop always terminates.
    */
   let cursor: { createdAt: Date; id: string } | null = null;
+  /** True once a batch offered text that is non-blank after JS `trim()`. */
+  let offeredEmbeddableText = false;
   type PendingRow = { id: string; content: string; createdAt: Date };
   while (true) {
     const pending: PendingRow[] = handle.db
@@ -50,11 +52,14 @@ export async function backfillEmbeddings(
       .all();
 
     if (pending.length === 0) {
-      // Nothing was embeddable at all — more useful than a silent "Completed 0".
-      if (done === 0 && cursor !== null) {
+      // On a database whose only remaining pending rows are blank after JS
+      // `trim()` (permanently unembeddable), this is the normal end of a resume
+      // run: report zero rather than failing. Only real text that still produced
+      // no vector names a provider fault worth failing on.
+      if (done === 0 && offeredEmbeddableText) {
         throw new Error(
           'Embedding provider produced no vectors for any pending memory; nothing was updated. '
-          + 'Fix the provider/model, or delete the offending rows.',
+          + 'Fix the provider/model.',
         );
       }
       return done;
@@ -62,7 +67,9 @@ export async function backfillEmbeddings(
     const last = pending[pending.length - 1]!;
     cursor = { createdAt: last.createdAt, id: last.id };
 
-    const vectors = await EmbeddingService.embed(pending.map(row => row.content));
+    const contents = pending.map(row => row.content);
+    if (contents.some(text => text.trim().length > 0)) offeredEmbeddableText = true;
+    const vectors = await EmbeddingService.embed(contents);
     if (vectors.length !== pending.length) {
       throw new Error(`Embedding provider returned ${vectors.length} vectors for ${pending.length} memories`);
     }
