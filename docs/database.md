@@ -78,7 +78,7 @@ Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 10000000
 | `bun run db:restore` | `scripts/dbBackup.ts restore` | Restore from a backup (validates integrity/foreign keys/schema version). |
 | `bun run db:room-keys` | `scripts/dbRoomKeys.ts` | Read-only report of canonical room-key coverage and conflicts. |
 | `bun run db:room-keys:record` | `scripts/dbRoomKeys.ts --record-conflicts` | Record conflict audit rows. |
-| `bun run db:embed` | `scripts/backfillEmbeddings.ts` | Re-embed stored memories after changing the embedding model. |
+| `bun run db:embed` | `scripts/backfillEmbeddings.ts` | Re-embed stored memories after changing the embedding model. A `(created_at, id)` cursor makes each row offered once per run; blank or unembeddable rows stay pending, and the run fails only when real text produced no vectors at all. |
 | `bun run db:retention` | `scripts/runRetention.ts` | Dry-run retention (default). Add `-- --apply` to delete. Refuses a path with no database file or one missing the retention tables, so a mistyped `ELASTRAX_DB_PATH` cannot create or target the wrong database. |
 
 ## Verification

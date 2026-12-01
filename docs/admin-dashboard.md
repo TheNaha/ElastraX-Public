@@ -2,6 +2,8 @@
 
 The admin dashboard (`/admin`) is a read-mostly operator dashboard served on the same Bun HTTP listener as the webhook intake. It is disabled entirely (every path answers `404`) unless `METRICS_AUTH_TOKEN` is set to at least 24 bytes. It reuses the same token that gates `/metrics`; there are no user accounts to manage.
 
+The implementation is three modules: `src/admin/auth.ts` (token exchange, HMAC session cookie, CSRF, login throttle), `src/admin/routes.ts` (pages and the `/admin/api/*` read/action dispatch) and `src/admin/data.ts` (the read-only collectors behind each view).
+
 ## Enabling the dashboard
 
 ```env
@@ -44,7 +46,7 @@ All other paths return `404`. The admin handler shares the webhook port; reverse
 
 The `/admin/api/*` views are read-only operator surfaces:
 
-- **Overview**: process version, release tag, provider statuses, readiness.
+- **Overview**: process version, release tag, provider statuses, readiness, and per-model token spend. Usage from models beyond the 50-name tracking cap (`MAX_TRACKED_MODELS`) appears under `__other__`, the same bucket `/metrics` exports.
 - **Tools**: registered tool list, permissions, mutability, plugin load reports.
 - **Rooms**: room keys, platform, language, config.
 - **Delivery**: inbox/outbox row states, retry counts, dead-lettered rows.

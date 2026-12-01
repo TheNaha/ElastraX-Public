@@ -118,6 +118,15 @@ full `.env` file.
 
 ## Release checks
 
+Both workflows are manual-only (`workflow_dispatch`; the `push`, `pull_request`
+and `workflow_run` triggers are gone because the account's Actions minutes are
+exhausted). Nothing runs on a merge, so start the gate yourself before releasing:
+
+```bash
+bun run check                                  # local floor: lint, typecheck, tests, db:check
+gh workflow run ci.yml --ref main              # full CI, including the image smoke
+```
+
 A release is publishable only after CI passes all gates:
 
 1. frozen dependency installation (`bun install --frozen-lockfile`);
@@ -129,4 +138,10 @@ A release is publishable only after CI passes all gates:
 7. Compose validation;
 8. pinned Docker build and non-root/read-only webhook smoke.
 
-The publish workflow builds `linux/amd64` and `linux/arm64`, pushes only from a successful `main` CI run or an explicitly approved manual dispatch, and attaches provenance and an SBOM. It does not deploy. For a release, tag the verified commit, then dispatch the workflow with `release_tag` and `publish_latest`.
+The publish workflow runs only on an explicit manual dispatch (`gh workflow run
+docker-publish.yml --ref main`). It has no automatic trigger and does not re-run
+the CI gates itself, so dispatch CI first and publish the commit it verified. It
+builds `linux/amd64` and `linux/arm64`, checks out the `release_tag` input or the
+dispatched commit, and attaches provenance and an SBOM. It does not deploy. For a
+release, tag the verified commit, then dispatch the workflow with `release_tag`
+and `publish_latest`.

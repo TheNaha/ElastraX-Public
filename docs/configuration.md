@@ -9,7 +9,7 @@ Configuration is resolved from `process.env` at startup by `src/config/env.ts` (
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
 | `ELASTRAX_DB_PATH` | string | `./data/bot.db` | no | SQLite database path. `':memory:'` disables persistence. |
-| `BOT_OWNER_JID` | string | *(none)* | yes (WhatsApp) | Full WhatsApp JID of the bot owner. Grants implicit `owner` permission everywhere. |
+| `BOT_OWNER_JID` | string | *(none)* | no (operationally required for WhatsApp) | Full WhatsApp JID of the bot owner. Grants implicit `owner` permission everywhere. `validateEnv` does **not** require it: without it the bot starts, the WhatsApp provider seeds no owner, and every owner-only tool is unreachable with nothing logged (`WhatsAppProvider.seedOwner` returns before its log line). |
 | `BOT_OWNER_DISCORD_ID` | string | `BOT_OWNER_JID` if set | no | Discord-specific owner ID, because a Discord id can never match `BOT_OWNER_JID`. |
 | `BOT_OWNER_TELEGRAM_ID` | string | `BOT_OWNER_JID` if set | no | Telegram-specific owner ID, because a Telegram user id is numeric and can never match `BOT_OWNER_JID`. |
 
@@ -90,7 +90,7 @@ Reply language has no environment variable. It is per-room state (`chat_rooms.la
 
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
-| `DISCORD_BOT_TOKEN` | string | `dummy_token_here` | no | Discord bot token. Leave blank or dummy to disable Discord. |
+| `DISCORD_BOT_TOKEN` | string | *(none)* | no | Discord bot token. Unset, empty, or the `.env.example` placeholder `dummy_token_here` disables Discord (`src/providers/discord.ts` treats that literal as "not configured"). |
 | `TELEGRAM_BOT_TOKEN` | string | *(unset)* | no | Optional Telegram provider via grammY. Without it, reports `not_configured`; boot continues. |
 | `BOT_OWNER_TELEGRAM_ID` | string | *(unset)* | no | Required with Telegram for owner-only tools. |
 | `BOT_OWNER_DISCORD_ID` | string | *(unset)* | no | Required with Discord for owner-only tools. |

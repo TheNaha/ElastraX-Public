@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `fcfda9e` (maintenance pass 16; docs re-verified 2026-11-29)
-**Date:** 2026-11-29
+**Recorded Commit:** `6ca9441` (maintenance pass 17; docs re-verified 2026-12-01)
+**Date:** 2026-12-01
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
@@ -45,10 +45,11 @@ ElastraX/
 │   │   └── toolProgress.ts      # Live [i/N] tool status message
 │   ├── ai/
 │   │   ├── client.ts            # OpenAI-compatible chat client (+ streaming)
+│   │   ├── endpoint.ts          # The one base-URL → /chat/completions normaliser
 │   │   ├── streaming.ts         # Throttled edit-based streaming
 │   │   ├── sse.ts               # SSE parser
 │   │   ├── turnBudget.ts        # Per-turn tool-call/result budgets
-│   │   ├── errors.ts            # AIProtocolError
+│   │   ├── errors.ts            # AIProtocolError / AIHttpError
 │   │   ├── summaryStore.ts      # Rolling conversation summaries
 │   │   └── types.ts             # AI message/tool types
 │   ├── providers/
@@ -103,6 +104,7 @@ ElastraX/
 │   │   └── data.ts              # Read-only data collectors for the dashboard
 │   ├── types/                   # Shared type declarations
 │   └── utils/                   # Shared infrastructure and services (see each file's header)
+│                                #   ModelRouter.ts — provider table, tier failover, circuit opening
 │                                #   toolAccess.ts — shared tool guards (binding lookup, permission check)
 │                                #   i18n.ts — en/id translation table and t()
 │                                #   netAddress.ts — loopback/private/CGNAT host classification for endpoint validation

@@ -19,7 +19,7 @@
 - [CI Diagnostics](./ci-diagnostics.md) — distinguish repository failures from account-side Actions scheduling failures.
 - [Provider Staging Matrix](./provider-staging-matrix.md) — credential-free harness coverage and manual real-provider acceptance cells.
 - [Canary Runbook](./canary-runbook.md) — digest-pinned single-instance deployment, verification, and rollback.
-- [Open PR Triage](./open-pr-triage.md) — read-only inventory of duplicate, superseded, obsolete, and security-sensitive proposals.
+- [Open PR Triage](./open-pr-triage.md) — dated 2026-09-25 snapshot (all 23 proposals closed as superseded); kept as a record, not a live inventory.
 - [Room Identity Migration](./room-identity-migration.md) — canonical room keys, backfill, dual reads/writes, and rollback rules.
 
 ## Doc layout

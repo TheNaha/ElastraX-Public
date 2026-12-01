@@ -161,7 +161,7 @@ Set `METRICS_AUTH_TOKEN` to enable `/metrics`. Without it the route is hidden wi
 | `elastrax_llm_requests_total` | counter | — | LLM requests issued. |
 | `elastrax_llm_failures_total` | counter | — | Failed LLM requests. |
 | `elastrax_llm_latency_ms` | gauge | `quantile` | LLM latency. |
-| `elastrax_tokens_total` | counter | `model`, `type` (`prompt`, `completion`, `total`) | Token usage. |
+| `elastrax_tokens_total` | counter | `model`, `type` (`prompt`, `completion`, `total`) | Token usage. At most 50 model names are tracked (`MAX_TRACKED_MODELS`); usage from any further model is summed into the `model="__other__"` series, so totals stay correct while the series set stays bounded. The model name comes from the provider's response body, so without the cap one gateway echoing a per-request string would add a permanent series per request. |
 | `elastrax_provider_requests_total` | counter | `provider`, `status` (`success`, `failure`) | AI-provider (LLM) request outcomes, broken down by configured provider name. |
 | `elastrax_tool_invocations_total` | counter | `tool` | Tool invocations. |
 | `elastrax_tool_errors_total` | counter | `tool` | Tool failures. |

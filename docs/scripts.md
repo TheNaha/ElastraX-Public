@@ -15,7 +15,7 @@ All scripts run with Bun. Most are invoked via `package.json` scripts; some are 
 | `bun run db:restore` | `scripts/dbBackup.ts restore` | Restore from a backup (validates integrity/foreign keys/schema version). |
 | `bun run db:room-keys` | `scripts/dbRoomKeys.ts` | Read-only report of canonical room-key coverage and conflicts. |
 | `bun run db:room-keys:record` | `scripts/dbRoomKeys.ts --record-conflicts` | Record conflict audit rows. The whole batch is written in one immediate transaction (an interrupt cannot leave a partial audit that looks complete), and the printed connection mode says whether any rows were written. |
-| `bun run db:embed` | `scripts/backfillEmbeddings.ts` | Re-embed stored memories after changing the embedding model. Skips blank content and rows whose embedding comes back empty, so one bad row cannot fail every run. |
+| `bun run db:embed` | `scripts/backfillEmbeddings.ts` | Re-embed stored memories after changing the embedding model. Rows are walked oldest-first with a `(created_at, id)` cursor, so each pending row is offered at most once per run and the loop always terminates. A row whose text is blank (per JS `trim`, not SQLite's ASCII-only `trim`) and a row the provider returns `null`/an empty vector for are skipped and left pending. The run fails (non-zero exit, `Embedding provider produced no vectors for any pending memory`) only when it offered real text and updated nothing, i.e. a provider or model fault; a resume whose remaining rows are all blank exits 0 having embedded nothing. |
 | `bun run db:retention` | `scripts/runRetention.ts` | Dry-run retention (default). Add `-- --apply` to delete. Refuses a missing database file or one without the retention tables. |
 
 ## Verification and diagnostics
@@ -26,7 +26,8 @@ All scripts run with Bun. Most are invoked via `package.json` scripts; some are 
 | `bun run lint` / `lint:fix` | eslint | Lint with `--max-warnings=0`. |
 | `bun run typecheck` | tsc | Type check only. |
 | `bun run test` | bun test | Full suite (use `--no-env-file`). |
-| `bun run test:isolated` / `test:random` / `test:hermetic` | bun test | Isolated/randomized/hermetic runs. |
+| `bun run test:isolated` | bun test | `--isolate`: each test file runs in its own process. |
+| `bun run test:random` / `test:hermetic` | bun test | `--isolate --randomize`; the two scripts are currently the same invocation. `test:hermetic` is what CI runs. |
 | `bun run test:webhooks` | bun test | Webhook + health subset. |
 | `bun run test:coverage` | bun test | Coverage report. |
 | `bun run ci:diagnose` | `scripts/ciDiagnostics.ts` | Read-only GitHub Actions triage (classifies runs). |

@@ -151,7 +151,9 @@ bun run db:restore
 
 ## CI and releases
 
-CI performs frozen installation, secret scanning, the dependency advisory gate (`bun audit --audit-level=high`), fatal migration-drift detection, migration smoke, lint, typecheck, the hermetic test run, the credential-free provider staging harness, Compose validation, a pinned Docker build, and a non-root/read-only webhook smoke. The image publish workflow supports `linux/amd64` and `linux/arm64` and attaches an SBOM and provenance. It publishes artifacts only and does not deploy.
+Both workflows are `workflow_dispatch`-only, because the account's Actions minutes are exhausted: nothing runs on a push, pull request, or after CI. Start them yourself with `gh workflow run ci.yml --ref main` and `gh workflow run docker-publish.yml --ref main`; until someone does, the gates are advisory, so run `bun run check` locally before merging.
+
+CI performs frozen installation, secret scanning, the dependency advisory gate (`bun audit --audit-level=high`), fatal migration-drift detection, migration smoke, lint, typecheck, the hermetic test run, the credential-free provider staging harness, Compose validation, a pinned Docker build, and a non-root/read-only webhook smoke. The image publish workflow is dispatched separately, supports `linux/amd64` and `linux/arm64`, and attaches an SBOM and provenance. It publishes artifacts only and does not deploy.
 
 ## Configuration
 

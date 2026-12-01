@@ -47,6 +47,8 @@ Keep `.env` outside source control and out of Docker build context.
 
 Start the bot and scan the QR code with `BOT_OWNER_JID`. The Baileys authentication state is stored in the SQLite database (`src/utils/useDBAuthState.ts`), so the writable data volume holds it; back up that volume before moving hosts. To migrate from a legacy file-based auth directory, set `WA_AUTH_IMPORT_DIR` once on the first start with no stored credentials.
 
+`BOT_OWNER_JID` is not checked by startup validation: without it the bot starts normally but seeds no owner, so owner-only tools (`/owner`, `/broadcast`, `/pinout`, `/reload`) and owner-gated actions such as granting the `owner` role are unreachable, and nothing is logged about it. Set it before the first start.
+
 ### Discord
 
 Set a bot token before startup:
@@ -121,7 +123,7 @@ The suite is hermetic: `test/setup.ts` is preloaded via `bunfig.toml`.
 - `libsignal` and `whatsapp-rust-bridge` are mocked globally.
 - Modules expose `*Deps` objects (for example `downloadToolDeps.spawn`) as seams. Patch and restore those in `afterEach`; avoid `mock.module`, which leaks across files.
 - To get a fresh module instance, import with a cache-busting query: `import('../src/db/index.ts?case=...')`.
-- Isolated/randomized runs: `bun run test:isolated`, `bun run test:random`, `bun run test:hermetic`. A test that passes normally but fails in CI should be rerun with `bun run test:random`.
+- Isolated/randomized runs: `test:isolated` is `--isolate`; `test:random` and `test:hermetic` are both `--isolate --randomize` (they are currently the same invocation). A test that passes normally but fails in CI should be rerun with `bun run test:random`.
 
 ## Docker deployment
 
