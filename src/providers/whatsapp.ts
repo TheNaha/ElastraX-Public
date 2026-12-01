@@ -2,6 +2,7 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   type WAMessage,
   proto,
 } from '@whiskeysockets/baileys';
@@ -120,9 +121,44 @@ function isNonConversationalJid(jid: string | null | undefined): boolean {
   return jid.endsWith('@broadcast') || jid.endsWith('@newsletter');
 }
 
+/**
+ * Pick the WA Web build to present to the server.
+ *
+ * `fetchLatestBaileysVersion` scrapes the *Baileys* default out of GitHub and
+ * answers `isLatest: true` whenever that scrape parses — it says nothing about
+ * what WhatsApp will accept. Once Meta's minimum build passes that pinned value,
+ * the server rejects the handshake with `CB:failure` reason 405 and closes the
+ * socket, so the provider retried a permanently refused handshake every five
+ * minutes (2026-12-01: 107 attempts over ~9 h, while WA served
+ * 2.3000.1056665813 and the scrape reported 2.3000.1043857760).
+ *
+ * `fetchLatestWaWebVersion` reads the live client revision out of
+ * web.whatsapp.com/sw.js, so it tracks the server. It never throws: a failure
+ * answers `{ isLatest: false }`, which is the signal to fall back to the scrape.
+ */
+export function isUsableWaVersion(web: { version: number[]; isLatest: boolean }): boolean {
+  return (
+    web.isLatest && Array.isArray(web.version) && web.version.length === 3
+    && web.version.every(part => Number.isInteger(part) && part > 0)
+  );
+}
+
+const resolveLatestWaVersion = async () => {
+  const web = await fetchLatestWaWebVersion();
+  if (isUsableWaVersion(web)) {
+    logger.info(`[WhatsApp] WA Web version from web.whatsapp.com: v${web.version.join('.')}`);
+    return web;
+  }
+  logger.warn(
+    { err: (web as { error?: unknown }).error },
+    '[WhatsApp] Could not read the live WA Web version; falling back to the Baileys default',
+  );
+  return fetchLatestBaileysVersion();
+};
+
 export const whatsAppProviderDeps = {
   useAuthState: useDBAuthState,
-  fetchLatestVersion: fetchLatestBaileysVersion,
+  fetchLatestVersion: resolveLatestWaVersion,
   createSocket: (options: Parameters<typeof makeWASocket>[0]) => makeWASocket(options),
   renderQr: (qr: string) => qrcode.generate(qr, { small: true }),
   lookupStoredMessage: async (messageId: string, remoteJid?: string | null): Promise<string | null> => {
@@ -426,6 +462,20 @@ export class WhatsAppProvider implements BotProvider {
           const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
           const shouldReconnect = statusCode !== DisconnectReason.loggedOut && this.desiredRunning && generation === this.generation;
           logger.warn({ err: lastDisconnect?.error, shouldReconnect }, '[WhatsApp] Connection closed');
+          // 405 is the server refusing this client outright during the handshake
+          // (`CB:failure` reason 405, with the edge PoP in `data.location`), not a
+          // dropped socket: retrying cannot fix it. Stale WA Web version or a
+          // revoked session are the causes, and the backoff below will repeat the
+          // same refusal at the 5-minute cap for hours, so say what to do.
+          if (statusCode === 405) {
+            logger.error(
+              { attempt: this.reconnectAttempts },
+              '[WhatsApp] Handshake refused (405): WhatsApp will not accept this client. '
+              + 'Usually a stale WA Web version (check the "WA Web version" line at connect) '
+              + 'or a session revoked from the phone\'s linked devices, which needs re-pairing: '
+              + 'delete the wa_auth_state "creds" row and scan the QR again.',
+            );
+          }
           this.sock = null;
           this.botLid = null;
           this.providerError = lastDisconnect?.error instanceof Error ? lastDisconnect.error : null;
