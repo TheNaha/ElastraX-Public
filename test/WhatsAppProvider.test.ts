@@ -7,7 +7,7 @@ import { AuthService as RoleService } from '../src/utils/AuthService';
 const mockIdentityUpsert = mock(async () => {});
 const mockSetRole = mock(async () => {});
 
-import { WhatsAppProvider, whatsAppProviderDeps } from '../src/providers/whatsapp';
+import { WhatsAppProvider, whatsAppProviderDeps, isUsableWaVersion } from '../src/providers/whatsapp';
 import { HARD_MEDIA_MAX_BYTES } from '../src/providers/media';
 
 type FakeWhatsAppListener = (payload: unknown) => unknown;
@@ -526,5 +526,24 @@ describe('WhatsAppProvider', () => {
     const quoted = ctx.mediaAttachments?.find(attachment => attachment.origin === 'quoted');
     expect(quoted?.state).toBe('skipped');
     expect(quoted?.error).toContain('exceeds');
+  });
+
+  // A client whose WA Web build is below Meta's floor is answered `CB:failure`
+  // reason 405 on every handshake and reconnects forever, so the version the
+  // socket presents has to come from WhatsApp, not from Baileys' GitHub default.
+  describe('WA Web version selection', () => {
+    test('accepts a live three-part revision from web.whatsapp.com', () => {
+      expect(isUsableWaVersion({ version: [2, 3000, 1056665813], isLatest: true })).toBe(true);
+    });
+
+    test('rejects the stale fallback so the caller keeps looking', () => {
+      expect(isUsableWaVersion({ version: [2, 3000, 1043857760], isLatest: false })).toBe(false);
+    });
+
+    test('rejects a malformed revision instead of handing it to the socket', () => {
+      expect(isUsableWaVersion({ version: [2, 3000], isLatest: true })).toBe(false);
+      expect(isUsableWaVersion({ version: [2, 3000, 0], isLatest: true })).toBe(false);
+      expect(isUsableWaVersion({ version: [2, 3000, Number.NaN], isLatest: true })).toBe(false);
+    });
   });
 });
