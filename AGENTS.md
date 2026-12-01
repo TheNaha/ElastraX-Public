@@ -31,6 +31,7 @@ Bun 1.3.14 TypeScript bot (WhatsApp/Baileys, Discord, Telegram) with an LLM tool
 - `package.json` `overrides` are security pins. When `bun audit` reports something, bump them to the fixed versions. Audit must stay clean.
 - TypeScript is pinned exactly because typescript-eslint 8.x caps its peer range below 6.1. Don't upgrade to TS 7 until typescript-eslint supports it.
 - Baileys is pinned to `7.0.0-rc14`. It nests its own pino@9 alongside the root pino@10; that is expected.
+- The WA Web build the socket presents must come from `fetchLatestWaWebVersion` (reads `web.whatsapp.com/sw.js`). `fetchLatestBaileysVersion` scrapes Baileys' GitHub default and answers `isLatest: true` no matter how far behind it is; presenting a build below Meta's floor gets every handshake refused with `CB:failure` reason `405`, which the reconnect loop then repeats forever because the session is still valid.
 - The Dockerfile and CI install with `--frozen-lockfile`. Commit `bun.lock` after any dependency change. Never commit `package-lock.json`.
 - If `bun install` fails with `PermissionDenied: failed copying files from cache`, delete `~/.bun/install/cache` and reinstall.
 
