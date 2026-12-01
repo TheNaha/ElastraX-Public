@@ -57,3 +57,36 @@ describe('readResponseTextBounded', () => {
     await expect(readResponseTextBounded(new Response('x'), 0)).rejects.toThrow(/positive integer/);
   });
 });
+
+describe('readResponseTextBounded truncation', () => {
+  test('returns the prefix instead of throwing when truncate is set', async () => {
+    const response = new Response(streamOf('a'.repeat(64), 'b'.repeat(64)));
+    const text = await readResponseTextBounded(response, 100, 'Page', { truncate: true });
+    expect(text).toHaveLength(100);
+    expect(text.startsWith('a')).toBe(true);
+  });
+
+  test('does not read the whole body when truncating', async () => {
+    // The stream errors if pulled past the limit, proving the read stopped.
+    let produced = 0;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        produced += 1;
+        if (produced > 10) {
+          controller.error(new Error('read too far'));
+          return;
+        }
+        controller.enqueue(encoder.encode('x'.repeat(64)));
+      },
+    });
+    const text = await readResponseTextBounded(new Response(stream), 100, 'Page', { truncate: true });
+    expect(text).toHaveLength(100);
+    expect(produced).toBeLessThanOrEqual(3);
+  });
+
+  test('still throws when truncate is not set', async () => {
+    const response = new Response(streamOf('a'.repeat(64), 'b'.repeat(64)));
+    await expect(readResponseTextBounded(response, 100)).rejects.toThrow(/exceeds 100 bytes/);
+  });
+});

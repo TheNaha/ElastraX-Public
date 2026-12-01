@@ -90,7 +90,10 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
       }
       // Bounded read: response.text() buffers the whole body before the 25k
       // character cap below can run, so a huge page was fully allocated first.
-      const text = await readResponseTextBounded(response, 4 * 1024 * 1024, 'Scraped page');
+      // Truncate rather than throw: a page larger than the cap used to be read
+      // whole and cut to 25k characters, so erroring would replace a usable
+      // (truncated) answer with nothing.
+      const text = await readResponseTextBounded(response, 4 * 1024 * 1024, 'Scraped page', { truncate: true });
       
       // Cap at 25,000 chars to avoid LLM context explosion
       if (text.length > 25000) {

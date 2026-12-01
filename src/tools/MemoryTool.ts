@@ -28,6 +28,9 @@ const CONSENT_FALLBACK_MAX = 5_000;
 const consentFallback = new Set<string>();
 
 function rememberConsentFallback(key: string): void {
+  // Re-consent must refresh insertion order, or a still-active sender can be
+  // the first entry evicted at the cap.
+  consentFallback.delete(key);
   consentFallback.add(key);
   while (consentFallback.size > CONSENT_FALLBACK_MAX) {
     const oldest = consentFallback.values().next();

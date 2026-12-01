@@ -39,10 +39,22 @@ export class ResponseBodyTooLargeError extends Error {
  *
  * @param label - used in the error message, e.g. "SearXNG response".
  */
+export interface ReadBoundedOptions {
+  /**
+   * Return the first `maxBytes` instead of throwing when the body is larger.
+   *
+   * For callers that only need a prefix (a page that is truncated for the model
+   * anyway), turning a previously-successful read into an error is worse than
+   * returning less data.
+   */
+  truncate?: boolean;
+}
+
 export async function readResponseBytesBounded(
   response: Response,
   maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
   label = 'Response',
+  options: ReadBoundedOptions = {},
 ): Promise<Buffer> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
     throw new Error('maxBytes must be a positive integer.');
@@ -53,17 +65,21 @@ export async function readResponseBytesBounded(
     await response.body?.cancel().catch(() => undefined);
   };
 
-  const declaredHeader = response.headers?.get?.('content-length') ?? null;
-  const declared = declaredHeader === null ? 0 : Number(declaredHeader);
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await cancelBody();
-    throw tooLarge();
+  if (!options.truncate) {
+    const declaredHeader = response.headers?.get?.('content-length') ?? null;
+    const declared = declaredHeader === null ? 0 : Number(declaredHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await cancelBody();
+      throw tooLarge();
+    }
   }
 
   if (!response.body) {
     const text = await response.text();
-    if (Buffer.byteLength(text, 'utf8') > maxBytes) throw tooLarge();
-    return Buffer.from(text, 'utf8');
+    const bytes = Buffer.from(text, 'utf8');
+    if (bytes.byteLength <= maxBytes) return bytes;
+    if (!options.truncate) throw tooLarge();
+    return bytes.subarray(0, maxBytes);
   }
 
   const reader = response.body.getReader();
@@ -74,12 +90,20 @@ export async function readResponseBytesBounded(
       const { value, done } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        if (!options.truncate) {
+          await reader.cancel().catch(() => undefined);
+          throw tooLarge();
+        }
+        // Keep the prefix that fits and stop reading; the rest is not wanted.
+        chunks.push(value.subarray(0, remaining));
+        total = maxBytes;
         await reader.cancel().catch(() => undefined);
-        throw tooLarge();
+        break;
       }
       chunks.push(value);
+      total += value.byteLength;
     }
   } catch (error) {
     // The size branch already cancelled; cancel() is idempotent, and a reader
@@ -101,6 +125,7 @@ export async function readResponseTextBounded(
   response: Response,
   maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
   label = 'Response',
+  options: ReadBoundedOptions = {},
 ): Promise<string> {
-  return (await readResponseBytesBounded(response, maxBytes, label)).toString('utf8');
+  return (await readResponseBytesBounded(response, maxBytes, label, options)).toString('utf8');
 }
