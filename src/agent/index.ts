@@ -1104,12 +1104,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // rows each on the hottest path; the result set is identical for every call
     // in a turn (inbound media is registered above, before the history fetch).
     const mediaIdByPath = new Map<string, string>();
-    try {
-      const { getRecentMedia } = await import('../db/roomMediaRegistry');
-      for (const row of getRecentMedia(roomIdentity.roomKey, { limit: 50 })) {
-        if (!mediaIdByPath.has(row.path)) mediaIdByPath.set(row.path, row.id);
-      }
-    } catch { /* non-fatal */ }
+    if (history.some(m => m.mediaPath)) {
+      try {
+        const { getRecentMedia } = await import('../db/roomMediaRegistry');
+        for (const row of getRecentMedia(roomIdentity.roomKey, { limit: 50 })) {
+          if (!mediaIdByPath.has(row.path)) mediaIdByPath.set(row.path, row.id);
+        }
+      } catch { /* non-fatal */ }
+    }
 
     const buildMediaParts = async (
       mediaPath: string,
