@@ -171,6 +171,8 @@ const ACTION_ARGUMENTS: Record<string, Record<string, readonly string[]>> = {
     rotate: ['degrees'],
     add_watermark: ['watermark_text'],
     edit_metadata: ['author', 'title', 'subject'],
+    compress: ['mode', 'quality'],
+    to_text: ['max_pages'],
   },
 };
 

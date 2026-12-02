@@ -4,11 +4,18 @@ import { FlowHandler, type FlowProcessor } from '../core/FlowHandler';
 import { t } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
-import { readFile, stat } from 'fs/promises';
+import { readFile, stat, rm } from 'fs/promises';
 import { existsSync } from 'fs';
 import { resolveTargetMedia } from '../utils/mediaResolve';
-import { extractPdfText, PdfTextExtractionUnavailableError } from '../utils/pdfText';
+import { extractPdfText } from '../utils/pdfText';
 import { clampTextEnd } from '../utils/textUtils';
+import { GSConverter } from '../utils/GSConverter';
+import sharp from 'sharp';
+import { PDFParse } from 'pdf-parse';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { readOcrConfig, transcribeImage } from '../utils/ocr';
+import { join } from 'path';
+import { tmpdir } from 'os';
 
 const log = logger.child({ module: 'PDFTool' });
 
@@ -23,10 +30,9 @@ const DONE_WORDS = ['done', 'selesai', 'finish', 'ok', 'beres', 'jadi'];
 const MAX_COLLECT_FILES = 20;
 const COLLECT_TTL = 300;
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
-/** Per-image cap for `img_to_pdf`; a phone photo is a few MiB, so 32 is generous. */
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
-/** Total bytes embedded by one `img_to_pdf` run (20 images × 32 MiB is not ok). */
 const MAX_IMAGES_TOTAL_BYTES = 128 * 1024 * 1024;
+const MAX_MERGE_TOTAL_BYTES = 200 * 1024 * 1024;
 
 export function validatePdfPageRange(total: number, startValue: unknown, endValue: unknown): { start: number; end: number } | null {
   if (!Number.isInteger(total) || total < 1) return null;
@@ -35,8 +41,6 @@ export function validatePdfPageRange(total: number, startValue: unknown, endValu
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start || end > total) return null;
   return { start, end };
 }
-
-
 
 export function parsePdfPageList(value: unknown, total: number): number[] | null {
   if (typeof value !== 'string' || value.trim() === '' || !Number.isInteger(total) || total < 1) return null;
@@ -49,14 +53,6 @@ function hasPdfSignature(bytes: Uint8Array): boolean {
   return bytes.length >= 5 && new TextDecoder().decode(bytes.slice(0, 5)) === '%PDF-';
 }
 
-/**
- * Reduce `text` to the characters `font` can encode.
- *
- * `pdf-lib`'s standard fonts are WinAnsi-only and `drawText` throws for anything
- * outside their character set (emoji, CJK, …). Line breaks in a watermark would
- * also be meaningless, so they become spaces; the result is collapsed and
- * trimmed so a partially-encodable label still reads cleanly.
- */
 function encodableText(font: { getCharacterSet(): number[] }, text: string): string {
   const charset = new Set(font.getCharacterSet());
   let out = '';
@@ -82,12 +78,15 @@ type PDFArgs = ToolArgs & {
   title?: string;
   author?: string;
   subject?: string;
+  mode?: 'lossless' | 'raster' | 'gs' | 'gs_printer' | 'gs_ebook' | 'gs_screen' | 'gs_prepress';
+  quality?: number;
+  max_pages?: number;
 };
 
 export class PDFTool extends BaseTool<PDFArgs> {
   readonly name = 'pdf_tool';
   readonly description =
-    'PDF toolkit: info, compress, merge, split, rotate, remove pages, page numbers, watermark, image-to-PDF, extract text, flatten forms, edit metadata.';
+    'PDF toolkit: info, compress (lossless/raster/gs modes), merge, split, rotate, remove pages, page numbers, watermark, image-to-PDF, extract text (with OCR), flatten forms, edit metadata.';
   readonly aliases = ['pdf'];
   override readonly triggerPatterns = [/application\/pdf/i, /\b(pdf|merge|gabung|gambar ke pdf)\b/i];
   readonly category = 'utility';
@@ -98,7 +97,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
     discriminator: 'action',
     variants: [
       { value: 'info', arguments: [] },
-      { value: 'compress', arguments: [] },
+      { value: 'compress', arguments: [{ name: 'mode', kind: 'string' }, { name: 'quality', kind: 'integer' }] },
       { value: 'merge', arguments: [] },
       { value: 'split', arguments: [{ name: 'start_page', kind: 'integer', required: true }, { name: 'end_page', kind: 'integer', required: true }] },
       { value: 'rotate', arguments: [{ name: 'degrees', kind: 'integer', required: true }] },
@@ -106,7 +105,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       { value: 'add_page_numbers', arguments: [] },
       { value: 'add_watermark', arguments: [{ name: 'watermark_text', kind: 'string', required: true }] },
       { value: 'img_to_pdf', arguments: [] },
-      { value: 'to_text', arguments: [] },
+      { value: 'to_text', arguments: [{ name: 'max_pages', kind: 'integer' }] },
       { value: 'flatten', arguments: [] },
       { value: 'edit_metadata', arguments: [{ name: 'author', kind: 'string' }, { name: 'title', kind: 'string' }, { name: 'subject', kind: 'string' }] },
     ],
@@ -125,7 +124,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
               type: 'string',
               enum: [...ACTIONS],
               description:
-                'Operation: info | compress | merge (quote one PDF, attach another) | split (start_page, end_page) | rotate (degrees) | remove_pages (pages) | add_page_numbers | add_watermark (watermark_text) | img_to_pdf (attach image) | to_text | flatten | edit_metadata (author, title, subject)',
+                'Operation: info | compress (mode: lossless|raster|gs|gs_printer|gs_ebook|gs_screen|gs_prepress, quality: 30-95 for raster) | merge (quote one PDF, attach another) | split (start_page, end_page) | rotate (degrees) | remove_pages (pages) | add_page_numbers | add_watermark (watermark_text) | img_to_pdf (attach image) | to_text (max_pages: 1-50) | flatten | edit_metadata (author, title, subject)',
             },
             start_page: { type: 'integer', minimum: 1, description: 'split: first page (1-based inclusive)' },
             end_page: { type: 'integer', minimum: 1, description: 'split: last page (1-based inclusive)' },
@@ -136,14 +135,27 @@ export class PDFTool extends BaseTool<PDFArgs> {
             degrees: { type: 'integer', enum: [90, 180, 270], description: 'rotate: clockwise degrees (90, 180, or 270)' },
             watermark_text: {
               type: 'string',
-              // Bounded: the text is laid out once per page of a <=100 MiB PDF, so
-              // an unbounded string multiplies the work by the page count.
               maxLength: 200,
               description: 'add_watermark: diagonal text overlay (max 200 characters)',
             },
             title: { type: 'string', maxLength: 256, description: 'edit_metadata: document title' },
             author: { type: 'string', maxLength: 256, description: 'edit_metadata: document author' },
             subject: { type: 'string', maxLength: 256, description: 'edit_metadata: document subject' },
+            mode: {
+              type: 'string',
+              enum: ['lossless', 'raster', 'gs', 'gs_printer', 'gs_ebook', 'gs_screen', 'gs_prepress'],
+              description: 'compress: lossless (default, re-save) | raster (JPEG, drops text) | gs | gs_printer (300dpi) | gs_ebook (150dpi) | gs_screen (72dpi) | gs_prepress (300dpi+color)',
+            },
+            quality: {
+              type: 'integer',
+              description: 'compress raster: JPEG quality 30-95 (default 60)',
+            },
+            max_pages: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 50,
+              description: 'to_text: max pages to OCR (default 10)',
+            },
           },
           required: ['action'],
         },
@@ -169,10 +181,6 @@ export class PDFTool extends BaseTool<PDFArgs> {
     const lang = ctx.language ?? 'en';
     const action = String(args.action || 'info') as PDFAction;
 
-    // Actions with special media requirements handle their own media. They must
-    // still run inside the guarded block: `img_to_pdf`/`merge` resolve media and
-    // persist flow state, and a failure there used to throw out of `execute`
-    // instead of returning a localized error like every other action.
     try {
       if (action === 'img_to_pdf') return await this.imgToPdf(ctx, lang);
       if (action === 'merge') return await this.mergePdfs(ctx, lang);
@@ -183,9 +191,6 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
     let media: Awaited<ReturnType<typeof resolveTargetMedia>>;
     try {
-      // `resolveTargetMedia` awaits `ctx.mediaReady`, which rejects when the
-      // provider download failed. Outside the guard that rejection escaped
-      // `execute` instead of becoming a localized error like every other action.
       media = await resolveTargetMedia(ctx);
     } catch (error: unknown) {
       log.error({ err: error, action, chatId: ctx.chatId }, 'PDF media resolution failed');
@@ -195,12 +200,8 @@ export class PDFTool extends BaseTool<PDFArgs> {
     if (!isPdf(media.mime, media.path)) return t(lang, 'pdf.not_pdf');
 
     try {
-      const { PDFDocument, StandardFonts, degrees: degreesOf, rgb } = await import('pdf-lib');
+      const { degrees: degreesOf, rgb } = await import('pdf-lib');
 
-      // Check the size before buffering: provider media is allowed up to 200 MB,
-      // so reading first meant the whole file was already resident when the guard
-      // ran. The guard must bound what the process allocates, not only what
-      // pdf-lib parses.
       const statInfo = await stat(media.path).catch(() => null);
       if (statInfo && statInfo.size > MAX_PDF_BYTES) {
         return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') });
@@ -217,15 +218,25 @@ export class PDFTool extends BaseTool<PDFArgs> {
       switch (action) {
         case 'info': {
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
+          const isEncrypted = doc.isEncrypted;
           return t(lang, 'pdf.info', {
             pages: String(doc.getPageCount()),
             size: String(sizeKb),
+            encrypted: isEncrypted ? 'yes' : 'no',
           });
         }
 
         case 'compress': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
           await ctx.react?.('⏳');
+          const mode = args.mode ?? 'lossless';
+          const quality = Math.min(95, Math.max(30, args.quality ?? 60));
+          if (mode === 'raster') {
+            return await this.compressRaster(ctx, lang, pdfBytes, sizeKb, quality);
+          }
+          if (mode.startsWith('gs')) {
+            return await this.compressGS(ctx, lang, pdfBytes, media.path, sizeKb, mode);
+          }
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const compressed = await doc.save({ useObjectStreams: true });
           if (compressed.length >= pdfBytes.length) {
@@ -320,16 +331,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'add_watermark': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          // Clamped as well as schema-bounded: a provider that ignores schema
-          // hints still cannot hand over an unbounded string.
           const requested = String(args.watermark_text || 'WATERMARK').slice(0, 200);
           await ctx.react?.('⏳');
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.HelveticaBold);
-          // The standard fonts are WinAnsi-encoded, and `drawText` throws for a
-          // character they cannot encode (an emoji, CJK, …), which surfaced as a
-          // raw "WinAnsi cannot encode" error instead of a watermark or a
-          // localized refusal.
           const wmText = encodableText(font, requested);
           if (!wmText) return t(lang, 'pdf.watermark_unencodable');
           for (const page of doc.getPages()) {
@@ -354,16 +359,12 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'to_text': {
           await ctx.react?.('⏳');
-          try {
-            const text = await extractPdfText(pdfBytes);
-            if (!text) return t(lang, 'pdf.no_text');
+          const maxPages = Math.min(args.max_pages ?? 10, 50);
+          const text = await extractPdfText(pdfBytes);
+          if (text) {
             return text.length > 4000 ? clampTextEnd(text, 4000) + t(lang, 'pdf.truncated') : text;
-          } catch (error: unknown) {
-            if (error instanceof PdfTextExtractionUnavailableError) {
-              return `${t(lang, 'pdf.parse_not_installed')}${t(lang, 'pdf.parse_install_hint')}`;
-            }
-            throw error;
           }
+          return await this.ocrPdfPages(ctx, lang, pdfBytes, maxPages);
         }
 
         case 'flatten': {
@@ -402,27 +403,148 @@ export class PDFTool extends BaseTool<PDFArgs> {
     }
   }
 
-  /** Merge PDFs: instant if two attached, otherwise start collection flow. */
+  private async compressRaster(
+    ctx: MessageContext,
+    lang: string,
+    pdfBytes: Buffer,
+    sizeKb: number,
+    quality: number,
+  ): Promise<string> {
+    try {
+      const parser = new PDFParse({ data: Buffer.from(pdfBytes) });
+      let doc: PDFDocument | undefined;
+      try {
+        const maxPages = Math.min(Number(process.env.PDF_RASTER_MAX_PAGES) || 200, 200);
+        const info = await parser.getInfo();
+        const total = info.total ?? 0;
+        if (total > maxPages) {
+          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_many_pages', { max: String(maxPages) }) });
+        }
+        const screenshots = await parser.getScreenshot({ imageBuffer: true });
+        doc = await PDFDocument.create();
+        let totalPixels = 0;
+        for (const page of screenshots.pages) {
+          const png = Buffer.from(page.data!);
+          const jpeg = await sharp(png).jpeg({ quality }).toBuffer();
+          const img = await doc.embedJpg(jpeg);
+          totalPixels += img.width * img.height;
+          if (totalPixels > 50_000_000) {
+            return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_many_pixels') });
+          }
+          const p = doc.addPage([img.width, img.height]);
+          p.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+        }
+        const out = await doc.save();
+        if (out.length >= pdfBytes.length) {
+          return t(lang, 'pdf.already_optimized');
+        }
+        const savedKb = Math.round(out.length / 1024);
+        const pct = Math.round((1 - out.length / pdfBytes.length) * 100);
+        await this.sendPdf(ctx, out, 'compressed.pdf');
+        return t(lang, 'pdf.compress_done', {
+          from: String(sizeKb),
+          to: String(savedKb),
+          pct: String(pct),
+        }) + t(lang, 'pdf.raster_warning');
+      } finally {
+        await parser.destroy?.();
+      }
+    } catch (error: unknown) {
+      log.error({ err: error, chatId: ctx.chatId }, 'raster compress failed');
+      return t(lang, 'pdf.error', { msg: getErrorMessage(error).slice(0, 200) });
+    }
+  }
+
+  private async compressGS(
+    ctx: MessageContext,
+    lang: string,
+    pdfBytes: Buffer,
+    inputPath: string,
+    sizeKb: number,
+    mode: string,
+  ): Promise<string> {
+    try {
+      const settingsMap: Record<string, string> = {
+        gs_printer: '-dPDFSETTINGS=/printer',
+        gs_ebook: '-dPDFSETTINGS=/ebook',
+        gs_screen: '-dPDFSETTINGS=/screen',
+        gs_prepress: '-dPDFSETTINGS=/prepress',
+        gs: '-dPDFSETTINGS=/default',
+      };
+      const setting = settingsMap[mode] ?? '-dPDFSETTINGS=/default';
+      const outPath = join(tmpdir(), `elastrax-gs-out-${Date.now()}.pdf`);
+      try {
+        await GSConverter.convert(inputPath, outPath, [setting], { timeoutMs: 120_000 });
+        const info = await stat(outPath);
+        if (info.size >= pdfBytes.length) {
+          return t(lang, 'pdf.already_optimized');
+        }
+        const outBytes = await readFile(outPath);
+        const savedKb = Math.round(outBytes.length / 1024);
+        const pct = Math.round((1 - outBytes.length / pdfBytes.length) * 100);
+        await this.sendPdf(ctx, outBytes, 'compressed.pdf');
+        return t(lang, 'pdf.compress_done', {
+          from: String(sizeKb),
+          to: String(savedKb),
+          pct: String(pct),
+        });
+      } finally {
+        await rm(outPath, { force: true }).catch(() => undefined);
+      }
+    } catch (error: unknown) {
+      log.error({ err: error, chatId: ctx.chatId }, 'GS compress failed');
+      const msg = getErrorMessage(error);
+      if (msg.includes('PROCESS_SPAWN_FAILED')) {
+        return t(lang, 'pdf.gs_not_found') + t(lang, 'pdf.gs_fallback');
+      }
+      if (msg.includes('PROCESS_TIMEOUT')) {
+        return t(lang, 'pdf.gs_timeout');
+      }
+      if (msg.includes('PROCESS_OUTPUT_LIMIT')) {
+        return t(lang, 'pdf.gs_output_limit');
+      }
+      return t(lang, 'pdf.gs_failed', { msg: msg.slice(0, 200) });
+    }
+  }
+
+  private async ocrPdfPages(
+    ctx: MessageContext,
+    lang: string,
+    pdfBytes: Buffer,
+    maxPages: number,
+  ): Promise<string> {
+    const ocrConfig = readOcrConfig();
+    if (!ocrConfig.enabled) return t(lang, 'pdf.ocr_disabled');
+    try {
+      const parser = new PDFParse({ data: Buffer.from(pdfBytes) });
+      try {
+        const screenshots = await parser.getScreenshot({ imageBuffer: true, first: maxPages });
+        const texts: string[] = [];
+        for (const page of screenshots.pages) {
+          const png = Buffer.from(page.data!);
+          const { text } = await transcribeImage(png, 'image/png', { config: ocrConfig, signal: ctx.signal });
+          if (text) texts.push(text);
+        }
+        const joined = texts.join('\n\n');
+        return joined.length > 4000 ? clampTextEnd(joined, 4000) + t(lang, 'pdf.truncated') : joined || t(lang, 'pdf.no_text');
+      } finally {
+        await parser.destroy?.();
+      }
+    } catch (error: unknown) {
+      log.warn({ err: error, chatId: ctx.chatId }, 'PDF OCR failed');
+      return t(lang, 'pdf.ocr_failed', { msg: getErrorMessage(error).slice(0, 200) });
+    }
+  }
+
   private async mergePdfs(ctx: MessageContext, lang: string): Promise<string> {
     if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
     await ctx.mediaReady;
 
-    // Only the *current* message's attachment is downloaded by `mediaReady`;
-    // every provider skips the quoted one while the current message has media
-    // (`whatsapp.ts` picks `currentSource || (!hasMedia ? quotedSource : null)`,
-    // Telegram does the same, Discord downloads only `defaultDescriptor`). The
-    // documented "quote one PDF, attach another" fast path therefore never had
-    // its `ctx.quoted.mediaPath`, and the quoted PDF was silently dropped into
-    // the collection flow. Selecting the quoted descriptor forces its download
-    // and reflects the path onto `ctx.quoted`. Capture the current path first:
-    // selecting the quoted attachment swaps the context's selected path too.
     const attachedPath = ctx.mediaPath;
     if (!ctx.quoted?.mediaPath && ctx.quoted?.hasMedia && ctx.selectMediaAttachment) {
       const quotedDescriptor = ctx.mediaAttachments?.find(descriptor => descriptor.origin === 'quoted');
       if (quotedDescriptor) {
         await ctx.selectMediaAttachment(quotedDescriptor.id).catch((error: unknown) => {
-          // A size-capped or failed quoted download degrades to the collection
-          // flow below instead of failing the whole action.
           log.debug({ err: error, chatId: ctx.chatId }, 'Quoted PDF could not be downloaded for merge');
         });
       }
@@ -432,17 +554,14 @@ export class PDFTool extends BaseTool<PDFArgs> {
     const file2 = attachedPath;
     const hasTwoFiles = file1 && file2 && existsSync(file1) && existsSync(file2);
 
-    // Fast path: quote one PDF + attach another → instant merge
     if (hasTwoFiles) {
       return this.doMerge(ctx, lang, [file1, file2]);
     }
 
-    // Collect the first file if one is attached
     const files: string[] = [];
     const singleFile = file2 ?? file1;
     if (singleFile && existsSync(singleFile)) files.push(singleFile);
 
-    // Start collection flow
     await FlowHandler.setSession(
       ctx.senderId,
       'pdf_merge_collect',
@@ -458,16 +577,18 @@ export class PDFTool extends BaseTool<PDFArgs> {
     return countMsg;
   }
 
-  /** Execute the actual merge from an array of file paths. */
   private async doMerge(ctx: MessageContext, lang: string, filePaths: string[]): Promise<string> {
     try {
-      const { PDFDocument } = await import('pdf-lib');
-      await ctx.react?.('⏳');
       const merged = await PDFDocument.create();
       if (filePaths.length > MAX_COLLECT_FILES) return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_many_files') });
+      let totalBytes = 0;
       for (const fp of filePaths) {
         const info = await stat(fp).catch(() => null);
         if (info && info.size > MAX_PDF_BYTES) throw new Error(t(lang, 'pdf.merge_invalid'));
+        totalBytes += info?.size ?? 0;
+        if (totalBytes > MAX_MERGE_TOTAL_BYTES) {
+          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') });
+        }
         const bytes = await readFile(fp);
         if (bytes.byteLength > MAX_PDF_BYTES || !hasPdfSignature(bytes)) throw new Error(t(lang, 'pdf.merge_invalid'));
         const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -485,7 +606,6 @@ export class PDFTool extends BaseTool<PDFArgs> {
     }
   }
 
-  /** Convert image(s) to PDF: instant for one image, collection flow for multiple. */
   private async imgToPdf(ctx: MessageContext, lang: string): Promise<string> {
     if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
     const media = await resolveTargetMedia(ctx);
@@ -493,11 +613,9 @@ export class PDFTool extends BaseTool<PDFArgs> {
     const isImageInput = !!media && media.path !== undefined && isImage(media.mime, media.path);
 
     if (isImageInput && media?.path) {
-      // Single image → instant convert
       return this.doImgToPdf(ctx, lang, [media.path]);
     }
 
-    // No image attached → start collection flow
     await FlowHandler.setSession(
       ctx.senderId,
       'pdf_img_collect',
@@ -509,7 +627,6 @@ export class PDFTool extends BaseTool<PDFArgs> {
     return t(lang, 'pdf.img_collect_started');
   }
 
-  /** Build a PDF from an array of image file paths. */
   private async doImgToPdf(
     ctx: MessageContext,
     lang: string,
@@ -517,13 +634,9 @@ export class PDFTool extends BaseTool<PDFArgs> {
     mimeTypes?: string[],
   ): Promise<string> {
     try {
-      const { PDFDocument } = await import('pdf-lib');
-      await ctx.react?.('⏳');
       const doc = await PDFDocument.create();
       let totalBytes = 0;
       for (let i = 0; i < filePaths.length; i++) {
-        // Bound what the process allocates, like `execute` and `doMerge` do. The
-        // collector can hold MAX_COLLECT_FILES paths, each up to the provider cap.
         const info = await stat(filePaths[i]).catch(() => null);
         if (!info || info.size > MAX_IMAGE_BYTES) {
           log.warn({ path: filePaths[i], size: info?.size }, 'pdf img_to_pdf rejected an oversized image');
@@ -551,9 +664,6 @@ export class PDFTool extends BaseTool<PDFArgs> {
   }
 }
 
-// ─── Flow processors for multi-file collection ─────────────────────────
-
-/** Helper: check if the user typed a "done" trigger. */
 function isDone(text: string): boolean {
   return DONE_WORDS.includes(text.trim().toLowerCase());
 }
@@ -566,7 +676,6 @@ function isPdf(mime: string, path: string): boolean {
   return mime.includes('pdf') || path.toLowerCase().endsWith('.pdf');
 }
 
-// ── Image collection flow ──────────────────────────────────────────────
 export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
   const lang = ctx.language ?? 'en';
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
@@ -616,7 +725,6 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
   await ctx.reply(t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
 };
 
-// ── PDF merge collection flow ──────────────────────────────────────────
 export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
   const lang = ctx.language ?? 'en';
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
@@ -651,6 +759,17 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     return;
   }
 
+  const info = await stat(media.path).catch(() => null);
+  let currentTotal = 0;
+  for (const fp of files) {
+    const s = await stat(fp).catch(() => null);
+    currentTotal += s?.size ?? 0;
+  }
+  if (info && currentTotal + info.size > MAX_MERGE_TOTAL_BYTES) {
+    await ctx.reply(t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }));
+    return;
+  }
+
   files.push(media.path);
   await FlowHandler.setSession(
     ctx.senderId,
@@ -663,4 +782,3 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
   await ctx.react?.('📄');
   await ctx.reply(t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
 };
-

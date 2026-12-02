@@ -61,12 +61,12 @@ ARG YTDLP_VERSION=2026.08.19
 RUN set -eux; \
     export DEBIAN_FRONTEND=noninteractive; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates python3 python3-pip zlib1g; \
+    apt-get install -y --no-install-recommends ca-certificates python3 python3-pip zlib1g ghostscript; \
     rm -rf /var/lib/apt/lists/*; \
     update-ca-certificates; \
     pip3 install --no-cache-dir --break-system-packages "yt-dlp==${YTDLP_VERSION}"; \
     mkdir -p /app/data; \
-    chown -R bun:bun /app/data
+    gs --version
 WORKDIR /app
 COPY --from=fetch /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=fetch /usr/local/bin/ffprobe /usr/local/bin/ffprobe

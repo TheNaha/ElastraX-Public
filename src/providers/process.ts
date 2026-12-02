@@ -10,6 +10,7 @@ const PROCESS_SEMAPHORES = {
   ffmpeg: new CancellableSemaphore(2),
   ffprobe: new CancellableSemaphore(2),
   'yt-dlp': new CancellableSemaphore(1),
+  gs: new CancellableSemaphore(1),
 } as const;
 
 const activeProcesses = new Set<ChildProcess>();

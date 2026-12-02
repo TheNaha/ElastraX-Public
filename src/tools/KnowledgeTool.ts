@@ -12,7 +12,7 @@ import {
   removeRoomDocument,
   formatRoomKnowledge,
 } from '../utils/roomKnowledge';
-import { extractPdfText, PdfTextExtractionUnavailableError } from '../utils/pdfText';
+import { extractPdfText } from '../utils/pdfText';
 import { transcribeImage, readOcrConfig } from '../utils/ocr';
 
 const log = logger.child({ module: 'KnowledgeTool' });
@@ -181,15 +181,10 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
       // path: a failing vision call is reported with `kb.ocr_failed`, the same
       // as an image — it used to escape to the outer catch and surface the raw
       // provider error through `kb.error`.
-      let extractionUnavailable = false;
       try {
         text = await extractPdfText(buffer);
       } catch (error: unknown) {
-        if (error instanceof PdfTextExtractionUnavailableError) {
-          extractionUnavailable = true;
-        } else {
-          log.debug({ err: error }, 'PDF text extraction failed');
-        }
+        log.debug({ err: error }, 'PDF text extraction failed');
         text = '';
       }
       if (!text.trim() && ocrConfig.enabled) {
@@ -199,11 +194,6 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
           log.warn({ err: error }, 'PDF transcription failed');
           return t(ctx.language, 'kb.ocr_failed', { msg: getErrorMessage(error) });
         }
-      } else if (!text.trim() && extractionUnavailable) {
-        // A deployment with no PDF text extractor at all: saying so beats the
-        // generic "no text could be extracted", which reads as if the document
-        // were blank.
-        return t(ctx.language, 'kb.pdf_unsupported');
       }
     } else if (mime.startsWith('text/') || /\.(txt|md|markdown|csv|json|log)$/i.test(media.path ?? '')) {
       text = buffer.toString('utf8');
