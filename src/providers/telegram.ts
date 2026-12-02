@@ -18,6 +18,7 @@
  *    "add member", "promote/demote" or mute concept reachable through this
  *    adapter, so those report UNSUPPORTED rather than pretending.
  */
+import { statSync } from 'node:fs';
 import {
   Bot,
   InputFile,
@@ -26,7 +27,7 @@ import {
 } from 'grammy';
 import { BotProvider, type BotProviderStatus } from './BotProvider';
 import { createLazyPromise } from './media';
-import { MessageContext, type PlatformName, type ReplyOptions } from '../core/MessageContext';
+import { MessageContext, type PlatformName, type ReplyOptions, type SendMediaOptions } from '../core/MessageContext';
 import type { MediaAttachmentDescriptor } from '../core/MessageContext';
 import { ProviderLifecycleError, ProviderOperationError } from './errors';
 import { chunkTelegramText, clampTelegramCaption, TELEGRAM_TEXT_LIMIT } from './telegramText';
@@ -952,29 +953,34 @@ export class TelegramProvider implements BotProvider {
           }
         }
       },
-      sendMedia: async (buffer: Buffer, options = {}) => {
+      sendMedia: async (bufferOrOptions: Buffer | SendMediaOptions, maybeOptions: SendMediaOptions = {}) => {
         const activeBot = ensureCurrent();
+        const buffer = Buffer.isBuffer(bufferOrOptions) ? bufferOrOptions : undefined;
+        const options = Buffer.isBuffer(bufferOrOptions) ? maybeOptions : bufferOrOptions;
+        if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
         const mime = options.mimetype ?? 'application/octet-stream';
         const filename = options.filename ?? defaultFilename(options.mimetype);
+        const fileSize = buffer?.byteLength ?? statSync(options.path!).size;
         // The public Bot API caps every upload at 50 MB — photos, voice, video
         // and documents alike (the higher server-side limit only applies to
         // re-sending an existing `file_id`). The document branch used to accept
         // up to 200 MB and then fail inside the API with a raw 413.
-        if (buffer.byteLength > TELEGRAM_UPLOAD_LIMIT_BYTES) {
+        if (fileSize > TELEGRAM_UPLOAD_LIMIT_BYTES) {
           throw new ProviderOperationError(
             'telegram',
             'sendMedia',
-            `Telegram uploads are limited to ${TELEGRAM_UPLOAD_LIMIT_BYTES} bytes; this file is ${buffer.byteLength}.`,
+            `Telegram uploads are limited to ${TELEGRAM_UPLOAD_LIMIT_BYTES} bytes; this file is ${fileSize}.`,
             undefined,
             'UNSUPPORTED',
           );
         }
         const caption = clampTelegramCaption(options.caption);
-        // The upload cap was checked above, so these branches no longer repeat
-        // `byteLength <= TELEGRAM_UPLOAD_LIMIT_BYTES` — an oversized buffer never
-        // reaches them.
+        // Build InputFile from path (preferred) or buffer
+        const inputFile = options.path
+          ? new InputFile(options.path, filename)
+          : new InputFile(buffer!);
         if (mime.startsWith('image/')) {
-          const sent = await activeBot.api.sendPhoto(chatId, new InputFile(buffer), { caption });
+          const sent = await activeBot.api.sendPhoto(chatId, inputFile, { caption });
           // The reaction recorder looks a message up by *message id*. Recording
           // the media `file_id` instead made every reaction on a media reply
           // invisible to the feedback recorder.
@@ -986,26 +992,34 @@ export class TelegramProvider implements BotProvider {
         // the whole upload; send it as audio, which is what WhatsApp does for the
         // same request.
         if (mime.startsWith('audio/') && (mime.includes('ogg') || mime.includes('opus'))) {
-          const sent = await activeBot.api.sendVoice(chatId, new InputFile(buffer), { caption });
+          const sent = await activeBot.api.sendVoice(chatId, inputFile, { caption });
           noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         if (mime.startsWith('audio/')) {
-          const sent = await activeBot.api.sendAudio(chatId, new InputFile(buffer), { caption });
+          const sent = await activeBot.api.sendAudio(chatId, inputFile, { caption });
           noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         if (mime.startsWith('video/')) {
-          const sent = await activeBot.api.sendVideo(chatId, new InputFile(buffer), { caption });
+          const sent = await activeBot.api.sendVideo(chatId, inputFile, { caption });
           noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
           return;
         }
         const sent = await activeBot.api.sendDocument(
           chatId,
-          new InputFile(new Uint8Array(buffer), filename),
+          inputFile,
           caption ? { caption } : {},
         );
         noteBotMessageSent('telegram', String(chatId), messageIdOf(sent));
+        // Register outbound media in room registry
+        try {
+          const { registerMedia } = await import('../db/roomMediaRegistry');
+          const { toRoomKey } = await import('../agent/roomKey');
+          if (options.path) {
+            registerMedia({ roomKey: toRoomKey('telegram', String(chatId)), direction: 'out', mimeType: mime, path: options.path, size: fileSize, senderId: 'bot', providerMessageId: messageIdOf(sent) });
+          }
+        } catch { /* non-fatal */ }
       },
       sendSticker: async (buffer: Buffer) => {
         const activeBot = ensureCurrent();

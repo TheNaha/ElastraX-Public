@@ -481,6 +481,25 @@ export const roomKeyConflicts = sqliteTable('room_key_conflicts', {
   unresolvedIdx: index('room_key_conflicts_unresolved_idx').on(table.conflictType, table.resolvedAt),
 }));
 
+/** V9.0: Room-scoped media registry. Tracks every inbound/outbound media file by stable ID. */
+export const roomMedia = sqliteTable('room_media', {
+  id: text('id').primaryKey(), // uuid
+  roomKey: text('room_key').notNull(),
+  direction: text('direction', { enum: ['in', 'out'] }).notNull(),
+  mimeType: text('mime_type').notNull(),
+  path: text('path').notNull(),
+  size: integer('size').notNull(),
+  label: text('label'),
+  senderId: text('sender_id').notNull(),
+  providerMessageId: text('provider_message_id'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+}, (table) => ({
+  roomKeyCreatedAtIdx: index('room_media_room_key_created_at_idx').on(table.roomKey, table.createdAt),
+  expiresAtIdx: index('room_media_expires_at_idx').on(table.expiresAt),
+}));
+
+export type RoomMedia = typeof roomMedia.$inferSelect;
 
 
 export const dbSchemaMeta = sqliteTable('db_schema_meta', {

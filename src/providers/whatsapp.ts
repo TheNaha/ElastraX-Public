@@ -877,28 +877,43 @@ export class WhatsAppProvider implements BotProvider {
 
       downloadMedia,
 
-      sendMedia: async (buffer: Buffer, options: SendMediaOptions = {}) => {
+      sendMedia: async (bufferOrOptions: Buffer | SendMediaOptions, maybeOptions: SendMediaOptions = {}) => {
         assertSocket();
+        const buffer = Buffer.isBuffer(bufferOrOptions) ? bufferOrOptions : undefined;
+        const options = Buffer.isBuffer(bufferOrOptions) ? maybeOptions : bufferOrOptions;
+        if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
+        // Baileys accepts Buffer directly or { url } for file paths
+        const payload: Buffer | { url: string } = buffer ?? { url: options.path! };
         const mime = options.mimetype || 'application/octet-stream';
         // WhatsApp rejects the whole upload when the caption exceeds 1024
         // characters; clamp it like Telegram and Discord do.
         const caption = clampCaption(options.caption, WHATSAPP_CAPTION_LIMIT) ?? '';
         let sent: WAMessage | undefined;
         if (options.ptt || mime.startsWith('audio/')) {
-          sent = await socket.sendMessage(jid, { audio: buffer, mimetype: mime, ptt: !!options.ptt }, { quoted: message });
+          sent = await socket.sendMessage(jid, { audio: payload, mimetype: mime, ptt: !!options.ptt }, { quoted: message });
         } else if (mime.startsWith('video/')) {
-          sent = await socket.sendMessage(jid, { video: buffer, caption, mimetype: mime }, { quoted: message });
+          sent = await socket.sendMessage(jid, { video: payload, caption, mimetype: mime }, { quoted: message });
         } else if (mime.startsWith('image/')) {
-          sent = await socket.sendMessage(jid, { image: buffer, caption, mimetype: mime }, { quoted: message });
+          sent = await socket.sendMessage(jid, { image: payload, caption, mimetype: mime }, { quoted: message });
         } else {
           sent = await socket.sendMessage(jid, {
-            document: buffer,
+            document: payload,
             mimetype: mime,
             fileName: options.filename || 'file',
             caption: clampCaption(options.caption, WHATSAPP_CAPTION_LIMIT),
           }, { quoted: message });
         }
         noteBotMessageSent('whatsapp', jid, sent?.key?.id ?? null);
+        // Register outbound media in room registry
+        try {
+          const { registerMedia } = await import('../db/roomMediaRegistry');
+          const { toRoomKey } = await import('../agent/roomKey');
+          const filePath = options.path ?? null;
+          if (filePath) {
+            const { statSync } = await import('node:fs');
+            registerMedia({ roomKey: toRoomKey('whatsapp', jid), direction: 'out', mimeType: mime, path: filePath, size: statSync(filePath).size, senderId: 'bot', providerMessageId: sent?.key?.id ?? undefined });
+          }
+        } catch { /* non-fatal */ }
       },
 
       reply: async (replyText: string, options?: ReplyOptions) => {

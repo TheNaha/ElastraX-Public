@@ -1,6 +1,15 @@
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
 import { MessageContext } from '../src/core/MessageContext';
 import { RoleTool } from '../src/tools/RoleTool';
+import type { ToolResult } from '../src/tools/BaseTool';
+
+/** Extract text from a ToolResult, handling ToolError and ToolResponse variants. */
+function resultText(result: ToolResult): string {
+  if (typeof result === 'string') return result;
+  if ('text' in result && typeof result.text === 'string') return result.text;
+  if ('message' in result) return (result as { message: string }).message;
+  return '';
+}
 import { AuthService } from '../src/utils/AuthService';
 
 import { IdentityService } from '../src/utils/IdentityService';
@@ -72,7 +81,7 @@ describe('RoleTool', () => {
   test('action=check returns roles and privileges for sender', async () => {
     const ctx = createMockCtx();
     const result = await tool.execute({ action: 'check' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Role info');
     expect(text).toContain('*`user`*');
     expect(AuthService.getAccessProfile).toHaveBeenCalledWith(['user']);
@@ -81,7 +90,7 @@ describe('RoleTool', () => {
   test('action=list with empty list returns list_empty', async () => {
     const ctx = createMockCtx();
     const result = await tool.execute({ action: 'list' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('No roles assigned');
   });
 
@@ -91,14 +100,14 @@ describe('RoleTool', () => {
     ]);
     const ctx = createMockCtx();
     const result = await tool.execute({ action: 'list' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('*`admin`*');
   });
 
   test('action=privs returns privilege details', async () => {
     const ctx = createMockCtx();
     const result = await tool.execute({ action: 'privs', role: 'user' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Privileges');
     expect(text).toContain('maxMessagesPerWindow');
   });
@@ -106,7 +115,7 @@ describe('RoleTool', () => {
   test('action=grant without user returns error', async () => {
     const ctx = createMockCtx({ resolveRoles: mock(async () => ['admin']) });
     const result = await tool.execute({ action: 'grant', role: 'premium' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('specify a user');
   });
 
@@ -116,7 +125,7 @@ describe('RoleTool', () => {
       mentionedIds: ['628999@s.whatsapp.net'],
     });
     const result = await tool.execute({ action: 'grant', user: 'mentioned', role: 'premium' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Granted');
     expect(AuthService.setRole).toHaveBeenCalled();
   });
@@ -127,7 +136,7 @@ describe('RoleTool', () => {
       mentionedIds: ['628999@s.whatsapp.net'],
     });
     const result = await tool.execute({ action: 'revoke', user: 'mentioned', role: 'user' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Revoked');
     expect(AuthService.removeRole).toHaveBeenCalled();
   });
@@ -141,7 +150,7 @@ describe('RoleTool', () => {
         mentionedIds: ['628999@s.whatsapp.net'],
       });
       const result = await tool.execute({ action: 'revoke', user: 'mentioned' }, ctx);
-      const text = typeof result === 'string' ? result : result.text;
+      const text = resultText(result);
       expect(text).toContain('Invalid role');
     }
     expect(removeRoleSpy).not.toHaveBeenCalled();
@@ -150,7 +159,7 @@ describe('RoleTool', () => {
   test('action=setpriv requires owner (rejects non-owner)', async () => {
     const ctx = createMockCtx({ resolveRoles: mock(async () => ['user']) });
     const result = await tool.execute({ action: 'setpriv', role: 'premium', field: 'contextLimit', value: '50' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('cannot assign');
   });
 
@@ -161,7 +170,7 @@ describe('RoleTool', () => {
     });
     const ctx = createMockCtx({ resolveRoles: mock(async () => ['owner']) });
     const result = await tool.execute({ action: 'setpriv', role: 'premium', field: 'contextLimit', value: '50' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Set *contextLimit*');
     expect(AuthService.setPrivilegeOverride).toHaveBeenCalledWith('premium', 'contextLimit', 50);
   });
@@ -176,7 +185,7 @@ describe('RoleTool', () => {
     const ctx = createMockCtx({ resolveRoles: mock(async () => ['owner']) });
     for (const value of ['', '   ']) {
       const result = await tool.execute({ action: 'setpriv', role: 'premium', field: 'contextLimit', value }, ctx);
-      const text = typeof result === 'string' ? result : result.text;
+      const text = resultText(result);
       expect(text).toContain('must be a number');
     }
     expect(AuthService.setPrivilegeOverride).not.toHaveBeenCalled();
@@ -189,7 +198,7 @@ describe('RoleTool', () => {
     });
     const ctx = createMockCtx({ resolveRoles: mock(async () => ['owner']) });
     const result = await tool.execute({ action: 'resetpriv', role: 'premium' }, ctx);
-    const text = typeof result === 'string' ? result : result.text;
+    const text = resultText(result);
     expect(text).toContain('Reset all privileges for role *premium* to defaults.');
     expect(AuthService.resetPrivilegesToDefaults).toHaveBeenCalledWith('premium');
   });
@@ -207,7 +216,7 @@ describe('RoleTool', () => {
       { action: 'resetpriv', role: 'superuser' },
     ]) {
       const result = await tool.execute(args, ctx);
-      const text = typeof result === 'string' ? result : result.text;
+      const text = resultText(result);
       expect(text).toContain('Invalid role');
     }
     expect(AuthService.setPrivilegeOverride).not.toHaveBeenCalled();

@@ -205,6 +205,9 @@ export function validateEnv(env: Env = process.env): void {
   validateInteger(env.DOWNLOAD_MAX_MB, 'DOWNLOAD_MAX_MB', errors, { min: 1, max: 1_024 });
   validateInteger(env.MEDIA_CLEANUP_INTERVAL_MS, 'MEDIA_CLEANUP_INTERVAL_MS', errors, { min: 60_000, max: 86_400_000 });
   validateInteger(env.MEDIA_RETENTION_HOURS, 'MEDIA_RETENTION_HOURS', errors, { min: 1, max: 8_760 });
+  if (env.ELASTRAX_TEMP_DIR && !env.ELASTRAX_TEMP_DIR.trim()) {
+    errors.push('ELASTRAX_TEMP_DIR must not be empty');
+  }
   if (env.YTDLP_PATH && !env.YTDLP_PATH.trim()) {
     errors.push('YTDLP_PATH must not be empty');
   }

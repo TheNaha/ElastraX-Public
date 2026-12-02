@@ -4,6 +4,7 @@
  */
 
 import { logger } from '../utils/logger';
+import { join } from 'node:path';
 
 export type RuntimeEnv = Record<string, string | undefined>;
 
@@ -203,6 +204,10 @@ export function getMediaCleanupIntervalMs(env: RuntimeEnv = process.env): number
 
 export function getMediaRetentionHours(env: RuntimeEnv = process.env): number {
   return readIntegerEnv(env.MEDIA_RETENTION_HOURS, 72, { min: 1 });
+}
+
+export function getTempDir(env: RuntimeEnv = process.env): string {
+  return readStringEnv(env.ELASTRAX_TEMP_DIR, join(process.cwd(), 'data/tmp'));
 }
 
 export function getYtDlpPath(env: RuntimeEnv = process.env): string {

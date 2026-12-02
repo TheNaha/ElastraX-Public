@@ -1097,6 +1097,13 @@ export class AppRuntime {
     this.retentionPromise = Promise.resolve()
       .then(() => {
         runRetentionMaintenance();
+        // V9.0: expire room_media rows and delete their files
+        import('../db/roomMediaRegistry')
+          .then(({ deleteExpiredMedia }) => {
+            const removed = deleteExpiredMedia();
+            if (removed > 0) logger.info({ removed }, 'Expired room media pruned');
+          })
+          .catch(error => logger.error({ err: error }, 'Room media expiry failed'));
       })
       .catch(error => logger.error({ err: error }, 'Retention maintenance failed'))
       .finally(() => { this.retentionPromise = null; });

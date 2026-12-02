@@ -1,0 +1,95 @@
+/**
+ * @file src/db/roomMediaRegistry.ts
+ * @description Room-scoped media registry. Writes and queries `room_media` rows.
+ */
+
+import { and, desc, eq, gt, lt } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { unlinkSync } from 'node:fs';
+import { db } from './index';
+import { roomMedia } from './schema';
+import { getMediaRetentionHours } from '../config/runtime';
+
+const RETENTION_MS = () => getMediaRetentionHours() * 60 * 60 * 1000;
+/** How far back the resolver looks for a "recent" media file. */
+export const RECENT_WINDOW_MS = 10 * 60 * 1000;
+
+export interface RegisterMediaInput {
+  roomKey: string;
+  direction: 'in' | 'out';
+  mimeType: string;
+  path: string;
+  size: number;
+  label?: string;
+  senderId: string;
+  providerMessageId?: string;
+}
+
+/** Insert a registry row. Returns the generated id. */
+export function registerMedia(input: RegisterMediaInput): string {
+  const id = randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + RETENTION_MS());
+  db.insert(roomMedia).values({
+    id,
+    roomKey: input.roomKey,
+    direction: input.direction,
+    mimeType: input.mimeType,
+    path: input.path,
+    size: input.size,
+    label: input.label ?? null,
+    senderId: input.senderId,
+    providerMessageId: input.providerMessageId ?? null,
+    createdAt: now,
+    expiresAt,
+  }).run();
+  return id;
+}
+
+/** Look up a single media row by id, scoped to a room. */
+export function getMediaById(id: string, roomKey: string) {
+  return db.select().from(roomMedia)
+    .where(and(eq(roomMedia.id, id), eq(roomMedia.roomKey, roomKey)))
+    .get() ?? null;
+}
+
+/** Look up a media row by file path, scoped to a room. */
+export function getMediaByPath(path: string, roomKey: string) {
+  return db.select().from(roomMedia)
+    .where(and(eq(roomMedia.path, path), eq(roomMedia.roomKey, roomKey)))
+    .get() ?? null;
+}
+
+export interface RecentMediaOptions {
+  direction?: 'in' | 'out';
+  mimeTypePrefix?: string;
+  windowMs?: number;
+  limit?: number;
+}
+
+/** Most-recent registry rows for a room, newest first. */
+export function getRecentMedia(roomKey: string, opts: RecentMediaOptions = {}) {
+  const conditions = [eq(roomMedia.roomKey, roomKey), gt(roomMedia.expiresAt, new Date())];
+  if (opts.direction) conditions.push(eq(roomMedia.direction, opts.direction));
+  if (opts.mimeTypePrefix) conditions.push(eq(roomMedia.mimeType, opts.mimeTypePrefix));
+  if (opts.windowMs !== undefined) {
+    conditions.push(gt(roomMedia.createdAt, new Date(Date.now() - opts.windowMs)));
+  }
+  return db.select().from(roomMedia)
+    .where(and(...conditions))
+    .orderBy(desc(roomMedia.createdAt))
+    .limit(opts.limit ?? 10)
+    .all();
+}
+
+/** Delete expired rows and their files. Returns count deleted. */
+export function deleteExpiredMedia(): number {
+  const expired = db.select({ path: roomMedia.path }).from(roomMedia)
+    .where(lt(roomMedia.expiresAt, new Date()))
+    .all();
+  for (const row of expired) {
+    try { unlinkSync(row.path); } catch { /* file may already be gone */ }
+  }
+  db.delete(roomMedia).where(lt(roomMedia.expiresAt, new Date())).run();
+  return expired.length;
+}

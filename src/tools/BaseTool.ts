@@ -2,13 +2,14 @@ import { MessageContext } from '../core/MessageContext';
 import { SUPPORTED_PLATFORMS } from '../core/platforms';
 import type { ModelTier } from '../types/ai';
 import { formatToolAction } from '../agent/toolProgress';
+import type { ToolError } from './errors';
 
 export interface ToolResponse {
   text: string;
   mentions?: string[];
 }
 
-export type ToolResult = string | ToolResponse;
+export type ToolResult = string | ToolResponse | ToolError;
 
 export type ToolArgs = Record<string, unknown> & {
   __command?: string;

@@ -16,7 +16,13 @@ export interface SendMediaOptions {
   /** If true, audio is sent as a WhatsApp voice note (PTT) */
   ptt?: boolean;
   durationSeconds?: number;
+  /** Path to a file on disk. When set, providers read/stream from disk instead of a buffer. */
+  path?: string;
+  /** Readable stream. When set, providers pipe from the stream instead of buffering. */
+  stream?: NodeJS.ReadableStream;
 }
+
+export type SendMediaInput = Buffer | SendMediaOptions;
 
 export type MediaAttachmentOrigin = 'current' | 'quoted';
 export type MediaAttachmentState = 'pending' | 'ready' | 'skipped' | 'error';
@@ -241,8 +247,10 @@ export interface MessageContext {
   /**
    * Send a binary media file back to the same chat (image, audio, video, document).
    * For WhatsApp stickers, use sendSticker instead.
+   * When `options.path` is set, the provider reads from disk to avoid buffering.
+   * The legacy `sendMedia(buffer, options)` form is still supported.
    */
-  sendMedia(buffer: Buffer, options?: SendMediaOptions): Promise<void>;
+  sendMedia(bufferOrOptions: Buffer | SendMediaOptions, options?: SendMediaOptions): Promise<void>;
 
   /**
    * Send a composed webp sticker natively back to the current chat

@@ -166,13 +166,18 @@ const ACTION_ARGUMENTS: Record<string, Record<string, readonly string[]>> = {
   },
   knowledge: { index: ['title'], search: ['query'], list: [], remove: ['document_id'] },
   pdf_tool: {
-    split: ['start_page', 'end_page'],
-    remove_pages: ['pages'],
-    rotate: ['degrees'],
-    add_watermark: ['watermark_text'],
-    edit_metadata: ['author', 'title', 'subject'],
-    compress: ['mode', 'quality'],
-    to_text: ['max_pages'],
+    split: ['start_page', 'end_page', 'attachment_id'],
+    remove_pages: ['pages', 'attachment_id'],
+    rotate: ['degrees', 'attachment_id'],
+    add_watermark: ['watermark_text', 'attachment_id'],
+    edit_metadata: ['author', 'title', 'subject', 'attachment_id'],
+    compress: ['mode', 'quality', 'attachment_id'],
+    to_text: ['max_pages', 'attachment_id'],
+    info: ['attachment_id'],
+    merge: ['attachment_id'],
+    flatten: ['attachment_id'],
+    add_page_numbers: ['attachment_id'],
+    img_to_pdf: ['attachment_id'],
   },
 };
 
@@ -280,9 +285,14 @@ export function validateToolArguments<T = unknown>(toolOrDefinition: BaseTool | 
   return result;
 }
 
+import { ToolExecutionError, TOOL_ERROR_CODES } from './errors';
+
 export function assertValidToolArguments(toolOrDefinition: BaseTool | ToolDefinition, value: unknown, lang: string = 'en'): void {
   const result = validateToolArguments(toolOrDefinition, value, lang);
-  if (!result.valid) throw new Error(t(lang, 'validation.invalid_tool_arguments', { detail: result.errors.join('; ') }));
+  if (!result.valid) {
+    const code = result.issues?.[0]?.keyword ?? TOOL_ERROR_CODES.INVALID_ARGUMENTS;
+    throw new ToolExecutionError({ code, message: t(lang, 'validation.invalid_tool_arguments', { detail: result.errors.join('; ') }), retryable: false });
+  }
 }
 
 function getNoArgAliases(tool: BaseTool): Set<string> {

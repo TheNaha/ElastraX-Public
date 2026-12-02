@@ -14,7 +14,7 @@ import type { BotProvider } from './BotProvider';
 import { ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
 import { createLazyPromise, HARD_MEDIA_MAX_BYTES } from './media';
 import { readMediaBuffer, saveMediaResponse } from '../utils/MediaStorage';
-import { MessageContext, ReplyOptions, type MediaAttachmentDescriptor, type RawProviderMessage } from '../core/MessageContext';
+import { MessageContext, ReplyOptions, type MediaAttachmentDescriptor, type RawProviderMessage, type SendMediaOptions } from '../core/MessageContext';
 import { roleSatisfies } from '../core/roleAccess';
 import { logger } from '../utils/logger';
 import { safeErrorMessage, stripControlChars, toError } from '../utils/errorUtils.js';
@@ -611,13 +611,21 @@ export class DiscordProvider implements BotProvider {
       rawMessage: msg as unknown as RawProviderMessage,
       downloadMedia,
 
-      sendMedia: async (buffer: Buffer, options = {}) => {
+      sendMedia: async (bufferOrOptions: Buffer | SendMediaOptions, maybeOptions: SendMediaOptions = {}) => {
         ensureCurrentGeneration();
+        const buffer = Buffer.isBuffer(bufferOrOptions) ? bufferOrOptions : undefined;
+        const options = Buffer.isBuffer(bufferOrOptions) ? maybeOptions : bufferOrOptions;
+        if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
         const filename = safeFilename(options.filename) || defaultMediaFilename(options.mimetype);
-        const attachment = new AttachmentBuilder(buffer, {
-          name: filename,
-          description: options.durationSeconds ? `Audio duration: ${Math.max(0, Math.round(options.durationSeconds))} seconds` : undefined,
-        });
+        const attachment = options.path
+          ? new AttachmentBuilder(options.path, {
+              name: filename,
+              description: options.durationSeconds ? `Audio duration: ${Math.max(0, Math.round(options.durationSeconds))} seconds` : undefined,
+            })
+          : new AttachmentBuilder(buffer!, {
+              name: filename,
+              description: options.durationSeconds ? `Audio duration: ${Math.max(0, Math.round(options.durationSeconds))} seconds` : undefined,
+            });
         const sent = await msg.reply({
           files: [attachment],
           content: options.caption ? truncateDiscordText(options.caption) : undefined,
@@ -626,6 +634,16 @@ export class DiscordProvider implements BotProvider {
         // Without this a 👍 on a generated image is dropped by the feedback
         // recorder, which only attributes reactions to messages it saw us send.
         noteBotMessageSent('discord', String(msg.channelId ?? ''), (sent as { id?: string } | null)?.id ?? null);
+        // Register outbound media in room registry
+        try {
+          const { registerMedia } = await import('../db/roomMediaRegistry');
+          const { toRoomKey } = await import('../agent/roomKey');
+          if (options.path) {
+            const { statSync } = await import('node:fs');
+            const p = options.path;
+            registerMedia({ roomKey: toRoomKey('discord', String(msg.channelId ?? '')), direction: 'out', mimeType: options.mimetype ?? 'application/octet-stream', path: p, size: statSync(p).size, senderId: 'bot', providerMessageId: (sent as { id?: string } | null)?.id });
+          }
+        } catch { /* non-fatal */ }
       },
 
       deleteMessage: async (key?: unknown) => {

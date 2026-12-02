@@ -70,9 +70,9 @@ describe('MediaConvertTool', () => {
       expect(result).toContain('attach');
     });
 
-    test('should call FFmpegConverter.convert and sendMedia with valid media', async () => {
+    test('should call FFmpegConverter.convertPath and sendMedia with valid media', async () => {
       const tool = new MediaConvertTool();
-      const convertSpy = spyOn(FFmpegConverter, 'convert').mockResolvedValue(Buffer.from('converted'));
+      const convertSpy = spyOn(FFmpegConverter, 'convertPath').mockResolvedValue('/tmp/out.mp3');
       const existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
       const readFileSpy = spyOn(fsPromises, 'readFile').mockResolvedValue(Buffer.from('input-data') as any);
       const mockSendMedia = mock(async () => {});
@@ -93,7 +93,7 @@ describe('MediaConvertTool', () => {
 
     test('folds a resolution override into the format filter chain instead of adding a second -vf', async () => {
       const tool = new MediaConvertTool();
-      const convertSpy = spyOn(FFmpegConverter, 'convert').mockResolvedValue(Buffer.from('converted'));
+      const convertSpy = spyOn(FFmpegConverter, 'convertPath').mockResolvedValue('/tmp/out.gif');
       const existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
       const readFileSpy = spyOn(fsPromises, 'readFile').mockResolvedValue(Buffer.from('input-data') as any);
       const ctx = createMockCtx({
@@ -104,7 +104,7 @@ describe('MediaConvertTool', () => {
 
       await tool.execute({ format: 'gif', resolution: '720p' }, ctx);
 
-      const args = convertSpy.mock.calls[0]![1] as string[];
+      const args = convertSpy.mock.calls[0]![2] as string[];
       // ffmpeg keeps only the last -vf; a second one dropped the gif palette chain.
       expect(args.filter(arg => arg === '-vf')).toHaveLength(1);
       const filterChain = args[args.indexOf('-vf') + 1]!;

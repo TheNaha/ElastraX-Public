@@ -96,18 +96,18 @@ export class PDFTool extends BaseTool<PDFArgs> {
   override readonly commandGrammar: ToolCommandGrammar = {
     discriminator: 'action',
     variants: [
-      { value: 'info', arguments: [] },
-      { value: 'compress', arguments: [{ name: 'mode', kind: 'string' }, { name: 'quality', kind: 'integer' }] },
-      { value: 'merge', arguments: [] },
-      { value: 'split', arguments: [{ name: 'start_page', kind: 'integer', required: true }, { name: 'end_page', kind: 'integer', required: true }] },
-      { value: 'rotate', arguments: [{ name: 'degrees', kind: 'integer', required: true }] },
-      { value: 'remove_pages', arguments: [{ name: 'pages', kind: 'string', required: true }] },
-      { value: 'add_page_numbers', arguments: [] },
-      { value: 'add_watermark', arguments: [{ name: 'watermark_text', kind: 'string', required: true }] },
-      { value: 'img_to_pdf', arguments: [] },
-      { value: 'to_text', arguments: [{ name: 'max_pages', kind: 'integer' }] },
-      { value: 'flatten', arguments: [] },
-      { value: 'edit_metadata', arguments: [{ name: 'author', kind: 'string' }, { name: 'title', kind: 'string' }, { name: 'subject', kind: 'string' }] },
+      { value: 'info', arguments: [{ name: 'attachment_id', kind: 'string' }] },
+      { value: 'compress', arguments: [{ name: 'mode', kind: 'string' }, { name: 'quality', kind: 'integer' }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'merge', arguments: [{ name: 'attachment_id', kind: 'string' }] },
+      { value: 'split', arguments: [{ name: 'start_page', kind: 'integer', required: true }, { name: 'end_page', kind: 'integer', required: true }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'rotate', arguments: [{ name: 'degrees', kind: 'integer', required: true }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'remove_pages', arguments: [{ name: 'pages', kind: 'string', required: true }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'add_page_numbers', arguments: [{ name: 'attachment_id', kind: 'string' }] },
+      { value: 'add_watermark', arguments: [{ name: 'watermark_text', kind: 'string', required: true }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'img_to_pdf', arguments: [{ name: 'attachment_id', kind: 'string' }] },
+      { value: 'to_text', arguments: [{ name: 'max_pages', kind: 'integer' }, { name: 'attachment_id', kind: 'string' }] },
+      { value: 'flatten', arguments: [{ name: 'attachment_id', kind: 'string' }] },
+      { value: 'edit_metadata', arguments: [{ name: 'author', kind: 'string' }, { name: 'title', kind: 'string' }, { name: 'subject', kind: 'string' }, { name: 'attachment_id', kind: 'string' }] },
     ],
   };
 
@@ -125,6 +125,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
               enum: [...ACTIONS],
               description:
                 'Operation: info | compress (mode: lossless|raster|gs|gs_printer|gs_ebook|gs_screen|gs_prepress, quality: 30-95 for raster) | merge (quote one PDF, attach another) | split (start_page, end_page) | rotate (degrees) | remove_pages (pages) | add_page_numbers | add_watermark (watermark_text) | img_to_pdf (attach image) | to_text (max_pages: 1-50) | flatten | edit_metadata (author, title, subject)',
+            },
+            attachment_id: {
+              type: 'string',
+              description: 'Optional media registry id (from <recent_media>) to operate on instead of the current/quoted attachment',
             },
             start_page: { type: 'integer', minimum: 1, description: 'split: first page (1-based inclusive)' },
             end_page: { type: 'integer', minimum: 1, description: 'split: last page (1-based inclusive)' },
@@ -191,7 +195,11 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
     let media: Awaited<ReturnType<typeof resolveTargetMedia>>;
     try {
-      media = await resolveTargetMedia(ctx);
+      media = await resolveTargetMedia(ctx, {
+        attachmentId: typeof args.attachment_id === 'string' ? args.attachment_id : undefined,
+        prefer: args.attachment_id ? undefined : 'recent',
+        mimeFilter: 'application/pdf',
+      });
     } catch (error: unknown) {
       log.error({ err: error, action, chatId: ctx.chatId }, 'PDF media resolution failed');
       return t(lang, 'pdf.error', { msg: getErrorMessage(error) });

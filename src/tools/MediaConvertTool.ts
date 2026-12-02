@@ -26,6 +26,10 @@ import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { resolveTargetMedia, loadMediaBytes } from '../utils/mediaResolve';
 import { EXT_MIME, extensionFor } from '../utils/mimeTypes';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { writeFile, rm } from 'node:fs/promises';
+import { getTempRoot } from '../utils/mediaShared';
 
 const log = logger.child({ module: 'MediaConvertTool' });
 
@@ -240,24 +244,39 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
       await ctx.react?.('⚙️');
       await ctx.reply(t(lang, 'convert.starting'));
 
-      const inputBuffer = await loadMediaBytes(media);
       const extIn = extensionFor(media.mime || 'video/mp4');
       const baseArgs = FORMAT_ARGS[targetFmt];
       const extraArgs = buildConvertArgs(targetFmt, args.resolution, args.fps, args.quality, args.preset);
       const ffmpegArgs = mergeFfmpegArgs(baseArgs, extraArgs);
 
-      log.info({ from: extIn, to: targetFmt, resolution: args.resolution, fps: args.fps, quality: args.quality, preset: args.preset, inputSize: inputBuffer.length, chatId: ctx.chatId }, 'Media conversion started');
+      log.info({ from: extIn, to: targetFmt, resolution: args.resolution, fps: args.fps, quality: args.quality, preset: args.preset, chatId: ctx.chatId }, 'Media conversion started');
 
-      const outputBuffer = await FFmpegConverter.convert(inputBuffer, ffmpegArgs, extIn, targetFmt, {
-        signal: signal ?? ctx.signal,
-      });
+      // Path-based: no input buffer, no output buffer — the file goes straight to sendMedia.
+      const outPath = path.join(getTempRoot(), `convert-${crypto.randomUUID()}.${targetFmt}`);
+      if (media.path) {
+        await FFmpegConverter.convertPath(media.path, outPath, ffmpegArgs, targetFmt, {
+          signal: signal ?? ctx.signal,
+        });
+      } else {
+        // Fallback for buffer-only sources: write once, then convert from path.
+        const inputPath = path.join(getTempRoot(), `convert-in-${crypto.randomUUID()}.${extIn}`);
+        await writeFile(inputPath, await loadMediaBytes(media), { mode: 0o600 });
+        try {
+          await FFmpegConverter.convertPath(inputPath, outPath, ffmpegArgs, targetFmt, {
+            signal: signal ?? ctx.signal,
+          });
+        } finally {
+          await rm(inputPath, { force: true });
+        }
+      }
 
-      log.debug({ from: extIn, to: targetFmt, outputSize: outputBuffer.length }, 'Media conversion completed');
+      log.debug({ from: extIn, to: targetFmt, outPath }, 'Media conversion completed');
 
-      await ctx.sendMedia(outputBuffer, {
-        mimetype: FORMAT_MIME[targetFmt],
-        filename: `converted.${targetFmt}`,
-      });
+      try {
+        await ctx.sendMedia({ path: outPath, mimetype: FORMAT_MIME[targetFmt], filename: `converted.${targetFmt}` });
+      } finally {
+        await rm(outPath, { force: true });
+      }
 
       return t(lang, 'convert.success');
     } catch (error: unknown) {

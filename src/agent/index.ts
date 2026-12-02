@@ -53,6 +53,7 @@ import {
   secureDefinition,
   validateAndAuthorizeInvocation,
 } from '../tools';
+import { isToolExecutionError } from '../tools/errors';
 
 const log = logger.child({ module: 'Agent' });
 import { FlowHandler } from '../core/FlowHandler';
@@ -116,9 +117,14 @@ function getAllowedTools(
 }
 
 function resolveToolResultText(result: ToolResult): string {
-  return typeof result === 'object' && result !== null && 'text' in result
-    ? result.text
-    : result;
+  if (typeof result === 'object' && result !== null) {
+    if ('code' in result && 'retryable' in result && 'message' in result) {
+      // ToolError — format as structured JSON for the LLM
+      return JSON.stringify({ error: { code: result.code, message: result.message, retryable: result.retryable } });
+    }
+    if ('text' in result && typeof result.text === 'string') return result.text;
+  }
+  return result as string;
 }
 
 function isChatCommand(text: string): boolean {
@@ -458,6 +464,8 @@ async function executeRequestedToolCalls(
       // would throw out of this catch and discard the entire turn.
       toolResultText = err instanceof ToolAdmissionError
         ? `Error: ${t(options.ctx.language, 'tool.rate_limited')}`
+        : isToolExecutionError(err)
+        ? JSON.stringify({ error: { code: err.error.code, message: err.error.message, retryable: err.error.retryable } })
         : `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
     }
 
@@ -933,6 +941,18 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // transcript is a normal outcome there.
         await ctx.mediaReady;
         await syncDbMedia();
+        // Register inbound media in the room registry
+        try {
+          const { registerMedia } = await import('../db/roomMediaRegistry');
+          if (ctx.mediaPath && ctx.mimeType) {
+            const { statSync } = await import('node:fs');
+            registerMedia({ roomKey: roomIdentity.roomKey, direction: 'in', mimeType: ctx.mimeType, path: ctx.mediaPath, size: statSync(ctx.mediaPath).size, senderId: ctx.senderId, providerMessageId: ctx.messageId });
+          }
+          if (ctx.quoted?.mediaPath && ctx.quoted.mimeType) {
+            const { statSync } = await import('node:fs');
+            registerMedia({ roomKey: roomIdentity.roomKey, direction: 'in', mimeType: ctx.quoted.mimeType, path: ctx.quoted.mediaPath, size: statSync(ctx.quoted.mediaPath).size, senderId: ctx.quoted.senderId, providerMessageId: ctx.quoted.stanzaId });
+          }
+        } catch (err) { log.warn({ err }, '[Agent] Failed to register inbound media'); }
       } else {
         // Background sync for passive ingestion; awaited so the DB row is
         // consistent (mediaPath/mimeType set) when handleIncomingMessage returns.
@@ -1051,6 +1071,22 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       ...(memoryContext ? [{ role: 'user' as const, content: memoryContext }] : []),
     ];
 
+    // V9.0: Inject recent media registry block so the AI can reference media by ID
+    try {
+      const { getRecentMedia } = await import('../db/roomMediaRegistry');
+      const recentRows = getRecentMedia(roomIdentity.roomKey, { limit: 10 });
+      if (recentRows.length > 0) {
+        const items = recentRows.map(r => {
+          const ageMs = Date.now() - r.createdAt.getTime();
+          const ageMin = Math.floor(ageMs / 60000);
+          const ageStr = ageMin < 1 ? '<1m' : ageMin < 60 ? `${ageMin}m` : `${Math.floor(ageMin/60)}h`;
+          const label = r.label ?? `${r.mimeType}, ${(r.size / 1024 / 1024).toFixed(1)} MB`;
+          return `  <item id="${r.id}" mime="${r.mimeType}" dir="${r.direction}" age="${ageStr}" label="${label}" />`;
+        }).join('\n');
+        messagesForAI.push({ role: 'user', content: `<recent_media>\n${items}\n</recent_media>` });
+      }
+    } catch { /* non-fatal */ }
+
     /**
      * V7.13: Build content parts for a message with media.
      *
@@ -1071,14 +1107,22 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       if (!mediaPath || !existsSync(mediaPath)) return textContext;
 
       if (!embedInline) {
-        // History context: just tell the AI what kind of media was there
+        // History context: look up registry ID for this media path
+        let mediaId = '';
+        try {
+          const { getRecentMedia } = await import('../db/roomMediaRegistry');
+          const rows = getRecentMedia(roomIdentity.roomKey, { limit: 50 });
+          const match = rows.find(r => r.path === mediaPath);
+          if (match) mediaId = match.id;
+        } catch { /* non-fatal */ }
+        const idSuffix = mediaId ? `, id=${mediaId}` : '';
         const mediaLabel = mimeType.startsWith('image/')
-          ? '[Image attached]'
+          ? `[Image attached${idSuffix}]`
           : mimeType.startsWith('video/')
-          ? '[Video attached]'
+          ? `[Video attached${idSuffix}]`
           : mimeType.startsWith('audio/')
-          ? '[Audio attached]'
-          : `[Attachment: ${mimeType}]`;
+          ? `[Audio attached${idSuffix}]`
+          : `[Attachment: ${mimeType}${idSuffix}]`;
         return `${textContext}\n${mediaLabel}`;
       }
 

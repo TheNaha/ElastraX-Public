@@ -163,6 +163,8 @@ export const REQUIRED_INDEXES = [
   'user_roles_role_idx',
   'user_roles_scope_idx',
   'user_roles_scope_room_key_idx',
+  'room_media_room_key_created_at_idx',
+  'room_media_expires_at_idx',
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {

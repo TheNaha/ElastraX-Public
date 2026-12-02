@@ -10,7 +10,9 @@
  */
 
 import { existsSync } from 'fs';
+import { createReadStream } from 'fs';
 import { readFile } from 'fs/promises';
+import { Readable } from 'stream';
 import type { MessageContext } from '../core/MessageContext';
 
 /** A located media file. At least one of `path` / `buffer` is always set. */
@@ -32,6 +34,10 @@ export interface ResolveMediaOptions {
   /** Hook invoked right before an on-demand download (e.g. a reaction emoji). */
   beforeDownload?: () => void | Promise<void>;
   attachmentId?: string;
+  /** Registry lookup: 'recent' = any direction, 'recent_in' = inbound only, 'recent_out' = outbound only. */
+  prefer?: 'current' | 'quoted' | 'recent' | 'recent_in' | 'recent_out';
+  /** Mime prefix filter for registry fallback (e.g. 'application/pdf'). */
+  mimeFilter?: string;
 }
 
 type MediaCarrier = { mediaPath?: string; mimeType?: string };
@@ -58,25 +64,45 @@ export async function resolveTargetMedia(
   ctx: MessageContext,
   opts: ResolveMediaOptions = {},
 ): Promise<ResolvedMedia | null> {
+  // Step 0: explicit attachmentId — check registry first, then provider descriptors
   if (opts.attachmentId) {
+    const { getMediaById } = await import('../db/roomMediaRegistry');
+    const roomKey = ctx.roomKey ?? '';
+    const row = roomKey ? getMediaById(opts.attachmentId, roomKey) : null;
+    if (row && existsSync(row.path)) return { path: row.path, mime: row.mimeType };
     const attachment = ctx.mediaAttachments?.find(candidate => candidate.id === opts.attachmentId);
     if (!attachment) throw new Error(`Attachment not found: ${opts.attachmentId}`);
     await ctx.selectMediaAttachment?.(opts.attachmentId);
   }
 
+  // Steps 1-2: current message, then quoted
   const direct = await findOnDisk(ctx);
   if (direct) return direct;
 
-  // A background download may still be in flight — give it a chance to land.
+  // Step 3: wait for background download
   await ctx.mediaReady;
   const late = await findOnDisk(ctx);
   if (late) return late;
 
+  // Step 4: on-demand download
   if (opts.useDownloader && ctx.downloadMedia) {
     await opts.beforeDownload?.();
     const buffer = await ctx.downloadMedia(opts.attachmentId);
     if (!buffer) return null;
     return { mime: ctx.mimeType || ctx.quoted?.mimeType || '', buffer };
+  }
+
+  // Step 5: registry fallback — most recent matching media in room
+  if (opts.prefer && opts.prefer.startsWith('recent')) {
+    const { getRecentMedia, RECENT_WINDOW_MS } = await import('../db/roomMediaRegistry');
+    const roomKey = ctx.roomKey ?? '';
+    if (roomKey) {
+      const direction = opts.prefer === 'recent_in' ? 'in' : opts.prefer === 'recent_out' ? 'out' : undefined;
+      const rows = getRecentMedia(roomKey, { direction, mimeTypePrefix: opts.mimeFilter, windowMs: RECENT_WINDOW_MS, limit: 1 });
+      if (rows.length > 0 && existsSync(rows[0].path)) {
+        return { path: rows[0].path, mime: rows[0].mimeType };
+      }
+    }
   }
 
   return null;
@@ -86,5 +112,12 @@ export async function resolveTargetMedia(
 export async function loadMediaBytes(media: ResolvedMedia): Promise<Buffer> {
   if (media.buffer) return media.buffer;
   if (media.path) return readFile(media.path);
+  throw new Error('ResolvedMedia has neither path nor buffer');
+}
+
+/** Open a readable stream for a {@link ResolvedMedia} regardless of how it was sourced. */
+export async function loadMediaStream(media: ResolvedMedia): Promise<Readable> {
+  if (media.path) return createReadStream(media.path);
+  if (media.buffer) return Readable.from(media.buffer);
   throw new Error('ResolvedMedia has neither path nor buffer');
 }

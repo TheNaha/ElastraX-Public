@@ -117,6 +117,64 @@ export class FFmpegConverter {
       await ffmpegConverterDeps.fs.rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
+
+  /**
+   * Path-based conversion: no input buffer, no output read.
+   * Returns the output path; the caller owns (and must delete) it.
+   */
+  static async convertPath(
+    inputPath: string,
+    outputPath: string,
+    args: string[],
+    extOut: string,
+    options: FFmpegConvertOptions = {},
+  ): Promise<string> {
+    validateExtension(extOut);
+    validateArguments(args);
+    const maxOutputBytes = normalizeOutputLimit(options.maxOutputBytes);
+    const timeoutMs = options.timeoutMs ?? 120_000;
+    const parentDir = path.resolve(
+      process.env.ELASTRAX_FFMPEG_DIR
+      || process.env.ELASTRAX_TEST_FFMPEG_DIR
+      || path.join(os.tmpdir(), 'elastrax-ffmpeg'),
+    );
+    const jobId = crypto.randomBytes(16).toString('hex');
+    const jobDir = path.join(parentDir, jobId);
+    const jobOutputPath = path.join(jobDir, `output.${extOut}`);
+
+    await ffmpegConverterDeps.fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
+    await ffmpegConverterDeps.fs.chmod(parentDir, 0o700);
+    await ffmpegConverterDeps.fs.mkdir(jobDir, { recursive: false, mode: 0o700 });
+    try {
+      const argsList = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath, ...args, jobOutputPath];
+      const run = ffmpegConverterDeps.runProcess ?? (runOptions => runBoundedProcess({ ...runOptions, spawn: ffmpegConverterDeps.spawn }));
+      await run({
+        command: 'ffmpeg',
+        args: argsList,
+        cwd: jobDir,
+        kind: 'ffmpeg',
+        timeoutMs,
+        signal: options.signal,
+        stdoutLimitBytes: 64 * 1024,
+        stderrLimitBytes: 64 * 1024,
+        env: { TMPDIR: jobDir },
+        spawn: ffmpegConverterDeps.spawn,
+        watchDirectory: { path: jobDir, maxBytes: HARD_MEDIA_MAX_BYTES },
+      });
+      const info = await ffmpegConverterDeps.fs.stat(jobOutputPath);
+      if (!info.isFile()) throw new Error('FFmpeg output is not a regular file.');
+      if (info.size > maxOutputBytes) throw new Error(`FFmpeg output exceeds ${maxOutputBytes} bytes.`);
+      await ffmpegConverterDeps.fs.rename(jobOutputPath, outputPath);
+      log.debug({ extOut, outputSize: info.size }, 'FFmpeg path conversion completed');
+      return outputPath;
+    } catch (error) {
+      const message = safeErrorMessage(error, 1000);
+      log.error({ err: error, extOut }, 'FFmpeg path conversion failed');
+      throw new Error(`FFmpeg error: ${message.slice(0, 1000)}`, { cause: error });
+    } finally {
+      await ffmpegConverterDeps.fs.rm(jobDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
 }
 
 function validateExtension(extension: string): void {
