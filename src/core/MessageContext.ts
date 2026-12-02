@@ -250,7 +250,7 @@ export interface MessageContext {
    * When `options.path` is set, the provider reads from disk to avoid buffering.
    * The legacy `sendMedia(buffer, options)` form is still supported.
    */
-  sendMedia(bufferOrOptions: Buffer | SendMediaOptions, options?: SendMediaOptions): Promise<void>;
+  sendMedia(bufferOrOptions: SendMediaInput, options?: SendMediaOptions): Promise<void>;
 
   /**
    * Send a composed webp sticker natively back to the current chat
