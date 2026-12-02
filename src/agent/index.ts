@@ -1098,6 +1098,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
      *                    plain-text note describing the attachment — used for history messages
      *                    so we don't flood providers with every image ever sent.
      */
+    // V9.0: Resolve the registry id for history media in ONE query for the whole
+    // turn. buildMediaParts runs inside Promise.all(history.map(...)), so the
+    // previous per-message getRecentMedia(limit:50) issued up to M queries of 50
+    // rows each on the hottest path; the result set is identical for every call
+    // in a turn (inbound media is registered above, before the history fetch).
+    const mediaIdByPath = new Map<string, string>();
+    try {
+      const { getRecentMedia } = await import('../db/roomMediaRegistry');
+      for (const row of getRecentMedia(roomIdentity.roomKey, { limit: 50 })) {
+        if (!mediaIdByPath.has(row.path)) mediaIdByPath.set(row.path, row.id);
+      }
+    } catch { /* non-fatal */ }
+
     const buildMediaParts = async (
       mediaPath: string,
       mimeType: string,
@@ -1108,13 +1121,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
 
       if (!embedInline) {
         // History context: look up registry ID for this media path
-        let mediaId = '';
-        try {
-          const { getRecentMedia } = await import('../db/roomMediaRegistry');
-          const rows = getRecentMedia(roomIdentity.roomKey, { limit: 50 });
-          const match = rows.find(r => r.path === mediaPath);
-          if (match) mediaId = match.id;
-        } catch { /* non-fatal */ }
+        const mediaId = mediaIdByPath.get(mediaPath) ?? '';
         const idSuffix = mediaId ? `, id=${mediaId}` : '';
         const mediaLabel = mimeType.startsWith('image/')
           ? `[Image attached${idSuffix}]`
