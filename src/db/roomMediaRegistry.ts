@@ -3,7 +3,7 @@
  * @description Room-scoped media registry. Writes and queries `room_media` rows.
  */
 
-import { and, desc, eq, gt, lt } from 'drizzle-orm';
+import { and, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { db } from './index';
@@ -67,11 +67,21 @@ export interface RecentMediaOptions {
   limit?: number;
 }
 
+/** Escape LIKE metacharacters so a literal mime string matches by prefix only. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 /** Most-recent registry rows for a room, newest first. */
 export function getRecentMedia(roomKey: string, opts: RecentMediaOptions = {}) {
   const conditions = [eq(roomMedia.roomKey, roomKey), gt(roomMedia.expiresAt, new Date())];
   if (opts.direction) conditions.push(eq(roomMedia.direction, opts.direction));
-  if (opts.mimeTypePrefix) conditions.push(eq(roomMedia.mimeType, opts.mimeTypePrefix));
+  if (opts.mimeTypePrefix) {
+    // Prefix match with an explicit ESCAPE so LIKE metacharacters in the prefix
+    // (e.g. a literal '%') are matched literally, not as wildcards.
+    const pattern = `${escapeLike(opts.mimeTypePrefix)}%`;
+    conditions.push(sql`${roomMedia.mimeType} LIKE ${pattern} ESCAPE '\\'`);
+  }
   if (opts.windowMs !== undefined) {
     conditions.push(gt(roomMedia.createdAt, new Date(Date.now() - opts.windowMs)));
   }
