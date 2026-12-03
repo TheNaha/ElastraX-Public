@@ -135,10 +135,12 @@ A permission check requires the **exact** role: `user` is implicit for everyone 
 | `MEDIA_CLEANUP_INTERVAL_MS` | integer | `21600000` (6 h) | no | Periodic cleanup interval for cached media files. Range 60,000–86,400,000. |
 | `MEDIA_RETENTION_HOURS` | integer | `72` | no | Delete cached media files older than this many hours. Range 1–8,760. |
 | `ELASTRAX_MEDIA_DIR` | string | `./data/media` | no | Media storage directory. |
+| `ELASTRAX_TEMP_DIR` | string | `./data/tmp` | no | Scratch directory for media conversion, FFmpeg and Ghostscript jobs. Validated non-empty at startup; resolved once by `src/utils/mediaShared.ts`. |
 | `MEDIA_STORAGE_MAX_FILES` | integer | `1000` | no | Max media files stored. |
 | `MEDIA_STORAGE_MAX_MB` | integer | `500` | no | Max media storage in MB. |
 | `ELASTRAX_DOWNLOAD_DIR` | string | *(unset)* | no | Binary path override. |
-| `ELASTRAX_FFMPEG_DIR` | string | *(unset)* | no | Binary path override. |
+| `ELASTRAX_FFMPEG_DIR` | string | *(unset)* | no | Binary path override (also the FFmpeg job directory). |
+| `ELASTRAX_GS_DIR` | string | *(unset)* | no | Ghostscript job directory. Defaults to `ELASTRAX_TEST_GS_DIR`, then `<os.tmpdir()>/elastrax-gs`. |
 
 ## 10. Voice Transcription
 
@@ -233,6 +235,7 @@ On-demand digests are always available in-chat via `/digest [hours]` (1–168).
 | `KB_OCR_MAX_BYTES` | integer | `8388608` | no | Max bytes for OCR input (8 MB). |
 | `KB_OCR_MAX_OUTPUT_TOKENS` | integer | `2048` | no | Max output tokens from the vision model. |
 | `KB_OCR_TIER` | integer | `0` | no | Model tier for OCR. |
+| `PDF_RASTER_MAX_PAGES` | integer | `200` | no | Max pages `pdf_tool compress` `raster` mode will rasterise. Capped at 200 in code, so it can only lower the limit. |
 
 ## 17. Reaction Feedback
 
@@ -291,6 +294,7 @@ Each flag governs exactly one tool; unset means the tool is not registered at al
 |---|---|---|---|
 | `ELASTRAX_TEST_DOWNLOAD_DIR` | string | *(unset)* | Override download directory for tests (used by `DownloadTool`). |
 | `ELASTRAX_TEST_FFMPEG_DIR` | string | *(unset)* | Override FFmpeg/ffprobe directory for tests (used by media conversion). |
+| `ELASTRAX_TEST_GS_DIR` | string | *(unset)* | Override Ghostscript job directory for tests (used by `GSConverter`). |
 | `ADMIN_COOKIE_INSECURE` | boolean | `false` | Allow insecure cookies for local/admin dev (sets cookie `Secure=false`). Only for loopback over plain HTTP. |
 | `FIXTURE_DUMP_DIR` | string | `./test/fixtures/wa_messages` | Fixture output directory. |
 | `ALLOW_FIXTURE_DUMP` | boolean | `false` | Set `true` only for `bun run fixtures:dump`. Disabled in production. |

@@ -13,7 +13,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Memory** | `/memory`, `/mem` | Manages private, consented long-term facts (RAG). Storage needs prior consent (`consent` action); `group` scope requires the `admin` role. Stored facts are inert data and are never treated as instructions. See [Architecture §8](./architecture.md#8-storage--long-term-memory). |
 | **Knowledge** | `/kb` | Room shared document knowledge base: index, search, list, remove attached/quoted documents (or remove one entry by `document_id`; omitting the id clears the room). Indexing and removing change shared room state, so they require the `admin` role; search and list are open to any member. Images and scanned PDFs are OCR'd with a vision-capable model when `KB_OCR_ENABLED` is set (default on); a failed transcription of either answers the localised `kb.ocr_failed`, not a raw provider error. |
 | **Translate** | `/translate` | Translates text or quoted messages to specified languages. |
-| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: compress, merge, split, rotate, remove pages, watermark, and convert image-to-PDF. `merge` merges immediately when one PDF is quoted and another attached; with only one file it starts the collection flow. `add_watermark` draws with a WinAnsi standard font, so characters it cannot encode (emoji, CJK) are dropped from the label; a label with nothing encodable left is refused with a localised message instead of a raw font error. `img_to_pdf` rejects an image over 32 MiB and a run whose images total over 128 MiB, before any file is embedded. |
+| **PDF Toolkit** | `/pdf` | A massive suite of PDF operations: info, compress, merge, split, rotate, remove pages, page numbers, watermark, image-to-PDF, extract text (with OCR), flatten, edit metadata. `compress` has four mode families: `lossless` (default, re-save), `raster` (JPEG, drops text), and `gs` / `gs_printer` / `gs_ebook` / `gs_screen` / `gs_prepress` (Ghostscript `pdfwrite`, needs `gs` on `PATH`). `merge` merges immediately when one PDF is quoted and another attached; with only one file it starts the collection flow. `add_watermark` draws with a WinAnsi standard font, so characters it cannot encode (emoji, CJK) are dropped from the label; a label with nothing encodable left is refused with a localised message instead of a raw font error. `img_to_pdf` rejects an image over 32 MiB and a run whose images total over 128 MiB, before any file is embedded. `to_text` falls back to OCR for scanned/text-less PDFs and answers the localised `kb.ocr_failed` when that fails. Every action accepts an optional `attachment_id` (see [Room media registry](#room-media-registry)). |
 | **Reminder** | `/remind` | Schedules cron-like or countdown reminders using a background task queue. |
 | **Ping** | `/ping` | Returns exact system latency, uptime, and memory usage. |
 | **Digest** | `/digest` | On-demand conversation digest for the last N hours (1-168); nightly/weekly digests also run automatically. |
@@ -23,8 +23,8 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | Tool | Alias | Description |
 |------|-------|-------------|
 | **Download** | `/dl` | Downloads audio or video from 1000+ sites (YouTube, TikTok, Twitter) via `yt-dlp`. Enforces file size limits dynamically. |
-| **Make Sticker** | `/sticker` | Converts attached/quoted images, videos, and GIFs into WhatsApp WebP stickers using `node-webpmux` and `ffmpeg`. |
-| **Media Convert** | `/convert`, `/cv` | Converts audio and video formats using `ffmpeg` (e.g., `.ogg` to `.mp3`, or `.mkv` to `.mp4`). Optional `resolution` (`720p` or `640x480`), `fps`, `quality` (CRF for video, bitrate such as `128k` for audio) and `preset` (encoder preset) are applied when given. |
+| **Make Sticker** | `/sticker` | Converts attached/quoted images, videos, and GIFs into WhatsApp WebP stickers using `node-webpmux` and `ffmpeg`. Accepts an optional `attachment_id` (see [Room media registry](#room-media-registry)). |
+| **Media Convert** | `/convert`, `/cv` | Converts audio and video formats using `ffmpeg` (e.g., `.ogg` to `.mp3`, or `.mkv` to `.mp4`). Optional `resolution` (`720p` or `640x480`), `fps`, `quality` (CRF for video, bitrate such as `128k` for audio) and `preset` (encoder preset) are applied when given. Accepts an optional `attachment_id` (see [Room media registry](#room-media-registry)). |
 | **Transcribe** | `/transcribe`| Transcribes Voice Notes and audio files using a configured Whisper endpoint. |
 | **Speak** | `/speak` | Sends a reply as a voice note via text-to-speech (opt-in: registered only when TTS is configured — `TTS_API_KEY`, plus `TTS_VOICE` for ElevenLabs). |
 
@@ -60,6 +60,33 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Software Search** | `/searchsoftware`, `/findsoftware` | Searches trusted sites for desktop software. Opt-in: registered only when `ENABLE_SOFTWARE_SEARCH` is set. |
 | **Reload Plugins** | `/reload` | Owner-only: reloads the tool registry and re-evaluates plugin files from `src/plugins/` so edited code takes effect (opt-in: requires `ENABLE_PLUGIN_RELOAD=true` and `PLUGIN_ALLOWED_PERMISSIONS` including `owner`). |
 | **Owner Admin** | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` | Owner-only: broadcast to all chats, leave a group, `system_info` (memory/uptime/room count), and `pinout` (log inventory under `LOG_ROOT`). `leave` checks the platform capability first, so a platform without `leaveGroup` (Discord) answers "not supported" instead of announcing a departure. `pinout` sizes every rotated shard, lists the newest 25 and an "…and N more" line, and reports one unreadable shard instead of failing the whole listing. |
+
+## Room media registry
+
+Every inbound and outbound media file is recorded in the `room_media` table
+(`src/db/roomMediaRegistry.ts`, migration `0027_room_media`) with a stable UUID.
+The registry is what lets a model address a file from an earlier turn, and what
+lets a tool operate on a specific attachment instead of "the current one".
+
+- **Registration.** The agent registers inbound media (current and quoted) once
+  per turn; each provider registers the files it sends. Registration is a dynamic
+  import behind `try/catch`, so a registry failure never blocks live traffic.
+- **`<recent_media>` block.** Before the LLM call the agent injects up to 10 of
+  the room's newest rows as `<item id=… mime=… dir=… age=… label=… />` entries.
+  History rows that carry media get an `id=<uuid>` suffix in their text note, so
+  an id stays addressable across turns and rolling summaries.
+- **`attachment_id`.** `pdf_tool` (every action), `convert_media` and `sticker`
+  accept an optional `attachment_id`. Resolution order (`resolveTargetMedia` in
+  `src/utils/mediaResolve.ts`): the registry row for that id → the provider's
+  attachment descriptor → the current message's cached file → the quoted
+  message's cached file → wait for `ctx.mediaReady` and retry → an on-demand
+  `ctx.downloadMedia()` → the newest matching registry row (for `pdf_tool`, the
+  newest `application/pdf` row in the 10-minute `RECENT_WINDOW_MS`). An id that
+  matches no row and no descriptor is an error, not a silent fallback.
+- **Expiry.** Rows carry `expires_at = now + MEDIA_RETENTION_HOURS` (default
+  72 h). `deleteExpiredMedia()` deletes the row and unlinks its file; it runs
+  inside the retention pass (`AppRuntime.runRetention`) on startup and every
+  24 h. See [Database](./database.md#room-media-registry).
 
 ## Execution model
 

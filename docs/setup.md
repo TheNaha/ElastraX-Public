@@ -14,7 +14,7 @@ Use `bun.lock` for all dependency operations. Do not mix npm or another package 
 bun install --frozen-lockfile
 ```
 
-FFmpeg and yt-dlp are optional for text-only local operation and required for media features. The container supplies pinned copies automatically (FFmpeg is checksum-verified; yt-dlp is pinned by version).
+FFmpeg, Ghostscript (`gs`) and yt-dlp are optional for text-only local operation and required for media features. FFmpeg and `gs` are needed for media conversion and the `pdf_tool compress` `gs*` modes; yt-dlp is needed for downloads. The container supplies pinned copies automatically (FFmpeg is checksum-verified; yt-dlp is pinned by version; Ghostscript is installed from the base image). Verify them with `ffmpeg -version`, `gs --version` and `yt-dlp --version`.
 
 ## 2. Configure the environment
 
@@ -72,7 +72,7 @@ A Telegram user id is a numeric snowflake and can never match `BOT_OWNER_JID`, s
 
 ## 4. Optional integrations
 
-- Ollama: set `AI_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1`, model, and tier.
+- Ollama: add `ollama` to `AI_PROVIDERS` and set the per-provider variables the code reads — `AI_<NAME>_BASE_URL=http://127.0.0.1:11434/v1`, `AI_<NAME>_MODEL=<model>`, `AI_<NAME>_TIER` — with `<NAME>` = `OLLAMA`. There is no dedicated `AI_OLLAMA_*` variable; the generic `AI_<NAME>_*` pattern is the only mechanism.
 - SearXNG: set `SEARXNG_URL`; keep the service on a trusted local/private network.
 - Transcription: set `TRANSCRIBE_ENDPOINT` (https, or http only on a loopback or literal private-network address, or with `ALLOW_INSECURE_HTTP_ENDPOINTS=true`) and `TRANSCRIBE_API_KEY` when required by the endpoint.
 - Seerr: set `SEERR_API_URL`, `SEERR_API_KEY`, and a separate 24+ byte `SEERR_WEBHOOK_SECRET`.

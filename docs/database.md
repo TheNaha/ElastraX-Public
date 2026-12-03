@@ -42,6 +42,27 @@ The default handle is a singleton exposed as `db` (Drizzle client) and `sqlite` 
 
 Snapshots are missing for some old migrations, and drizzle-kit diffs against the newest snapshot.
 
+## Room media registry
+
+Migration `0027_room_media` adds the `room_media` table and two indexes (both in
+`REQUIRED_INDEXES`): `room_media_room_key_created_at_idx (room_key, created_at)`
+and `room_media_expires_at_idx (expires_at)`.
+
+Each row is one media file the bot has sent or received: `id` (UUID),
+`room_key`, `direction` (`in`/`out`), `mime_type`, `path`, `size`, optional
+`label` and `provider_message_id`, `sender_id`, `created_at`, and `expires_at`
+(`created_at + MEDIA_RETENTION_HOURS`, default 72 h). `src/db/roomMediaRegistry.ts`
+owns the writes and queries; `resolveTargetMedia` (`src/utils/mediaResolve.ts`)
+and the agent's `<recent_media>` block are the readers. See
+[Tools §Room media registry](./tools.md#room-media-registry) for the model-facing
+contract.
+
+`deleteExpiredMedia()` deletes expired rows and unlinks their files. It is wired
+into `AppRuntime.runRetention` (startup and every 24 h), alongside the retention
+pass, so a file is removed by the registry's own expiry rather than by the
+message-retention knobs. Deletes are idempotent; a file that is already gone is
+ignored.
+
 ## Retention
 
 `src/db/retention.ts` deletes terminal and stale inbox/outbox rows, sent one-off reminders, flow sessions, and old messages according to the `RETENTION_*` knobs. Independently of those knobs, it clears `messages.raw_message`, `media_path`, and `mime_type` for rows older than 7 days. It defaults to dry-run. `scripts/runRetention.ts` exposes `--apply`. Retention runs on startup and every 24 h via AppRuntime (only when a durable messaging store is present), and overlaps with the hourly outbox prune; deletes are idempotent. The exported `applyRetentionPolicy` validates its own day counts and throws a `TypeError` for a non-finite or negative value, because the CLI and tests call it directly while only the env path was validated: `NaN` would bind as NULL and delete nothing while logging success, and a negative value would put the cutoff in the future and delete everything.

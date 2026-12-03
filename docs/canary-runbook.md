@@ -104,8 +104,22 @@ Record the digest in the run record and pin it for the canary:
 
 ```bash
 export ELASTRAX_IMAGE="ghcr.io/thenaha/elastrax@sha256:<digest>"
-docker compose config | grep -F "$ELASTRAX_IMAGE"     # confirm the pin is in effect
 ```
+
+**The pin only takes effect if `docker-compose.yml` has an active `image:`
+line.** In the current file the `bot` service's `image:` is commented out and
+the service builds from context, so `ELASTRAX_IMAGE` is not interpolated and
+`docker compose up -d --no-build bot` rebuilds locally instead of pinning the
+digest. Confirm which mode you are in before relying on the pin:
+
+```bash
+docker compose config | grep -E 'image:|build:'      # an `image:` line means the pin applies
+```
+
+If only `build:` is present, either restore `image: ${ELASTRAX_IMAGE:-…}` in
+`docker-compose.yml` (see F-01 in the 2026-12-03 docs audit) or run the canary
+from a verified local build and record the `bun.lock`/commit instead of a
+digest.
 
 Rules:
 
@@ -117,10 +131,10 @@ Rules:
 
 1. Announce the window and stop the bot. `docker compose stop bot` sends SIGTERM and waits the configured 75 s grace period (queue drain ≤15 s, outbox drain ≤15 s, provider stop ≤10 s per provider in parallel, scheduler/digest drains ≤10 s each) so in-flight replies and the media queue drain.
 2. Confirm it is fully stopped before starting anything: `docker compose ps -a bot` shows no running container, and no second process holds the data volume.
-3. Start the new image:
+3. Start the new image (add `--no-build` only when the compose file pins `image:` — see the note in section 3):
 
 ```bash
-ELASTRAX_IMAGE="ghcr.io/thenaha/elastrax@sha256:<digest>" docker compose up -d --no-build bot
+ELASTRAX_IMAGE="ghcr.io/thenaha/elastrax@sha256:<digest>" docker compose up -d bot
 docker compose ps
 docker compose logs --tail 200 bot
 ```

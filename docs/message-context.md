@@ -24,7 +24,7 @@
 | `mediaPath` | `string` | no | Local cached path of downloaded media. |
 | `mimeType` | `string` | no | MIME type of the media. |
 | `mediaReady` | `Promise<void>` | yes | Resolves once lazy media acquisition has completed. Constructing a context does not start downloads. |
-| `mediaAttachments` | `MediaAttachmentDescriptor[]` | no | Attachment descriptors with `id`, `index`, `origin` (`current`\|`quoted`), `state` (`pending`\|`ready`\|`skipped`\|`error`), `providerId`, `filename`, `mimeType`, `sizeBytes`, `mediaPath`, `error`. |
+| `mediaAttachments` | `MediaAttachmentDescriptor[]` | no | Attachment descriptors with `id`, `index`, `origin` (`current`\|`quoted`), `state` (`pending`\|`ready`\|`skipped`\|`error`), `providerId`, `filename`, `mimeType`, `sizeBytes`, `mediaPath`, `error`. The `id` is the value a tool's `attachment_id` argument accepts (see [Room media registry](./tools.md#room-media-registry)). |
 | `selectedAttachmentId` | `string` | no | Currently selected attachment id. |
 | `selectMediaAttachment` / `getMediaAttachment` | function | no | Attachment accessors. |
 | `quoted` | `{ messageType, body, text, senderId, hasMedia, stanzaId?, mediaPath?, mimeType?, rawMessage }` | no | Quoted/replied-to message context. A quoted attachment is described to the model with a short note, not embedded as an image: only the current message's own image is sent inline, because inlining a quoted image would double the image cost of every reply. Tools that need the file select the quoted descriptor. |
@@ -43,7 +43,7 @@
 | `editMessage` | `(key, text) => Promise<void>` | Edit a previously sent message by key (streaming updates). |
 | `react` | `(emoji) => Promise<void>` | React with an emoji. |
 | `downloadMedia` | `(attachmentId?) => Promise<Buffer \| null>` | Download media buffer from current or quoted message. `null` means there is no media; a selection that cannot be served throws instead — `UNSUPPORTED` for an attachment skipped at the hard size cap, `INVALID_TARGET` for an id matching no descriptor. |
-| `sendMedia` | `(buffer, options?) => Promise<void>` | Send binary media (image/audio/video/document). `options.ptt` for WhatsApp voice notes. |
+| `sendMedia` | `(bufferOrOptions, options?) => Promise<void>` | Send binary media (image/audio/video/document). Pass a `Buffer`, or a `SendMediaOptions` object whose `path` (file on disk) or `stream` makes the provider read from disk instead of buffering. `options.ptt` for WhatsApp voice notes. |
 | `sendSticker` | `(buffer) => Promise<void>` | Send a composed WebP sticker natively. |
 | `deleteMessage` | `(key?) => Promise<void>` | Delete a message (defaults to current incoming). WhatsApp: only bot's own messages deletable for everyone. |
 | `forwardMessage` | `(targetJid, text?) => Promise<void>` | Forward to another chat JID/channel id. |

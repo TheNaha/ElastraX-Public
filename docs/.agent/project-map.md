@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `6ca9441` (maintenance pass 17; docs re-verified 2026-12-01)
-**Date:** 2026-12-01
+**Recorded Commit:** `16d285d` (maintenance pass 18 + post-pass media-registry optimisation; docs re-verified 2026-12-03)
+**Date:** 2026-12-03
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
@@ -68,6 +68,7 @@ ElastraX/
 │   │   └── seerr/SeerrClient.ts
 │   ├── tools/
 │   │   ├── BaseTool.ts          # Abstract tool with JSON schema and metadata
+│   │   ├── errors.ts            # ToolError / ToolExecutionError + TOOL_ERROR_CODES
 │   │   ├── access.ts            # isToolAccessible: the one visibility predicate (registry, /menu, /find_tools, slash)
 │   │   ├── registry.ts          # Builtin registry, plugin loader, admission, mutability table
 │   │   ├── index.ts             # Registry re-export
@@ -82,6 +83,7 @@ ElastraX/
 │   │   ├── schema.ts            # Drizzle table definitions
 │   │   ├── migrations.ts        # Journal/checksum validation and schema contract
 │   │   ├── rooms.ts             # Room-key registry and resolution (schema-catalog probes memoised per handle)
+│   │   ├── roomMediaRegistry.ts # Room-scoped media registry (room_media): register/lookup/expire
 │   │   ├── roomLanguage.ts      # Room language lookup for code with no MessageContext (reminders, webhooks, digests)
 │   │   ├── runtime.ts           # Runtime lease table
 │   │   ├── retention.ts         # Message/delivery retention pruning
@@ -105,6 +107,9 @@ ElastraX/
 │   ├── types/                   # Shared type declarations
 │   └── utils/                   # Shared infrastructure and services (see each file's header)
 │                                #   ModelRouter.ts — provider table, tier failover, circuit opening
+│                                #   GSConverter.ts — Ghostscript PDF compression (allowlisted args, bounded)
+│                                #   mediaResolve.ts — one "which media file?" resolver (registry + descriptors)
+│                                #   httpBody.ts — bounded fetch-body reader (truncate option)
 │                                #   toolAccess.ts — shared tool guards (binding lookup, permission check)
 │                                #   i18n.ts — en/id translation table and t()
 │                                #   netAddress.ts — loopback/private/CGNAT host classification for endpoint validation

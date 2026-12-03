@@ -9,7 +9,7 @@ Bun `1.3.14` is the single supported runtime for local development, CI, and cont
 Requirements for native development:
 
 - Bun 1.3.14
-- FFmpeg and yt-dlp available on `PATH` only when media conversion/downloading is used
+- FFmpeg, Ghostscript (`gs`) and yt-dlp available on `PATH` only when media conversion, PDF `gs*` compression or downloading is used
 - an AI provider and credentials
 
 ## Quick start
