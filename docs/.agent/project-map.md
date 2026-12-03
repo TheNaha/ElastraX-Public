@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `16d285d` (maintenance pass 18 + post-pass media-registry optimisation; docs re-verified 2026-12-03)
-**Date:** 2026-12-03
+**Recorded Commit:** `438d487` + the uncommitted maintenance pass-19 refactor tree on `maintenance/pass-19` (internal consolidation only — shared `normalizeLocale`, `hasDurableStore`, `formatUptime(ms)`, `SearxSearchToolBase` helpers; no contract change; docs re-verified 2026-12-04)
+**Date:** 2026-12-04
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---
@@ -79,7 +79,7 @@ ElastraX/
 │   ├── flows/
 │   │   └── registry.ts          # Built-in flow processor registration
 │   ├── db/
-│   │   ├── index.ts             # bun:sqlite handle, Drizzle client, startup migration
+│   │   ├── index.ts             # bun:sqlite handle, Drizzle client, hasDurableStore probe, startup migration
 │   │   ├── schema.ts            # Drizzle table definitions
 │   │   ├── migrations.ts        # Journal/checksum validation and schema contract
 │   │   ├── rooms.ts             # Room-key registry and resolution (schema-catalog probes memoised per handle)

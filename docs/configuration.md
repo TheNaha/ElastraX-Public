@@ -60,7 +60,7 @@ Global (single-provider or no-prefix) equivalents: `AI_TIER`, `AI_SUPPORTS_IMAGE
 | `AI_VERBOSE_LOGS` | boolean | `false` | no | Print raw AI prompts/responses to terminal. |
 | `AI_MAX_TOOL_ITERATIONS` | integer | `8` | no | Max LLM loop iterations per AI turn (each iteration may emit tool calls). Range 1–20. |
 | `AI_MAX_TOOL_CALLS` | integer | `8` | no | Hard cap on tool calls inside one turn. `TurnBudget` clamps any value above **8**; the env var can only lower it. |
-| `AI_MAX_PARALLEL_TOOLS` | integer | `4` | no | Hard cap on concurrent tool calls in one batch. `TurnBudget` clamps any value above **4**; the env var can only lower it. |
+| `AI_MAX_PARALLEL_TOOLS` | integer | `4` | no | Cap on concurrent tool calls **when a caller executes them through `TurnBudget.runToolCalls`**. `TurnBudget` clamps any value above **4**, so the env var can only lower it. The current agent loop executes tool calls sequentially and never calls `runToolCalls`, so today the value has no effect on the LLM path (flagged: audit-2026-12-04, NEW-1). |
 | `AI_MAX_TOOL_RESULT_BYTES` | integer | `1048576` (1 MB) | no | Largest single tool result, in bytes. Range 1,024–10,485,760. |
 | `AI_MAX_TOOL_RESULT_BYTES_TOTAL` | integer | `4194304` (4 MB) | no | Largest sum of tool results in one turn. Range 1,024–41,943,040. |
 | `AI_OPERATIONAL_CONTEXT_LIMIT` | integer | `1000` | no | Cap used for operational/tool context trimming. Range 1–10,000. |
