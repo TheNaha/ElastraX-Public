@@ -36,7 +36,7 @@ import { dateKey, nowISO } from './date';
 import { getErrorMessage } from './errorUtils';
 import { getModelRouter } from './ModelRouter';
 import { MediaService } from './MediaService';
-import { t, type Locale } from './i18n';
+import { t, normalizeLocale, type Locale } from './i18n';
 import {
   inferRoomPlatform,
   keyPlatformOf,
@@ -340,7 +340,7 @@ export async function defaultCallLLM(prompt: string): Promise<string> {
 }
 
 function localeFor(lang: string | null | undefined): Locale {
-  return lang === 'id' ? 'id' : 'en';
+  return normalizeLocale(lang);
 }
 
 /**

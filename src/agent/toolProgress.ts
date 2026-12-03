@@ -1,5 +1,6 @@
 import type { MessageContext } from '../core/MessageContext';
 import { t } from '../utils/i18n';
+import { stripControlChars } from '../utils/errorUtils';
 
 export type ToolStepState = 'running' | 'completed' | 'failed';
 
@@ -14,11 +15,9 @@ export interface ToolProgressStep {
 export function sanitizeInlineText(value: unknown, maxLen = 60): string {
   if (value === null || value === undefined) return '';
   const raw = String(value);
-  const text = Array.from(raw, character => {
-    const code = character.charCodeAt(0);
-    return code < 32 || code === 127 ? ' ' : character;
-  })
-    .join('')
+  // `stripControlChars` is the one control-character policy (errorUtils); this
+  // was a second copy of the same `code < 32 || code === 127` rule.
+  const text = stripControlChars(raw)
     .replace(/\s+/g, ' ')
     .trim();
   if (text.length <= maxLen) return text;

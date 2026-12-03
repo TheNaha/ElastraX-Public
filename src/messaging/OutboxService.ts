@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
-import { sqlite, withImmediateTransaction } from '../db';
+import { hasDurableStore, sqlite, withImmediateTransaction } from '../db';
 import { normalizeTimestampExpression } from '../db/retention';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
@@ -90,7 +90,7 @@ export class OutboxService {
     keyParts: string[],
     options?: number | OutboxEnqueueOptions,
   ): string {
-    if (process.env.NODE_ENV === 'test' && typeof (sqlite as unknown as { query?: unknown }).query !== 'function') {
+    if (process.env.NODE_ENV === 'test' && !hasDurableStore()) {
       return `test:${randomUUID()}`;
     }
     const { availableAt = Date.now(), roomKey: explicitRoomKey, mentions } = enqueueOptions(options);
@@ -165,7 +165,7 @@ export class OutboxService {
     keyParts: string[],
     options?: number | OutboxEnqueueOptions,
   ): string {
-    if (process.env.NODE_ENV === 'test' && typeof (sqlite as unknown as { query?: unknown }).query !== 'function') {
+    if (process.env.NODE_ENV === 'test' && !hasDurableStore()) {
       return `test:${randomUUID()}`;
     }
     const { availableAt = Date.now(), roomKey: explicitRoomKey } = enqueueOptions(options);

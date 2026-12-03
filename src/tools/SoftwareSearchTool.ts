@@ -1,7 +1,6 @@
 import { isExactTrustedHostname } from './BaseTool';
 import { logger } from '../utils/logger';
-import { SearxSearchToolBase, type SearchToolArgs } from './SearxSearchToolBase';
-import type { MessageContext } from '../core/MessageContext';
+import { SearxSearchToolBase } from './SearxSearchToolBase';
 import type { SearXngRawResult } from './searchUtils';
 import { t } from '../utils/i18n';
 
@@ -37,17 +36,12 @@ export class SoftwareSearchTool extends SearxSearchToolBase {
     super();
   }
 
-  async execute(args: SearchToolArgs, ctx: MessageContext): Promise<string> {
-    if (!this.isEnabled()) return t(ctx.language, 'search.software.disabled');
-    return super.execute(args, ctx);
+  protected override disabledMessage(lang: string): string {
+    return t(lang, 'search.software.disabled');
   }
 
   protected override formatResults(lang: string, results: SearXngRawResult[], query: string): string {
-    const trusted = results.filter((result) => result.url ? isTrustedSoftwareUrl(result.url) : false);
-    // See GameSearchTool: the base class checks for zero results before this
-    // filter, so an all-untrusted set must fall back to the no-results message.
-    if (trusted.length === 0) return this.noResultsMessage(lang, query);
-    return super.formatResults(lang, trusted, query);
+    return this.formatTrustedResults(lang, results, query, isTrustedSoftwareUrl);
   }
 
   protected override resultsHeader(lang: string, query: string): string {

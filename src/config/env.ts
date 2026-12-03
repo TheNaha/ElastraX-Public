@@ -1,5 +1,6 @@
 import { logger } from '../utils/logger';
 import { isLoopbackHost as isLoopbackHostShared, isPrivateHost } from '../utils/netAddress';
+import { buildCloudflareBaseUrl } from './llm';
 
 type Env = Record<string, string | undefined>;
 
@@ -133,7 +134,7 @@ export function validateEnv(env: Env = process.env): void {
     if (!model) errors.push('AI_MODEL_NAME is required in single-provider mode');
 
     const baseUrl = validateUrl(
-      env.AI_API_BASE_URL || (env.AI_CF_ACCOUNT_ID ? `https://api.cloudflare.com/client/v4/accounts/${env.AI_CF_ACCOUNT_ID.trim()}/ai/v1` : ''),
+      env.AI_API_BASE_URL || buildCloudflareBaseUrl(env.AI_CF_ACCOUNT_ID),
       'AI_API_BASE_URL',
       errors,
       { required: true, allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings },
@@ -154,7 +155,7 @@ export function validateEnv(env: Env = process.env): void {
       }
       const upper = provider.toUpperCase();
       const baseUrl = validateUrl(
-        env[`AI_${upper}_BASE_URL`] || (env[`AI_${upper}_CF_ACCOUNT_ID`] ? `https://api.cloudflare.com/client/v4/accounts/${env[`AI_${upper}_CF_ACCOUNT_ID`]?.trim()}/ai/v1` : ''),
+        env[`AI_${upper}_BASE_URL`] || buildCloudflareBaseUrl(env[`AI_${upper}_CF_ACCOUNT_ID`]),
         `AI_${upper}_BASE_URL`,
         errors,
         { required: true, allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings },

@@ -200,12 +200,10 @@ function clampStreamPreview(text: string): string {
   // Measured in UTF-16 units, which is what the providers count when they decide
   // whether an edit needs a continuation. Counting code points let an all-emoji
   // answer reach 3600 units before the 1800-point cap applied.
-  if (text.length <= STREAM_PREVIEW_LIMIT) return text;
-  let end = STREAM_PREVIEW_LIMIT;
-  const last = text.charCodeAt(end - 1);
-  // Never split a surrogate pair: keep the high surrogate with its partner.
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, end)}…`;
+  //
+  // The surrogate-pair rule is `clampTextEnd`'s; this was a byte-for-byte copy
+  // of it, so a fix to the cut rule had to be made twice.
+  return `${clampTextEnd(text, STREAM_PREVIEW_LIMIT)}…`;
 }
 
 /**

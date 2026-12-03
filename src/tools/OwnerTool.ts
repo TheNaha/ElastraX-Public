@@ -16,6 +16,7 @@
 
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
+import { formatUptime } from './PingTool';
 import { db } from '../db';
 import { chatRooms } from '../db/schema';
 import { count, eq } from 'drizzle-orm';
@@ -48,19 +49,6 @@ type OwnerArgs = ToolArgs & {
   action?: 'broadcast' | 'leave' | 'system_info' | string;
   message?: string;
 };
-
-function formatUptime(seconds: number): string {
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-  const parts = [];
-  if (d > 0) parts.push(`${d}d`);
-  if (h > 0) parts.push(`${h}h`);
-  if (m > 0) parts.push(`${m}m`);
-  parts.push(`${s}s`);
-  return parts.join(' ');
-}
 
 export class OwnerTool extends BaseTool<OwnerArgs> {
   readonly name = 'owner_admin';
@@ -234,7 +222,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
 
     return [
       t(lang, 'owner.system_info_header'),
-      t(lang, 'owner.system_info_uptime', { uptime: formatUptime(process.uptime()) }),
+      t(lang, 'owner.system_info_uptime', { uptime: formatUptime(process.uptime() * 1000) }),
       t(lang, 'owner.system_info_rooms', { count: String(roomCount) }),
       t(lang, 'owner.system_info_memory', {
         used: String(Math.round(memUsage.heapUsed / 1024 / 1024)),

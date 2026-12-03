@@ -229,6 +229,23 @@ export const sqlite: Database = new Proxy({} as Database, {
   },
 });
 
+/**
+ * Whether the durable SQLite store is reachable.
+ *
+ * The `sqlite` proxy throws once `closeDatabase` has run (the lease heartbeat
+ * can close the handle mid-run), so callers that poll on a timer must probe it
+ * rather than let the throw escape. Four sites inlined the same
+ * `typeof (sqlite as { query?: unknown }).query === 'function'` duck-type —
+ * two of them outside a `try`, where a closed proxy would throw.
+ */
+export function hasDurableStore(): boolean {
+  try {
+    return typeof (sqlite as unknown as { query?: unknown }).query === 'function';
+  } catch {
+    return false;
+  }
+}
+
 export function closeDatabase(handle?: DatabaseHandle): void {
   const target = handle ?? defaultHandle;
   if (!target) {
