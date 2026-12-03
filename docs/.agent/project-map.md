@@ -1,6 +1,6 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `438d487` + the uncommitted maintenance pass-19 refactor tree on `maintenance/pass-19` (internal consolidation only — shared `normalizeLocale`, `hasDurableStore`, `formatUptime(ms)`, `SearxSearchToolBase` helpers; no contract change; docs re-verified 2026-12-04)
+**Recorded Commit:** `acdd66b` (maintenance pass 19 merged; internal consolidation only — shared `normalizeLocale`, `hasDurableStore`, `formatUptime(ms)`, `SearxSearchToolBase` helpers, dead `loadMediaStream`/`RoomMedia` removed; no contract change; docs re-verified 2026-12-04)
 **Date:** 2026-12-04
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
