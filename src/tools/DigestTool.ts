@@ -2,7 +2,7 @@ import { BaseTool, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { db } from '../db';
 import { chatRooms } from '../db/schema';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { getErrorMessage } from '../utils/errorUtils';
 import { defaultCallLLM, summarizeRoom } from '../utils/DigestService';
 import { chatRoomsRoomColumns, resolveRoomIdentity, roomIdentityCondition } from '../agent/roomKey';
@@ -45,7 +45,7 @@ export class DigestTool extends BaseTool {
       ? Math.min(MAX_HOURS, Math.max(MIN_HOURS, Math.floor(parsed!)))
       : 24;
 
-    const lang = ctx.language === 'id' ? 'id' : 'en';
+    const lang = normalizeLocale(ctx.language);
     // Room language and the digest itself are addressed by the canonical room
     // key; DigestService keeps the legacy chat-room-id fallback readable.
     const roomIdentity = resolveRoomIdentity(ctx);

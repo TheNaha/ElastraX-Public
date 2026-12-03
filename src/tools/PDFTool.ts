@@ -15,7 +15,7 @@ import { PDFParse } from 'pdf-parse';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { readOcrConfig, transcribeImage } from '../utils/ocr';
 import { join } from 'path';
-import { tmpdir } from 'os';
+import { getTempRoot } from '../utils/mediaShared';
 
 const log = logger.child({ module: 'PDFTool' });
 
@@ -480,7 +480,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
         gs: '-dPDFSETTINGS=/default',
       };
       const setting = settingsMap[mode] ?? '-dPDFSETTINGS=/default';
-      const outPath = join(tmpdir(), `elastrax-gs-out-${Date.now()}.pdf`);
+      // The configured temp root (`ELASTRAX_TEMP_DIR`), like every other
+      // conversion path; a bare `tmpdir()` ignored the operator's setting and
+      // could write to a different filesystem than the destination.
+      const outPath = join(getTempRoot(), `elastrax-gs-out-${Date.now()}.pdf`);
       try {
         await GSConverter.convert(inputPath, outPath, [setting], { timeoutMs: 120_000 });
         const info = await stat(outPath);

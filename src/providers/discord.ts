@@ -18,9 +18,13 @@ import { MessageContext, ReplyOptions, type MediaAttachmentDescriptor, type RawP
 import { roleSatisfies } from '../core/roleAccess';
 import { logger } from '../utils/logger';
 import { safeErrorMessage, stripControlChars, toError } from '../utils/errorUtils.js';
+import { exponentialBackoff } from '../utils/backoff';
 import { AuthService } from '../utils/AuthService';
 import { IdentityService } from '../utils/IdentityService';
 import { chunkTextDiscord, splitTextAtUtf16Limit } from '../utils/textChunking';
+import { readResponseBytesBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
+
+const log = logger.child({ module: 'Discord' });
 
 export const DISCORD_TEXT_LIMIT = 2000;
 
@@ -101,7 +105,7 @@ async function destroyQuietly(client: { destroy(): unknown }): Promise<void> {
   try {
     await client.destroy();
   } catch (error) {
-    logger.debug({ err: error }, '[Discord] Client destroy failed');
+    log.debug({ err: error }, 'Client destroy failed');
   }
 }
 
@@ -138,7 +142,7 @@ export class DiscordProvider implements BotProvider {
     if (!token || token === 'dummy_token_here') {
       this.providerStatus = 'not_configured';
       this.providerError = null;
-      logger.warn('[Discord] DISCORD_BOT_TOKEN is missing or is dummy. Discord provider is not operational.');
+      log.warn('DISCORD_BOT_TOKEN is missing or is dummy. Discord provider is not operational.');
       return;
     }
     const generation = ++this.generation;
@@ -171,7 +175,7 @@ export class DiscordProvider implements BotProvider {
       // gateway was still shutting down, and a rejection escaped as an unhandled
       // rejection, which is fatal under Bun's default policy.
       await destroyQuietly(client);
-      logger.info('[Discord] Disconnected.');
+      log.info('Disconnected.');
     }
   }
 
@@ -228,9 +232,9 @@ export class DiscordProvider implements BotProvider {
       await IdentityService.upsertIdentity(ownerId, ownerId, undefined, 'discord');
       if (generation !== this.generation) return;
       await AuthService.setRole(ownerId, 'owner', 'global', 'discord', 'system:startup');
-      logger.info({ ownerId }, '[Discord] Owner role seeded');
+      log.info({ ownerId }, 'Owner role seeded');
     } catch (error) {
-      logger.error({ err: error, ownerId }, '[Discord] Failed to seed owner role');
+      log.error({ err: error, ownerId }, 'Failed to seed owner role');
     }
   }
 
@@ -260,7 +264,7 @@ export class DiscordProvider implements BotProvider {
       this.providerError = null;
       this.reconnectAttempts = 0;
       if (!first) return;
-      logger.info(`[Discord] Logged in as ${client.user?.tag ?? 'unknown'}.`);
+      log.info(`Logged in as ${client.user?.tag ?? 'unknown'}.`);
       void this.seedOwner(generation);
     };
     // 'clientReady' is the current name; 'ready' is still emitted by the pinned
@@ -270,7 +274,7 @@ export class DiscordProvider implements BotProvider {
     client.on(Events.ShardReconnecting, () => {
       if (this.client !== client) return;
       if (this.providerStatus === 'running') this.providerStatus = 'backoff';
-      logger.warn('[Discord] Gateway reconnecting');
+      log.warn('Gateway reconnecting');
     });
     // A resume finishes with `shardResume`/`shardReady`, never with `ready`:
     // discord.js emits READY once per login, not per reconnect, and a reconnect
@@ -296,14 +300,14 @@ export class DiscordProvider implements BotProvider {
       // this the counter stayed high after a resume, so the next `login()`
       // failure slept for minutes instead of retrying quickly.
       this.reconnectAttempts = 0;
-      if (wasBackoff) logger.info('[Discord] Gateway resumed');
+      if (wasBackoff) log.info('Gateway resumed');
     };
     client.on(Events.ShardResume, markResumed);
     client.on(Events.ShardReady, markResumed);
     client.on(Events.ShardError, (error: unknown) => {
       if (this.client !== client) return;
       this.providerError = toError(error);
-      logger.error({ err: error }, '[Discord] Gateway shard error');
+      log.error({ err: error }, 'Gateway shard error');
     });
     client.on(Events.ShardDisconnect, (event: { code?: number; reason?: string }) => {
       if (this.client !== client) return;
@@ -312,7 +316,7 @@ export class DiscordProvider implements BotProvider {
       // instead of leaving a zombie client that claims to be operational.
       this.providerStatus = 'error';
       this.providerError = new Error(`Discord gateway closed unrecoverably (code ${event?.code ?? 'unknown'}): ${event?.reason ?? 'no reason given'}`);
-      logger.error({ code: event?.code, reason: event?.reason }, '[Discord] Gateway disconnected unrecoverably');
+      log.error({ code: event?.code, reason: event?.reason }, 'Gateway disconnected unrecoverably');
     });
     // Reactions on the bot's own replies are the cheapest quality signal
     // available. The recorder drops anything that is not a recent bot message,
@@ -328,7 +332,7 @@ export class DiscordProvider implements BotProvider {
           removed: false,
         });
       } catch (error) {
-        logger.debug({ err: error }, '[Discord] Failed to record reaction feedback');
+        log.debug({ err: error }, 'Failed to record reaction feedback');
       }
     });
     client.on(Events.MessageReactionRemove, (reaction, user) => {
@@ -342,7 +346,7 @@ export class DiscordProvider implements BotProvider {
           removed: true,
         });
       } catch (error) {
-        logger.debug({ err: error }, '[Discord] Failed to record reaction removal');
+        log.debug({ err: error }, 'Failed to record reaction removal');
       }
     });
 
@@ -353,7 +357,7 @@ export class DiscordProvider implements BotProvider {
         const ctx = await this.createContext(message, generation);
         if (ctx) await this.messageHandler(ctx);
       } catch (error) {
-        logger.error({ err: error, msgId: message.id }, '[Discord] Unhandled messageCreate error');
+        log.error({ err: error, msgId: message.id }, 'Unhandled messageCreate error');
       }
     });
     try {
@@ -404,9 +408,9 @@ export class DiscordProvider implements BotProvider {
       if (this.client !== client || generation !== this.generation) return;
       if (this.providerStatus === 'running' || this.providerStatus === 'stopped') return;
       this.providerError = new ProviderLifecycleError('discord', 'READY after login');
-      logger.error(
+      log.error(
         { attempt: this.reconnectAttempts },
-        '[Discord] Gateway did not become ready within the deadline; retrying',
+        'Gateway did not become ready within the deadline; retrying',
       );
       // Drop the half-open client so the retry builds a fresh one.
       this.client = null;
@@ -425,15 +429,15 @@ export class DiscordProvider implements BotProvider {
    */
   private scheduleReconnect(generation: number): void {
     if (generation !== this.generation || this.providerStatus === 'stopped' || this.reconnectTimer) return;
-    const delay = Math.min(1500 * 2 ** this.reconnectAttempts, 300_000);
+    const delay = exponentialBackoff(this.reconnectAttempts + 1, { baseMs: 1500, maxMs: 300_000 });
     this.reconnectAttempts += 1;
     this.providerStatus = 'backoff';
-    logger.info({ delayMs: delay, attempt: this.reconnectAttempts }, '[Discord] Scheduling reconnect');
+    log.info({ delayMs: delay, attempt: this.reconnectAttempts }, 'Scheduling reconnect');
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (generation !== this.generation || this.providerStatus === 'stopped') return;
       this.start().catch(error => {
-        logger.error({ err: error }, '[Discord] Reconnect start failed');
+        log.error({ err: error }, 'Reconnect start failed');
       });
     }, delay);
     this.reconnectTimer.unref?.();
@@ -475,7 +479,7 @@ export class DiscordProvider implements BotProvider {
           };
         }
       } catch (error) {
-        logger.warn({ err: error }, '[Discord] Failed to fetch quoted message');
+        log.warn({ err: error }, 'Failed to fetch quoted message');
       }
     }
 
@@ -536,7 +540,7 @@ export class DiscordProvider implements BotProvider {
       } catch (error) {
         descriptor.state = 'error';
         descriptor.error = safeErrorMessage(error);
-        logger.warn({ attachmentId: descriptor.id, err: error }, '[Discord] Failed to download attachment');
+        log.warn({ attachmentId: descriptor.id, err: error }, 'Failed to download attachment');
         if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error, error);
         return null;
       } finally {
@@ -718,7 +722,7 @@ export class DiscordProvider implements BotProvider {
                 await response.body?.cancel().catch(() => undefined);
                 throw new ProviderOperationError('discord', 'forwardMessage', `Discord attachment exceeds ${HARD_MEDIA_MAX_BYTES} bytes.`);
               }
-              const buffer = await readBoundedBody(response, HARD_MEDIA_MAX_BYTES, 'Discord attachment');
+              const buffer = await readDiscordBoundedBody(response, HARD_MEDIA_MAX_BYTES);
               files.push(new AttachmentBuilder(buffer, { name: attachment.name }));
             } finally {
               this.mediaControllers.delete(forwardController);
@@ -937,33 +941,21 @@ function validateDiscordMediaUrl(rawUrl: string): void {
 }
 
 /**
- * Read a response body into a Buffer, stopping as soon as it exceeds `maxBytes`.
+ * Read a Discord response body under `maxBytes`, as a provider error.
  *
- * Streaming the read is what makes the cap meaningful: a chunked response has no
- * `Content-Length`, so `arrayBuffer()` would have already buffered the whole
- * payload by the time a size check could run.
+ * This used to be a third bounded-body reader (no `Content-Length` fast path, no
+ * truncate option); `httpBody.readResponseBytesBounded` is the one
+ * implementation, and only the error type differs here.
  */
-async function readBoundedBody(response: Response, maxBytes: number, label: string): Promise<Buffer> {
-  if (!response.body) return Buffer.alloc(0);
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
+async function readDiscordBoundedBody(response: Response, maxBytes: number): Promise<Buffer> {
   try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new ProviderOperationError('discord', 'forwardMessage', `${label} exceeds ${maxBytes} bytes.`);
-      }
-      chunks.push(value);
+    return await readResponseBytesBounded(response, maxBytes, 'Discord attachment');
+  } catch (error) {
+    if (error instanceof ResponseBodyTooLargeError) {
+      throw new ProviderOperationError('discord', 'forwardMessage', error.message, undefined, 'UNSUPPORTED');
     }
-  } finally {
-    reader.releaseLock();
+    throw error;
   }
-  return Buffer.concat(chunks, total);
 }
 
 function defaultMediaFilename(mimeType?: string): string {

@@ -25,7 +25,7 @@ import {
   parseRoomReference,
   toRoomKey as toRoomKeyFormat,
 } from '../core/roomKeyFormat';
-import { sqlite } from '../db';
+import { hasDurableStore, sqlite } from '../db';
 import { logger } from '../utils/logger';
 import {
   SUPPORTED_PLATFORMS,
@@ -57,8 +57,7 @@ type SqliteLike = {
 /** The live SQLite handle, or `null` when the database is not reachable. */
 function databaseHandle(): SqliteLike | null {
   try {
-    const candidate = sqlite as unknown as { query?: unknown };
-    return typeof candidate.query === 'function' ? (candidate as SqliteLike) : null;
+    return hasDurableStore() ? (sqlite as unknown as SqliteLike) : null;
   } catch {
     return null;
   }

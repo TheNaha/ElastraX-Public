@@ -53,6 +53,11 @@ export abstract class SearxSearchToolBase extends BaseTool<SearchToolArgs> {
   async execute(args: SearchToolArgs, ctx: MessageContext): Promise<string> {
     const lang = ctx.language ?? 'en';
     const query = args.query;
+    // Subclasses that gate on an opt-in flag override `isEnabled()`; the guard
+    // lived in both GameSearchTool and SoftwareSearchTool as the same two
+    // lines, ahead of every other check (so a disabled tool reports "disabled"
+    // rather than "missing query").
+    if (!this.isEnabled()) return this.disabledMessage(lang);
     if (!query) return t(lang, 'search.query_missing');
     if (!this.searxngUrl) return this.missingConfigMessage(lang);
 
@@ -81,6 +86,37 @@ export abstract class SearxSearchToolBase extends BaseTool<SearchToolArgs> {
       log.error({ err, query }, `${this.name} failed`);
       return this.failureMessage(lang, query);
     }
+  }
+
+  /**
+   * Message for a tool whose opt-in flag is off.
+   *
+   * `search.searxng_not_configured` is the neutral default; a subclass with its
+   * own `search.<x>.disabled` string overrides this.
+   */
+  protected disabledMessage(lang: string): string {
+    return t(lang, 'search.searxng_not_configured');
+  }
+
+  /**
+   * Render `results` with the trusted-only post-filter the game/software tools
+   * apply, falling back to the no-results message when nothing survives.
+   *
+   * Both subclasses carried a byte-identical `formatResults` override whose only
+   * job was this filter plus the fallback (the base class checks for zero results
+   * *before* the filter, so an all-untrusted set would otherwise render a header
+   * with no items). The labelling rule in {@link formatResults} is unchanged: it
+   * still receives whatever list it is given and tags each row.
+   */
+  protected formatTrustedResults(
+    lang: string,
+    results: SearXngRawResult[],
+    query: string,
+    isTrusted: (url: string) => boolean,
+  ): string {
+    const trusted = results.filter(result => (result.url ? isTrusted(result.url) : false));
+    if (trusted.length === 0) return this.noResultsMessage(lang, query);
+    return this.formatResults(lang, trusted, query);
   }
 
   /**

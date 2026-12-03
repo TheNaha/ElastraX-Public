@@ -31,6 +31,18 @@ import { APP_VERSION } from '../config/version';
 export type Locale = 'en' | 'id';
 
 /**
+ * Coerce an arbitrary language string to a supported locale.
+ *
+ * Six call sites inlined `lang === 'id' ? 'id' : 'en'` (webhook text
+ * selection, the scheduled-task context, the digest, `/digest`, and `t()`
+ * itself), so a new locale had to be threaded through all of them by hand.
+ * Unknown values fall back to `en`, which is `t()`'s documented behaviour.
+ */
+export function normalizeLocale(lang: string | null | undefined): Locale {
+  return lang === 'id' ? 'id' : 'en';
+}
+
+/**
  * Translation table. Exported so tests can enforce en/id key parity —
  * `t()` silently falls back to English for missing keys, which would
  * otherwise let locale drift ship unnoticed.
@@ -1558,7 +1570,7 @@ export const translations: Record<Locale, Record<string, string>> = {
  * the raw key.
  */
 export function hasTranslation(lang: string | undefined, key: string): boolean {
-  const locale: Locale = lang === 'id' ? 'id' : 'en';
+  const locale: Locale = normalizeLocale(lang);
   return translations[locale][key] !== undefined || translations.en[key] !== undefined;
 }
 
@@ -1570,7 +1582,7 @@ export function hasTranslation(lang: string | undefined, key: string): boolean {
  * @param vars - Optional map of {variable} placeholders to replace in the string
  */
 export function t(lang: string | undefined, key: string, vars: Record<string, string | number> = {}): string {
-  const locale: Locale = lang === 'id' ? 'id' : 'en';
+  const locale: Locale = normalizeLocale(lang);
   let str = translations[locale][key] ?? translations.en[key];
   if (str === undefined) {
     logger.warn({ key, locale }, '[i18n] Missing translation key');

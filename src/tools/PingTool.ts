@@ -6,7 +6,14 @@ import { logger } from '../utils/logger';
 const log = logger.child({ module: 'PingTool' });
 const PROCESS_START = Date.now();
 
-function formatUptime(ms: number): string {
+/**
+ * Format a duration in **milliseconds** as a compact uptime string.
+ *
+ * `OwnerTool` had its own `formatUptime(seconds)` with a different output shape;
+ * two functions with the same name and incompatible units is a silent 1000×
+ * bug waiting for a caller. Both now call this one with milliseconds.
+ */
+export function formatUptime(ms: number): string {
   const s = Math.floor(ms / 1000);
   const m = Math.floor(s / 60);
   const h = Math.floor(m / 60);

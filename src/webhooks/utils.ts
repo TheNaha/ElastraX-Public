@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { isLoopbackHost } from '../utils/netAddress';
+import { normalizeLocale } from '../utils/i18n';
 import type { WebhookBody } from './types';
 
 export class WebhookRequestError extends Error {
@@ -489,6 +490,6 @@ export function pickWebhookText(
   job: { text: string; textVariants?: Partial<Record<'en' | 'id', string>> },
   lang?: string | null,
 ): string {
-  const wanted = lang === 'id' ? 'id' : 'en';
+  const wanted = normalizeLocale(lang);
   return job.textVariants?.[wanted] ?? job.text;
 }

@@ -18,6 +18,7 @@ import {
   ScheduledTaskUnavailableError,
 } from '../utils/scheduledTasks';
 import { DigestService } from '../utils/DigestService';
+import { normalizeLocale } from '../utils/i18n';
 import { healthMetrics } from '../utils/HealthMetrics';
 import { logger } from '../utils/logger';
 import { WebhookServer } from '../webhookServer';
@@ -27,7 +28,7 @@ import { getMediaCleanupIntervalMs, getMediaRetentionHours, getQueueConfig } fro
 import { registryReady, mutatingToolNames } from '../tools';
 import { safeRegisterFlows } from '../flows/registry';
 import { FlowHandler } from '../core/FlowHandler';
-import { isSchemaReady, sqlite } from '../db';
+import { hasDurableStore, isSchemaReady } from '../db';
 import { runRetentionMaintenance } from '../db/maintenance';
 import { InboxService } from '../messaging/InboxService';
 import { OutboxService } from '../messaging/OutboxService';
@@ -196,19 +197,6 @@ export type AppRuntimeDeps = {
 
 export function resolveMediaCleanupIntervalMs(rawMediaCleanupInterval: string | undefined): number {
   return getMediaCleanupIntervalMs({ MEDIA_CLEANUP_INTERVAL_MS: rawMediaCleanupInterval });
-}
-
-function hasDurableMessagingStore(): boolean {
-  // The proxy throws once `closeDatabase` has run (the lease heartbeat can
-  // close the handle mid-run). Probing it must answer "no store" — the outbox
-  // and retention timers call this every second, and a throw here escaped to
-  // the global handler as a fatal shutdown instead of stopping quietly.
-  try {
-    const candidate = sqlite as unknown as { query?: unknown };
-    return typeof candidate.query === 'function';
-  } catch {
-    return false;
-  }
 }
 
 function isTestRuntime(): boolean {
@@ -380,7 +368,7 @@ export class AppRuntime {
       // Canonical room key first: every durable row filed for this message is
       // keyed on it, while providers keep using the raw ctx.chatId.
       const roomKey = this.attachRoomKey(ctx);
-      if (!hasDurableMessagingStore()) {
+      if (!hasDurableStore()) {
         this.messageQueue.enqueue(roomKey, async signal => {
           signal?.throwIfAborted();
           if (!ctx.signal && signal) Object.defineProperty(ctx, 'signal', { value: signal, configurable: true });
@@ -951,7 +939,7 @@ export class AppRuntime {
     provider: BotProvider,
     deniedToolNames: readonly string[],
   ): MessageContext {
-    const language = request.language === 'id' ? 'id' : 'en';
+    const language = normalizeLocale(request.language);
     const sendText: NonNullable<MessageContext['reply']> = async text => {
       if (request.signal?.aborted) return;
       if (request.signal) await provider.sendMessage(request.remoteRoomId, text, request.signal);
@@ -1005,7 +993,7 @@ export class AppRuntime {
   private startBackgroundTasks(): void {
     this.rateLimiterTimer = this.timers.setInterval(() => this.rateLimiter.prune(), 10 * 60 * 1000);
     this.rateLimiterTimer?.unref?.();
-    if (hasDurableMessagingStore()) {
+    if (hasDurableStore()) {
       this.processOutbox();
       this.outboxTimer = this.timers.setInterval(() => this.processOutbox(), 1_000);
       this.outboxTimer?.unref?.();
@@ -1093,7 +1081,7 @@ export class AppRuntime {
   }
 
   private runRetention(): void {
-    if (!hasDurableMessagingStore() || this.retentionPromise) return;
+    if (!hasDurableStore() || this.retentionPromise) return;
     this.retentionPromise = Promise.resolve()
       .then(() => {
         runRetentionMaintenance();
@@ -1110,7 +1098,7 @@ export class AppRuntime {
   }
 
   private processOutbox(): void {
-    if (!hasDurableMessagingStore() || this.outboxPromise) return;
+    if (!hasDurableStore() || this.outboxPromise) return;
     // A provider that finished connecting after boot gets its lanes here.
     this.reconcileProviderAdmission();
     const providers = new Map<string, BotProvider>(this.operationalProviders().map(provider => [provider.name, provider]));
@@ -1130,7 +1118,7 @@ export class AppRuntime {
   }
 
   private async drainOutbox(timeoutMs = 15_000): Promise<void> {
-    if (!hasDurableMessagingStore()) return;
+    if (!hasDurableStore()) return;
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (this.outboxPromise) await this.outboxPromise;

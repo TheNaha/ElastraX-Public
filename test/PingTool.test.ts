@@ -1,5 +1,5 @@
 import { expect, test, describe, mock } from 'bun:test';
-import { PingTool } from '../src/tools/PingTool';
+import { PingTool, formatUptime } from '../src/tools/PingTool';
 import { MessageContext } from '../src/core/MessageContext';
 
 describe('PingTool', () => {
@@ -56,5 +56,19 @@ describe('PingTool', () => {
 
     expect(result).toBeString();
     expect(result).toContain('ms');
+  });
+});
+
+describe('formatUptime', () => {
+  // D-10: OwnerTool used to keep a second `formatUptime(seconds)` with a
+  // different output shape. Both now take milliseconds; pin the unit so a
+  // future caller cannot reintroduce the 1000x mismatch.
+  test('takes milliseconds, not seconds', () => {
+    expect(formatUptime(0)).toBe('0s');
+    expect(formatUptime(999)).toBe('0s');
+    expect(formatUptime(1_000)).toBe('1s');
+    expect(formatUptime(61_000)).toBe('1m 1s');
+    expect(formatUptime(3_661_000)).toBe('1h 1m 1s');
+    expect(formatUptime(90_061_000)).toBe('1d 1h 1m');
   });
 });

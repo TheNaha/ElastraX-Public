@@ -93,6 +93,17 @@ describe('GameSearchTool', () => {
     expect(result.toLowerCase()).toContain('disabled');
   });
 
+  test('an all-untrusted result set falls back to the no-results message', async () => {
+    process.env.ENABLE_GAME_SEARCH = 'true';
+    const tool = new GameSearchTool();
+    // `formatResults` is protected; reach the subclass override through a
+    // bracket access (TS only enforces `protected` for dot access).
+    const rendered = tool['formatResults']('en', [
+      { title: 'Nope', url: 'https://nottrusted.example/?u=fitgirl-repacks.site', content: '' },
+    ], 'pack');
+    expect(rendered).toContain(t('en', 'search.game.no_results', { query: 'pack' }));
+  });
+
   test('execute without query returns error when enabled', async () => {
     process.env.ENABLE_GAME_SEARCH = 'true';
     const tool = new GameSearchTool();

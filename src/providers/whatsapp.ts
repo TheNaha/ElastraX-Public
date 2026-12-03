@@ -11,6 +11,7 @@ import qrcode from 'qrcode-terminal';
 import { and, eq, or } from 'drizzle-orm';
 import { noteBotMessageSent, recordReactionFeedback } from '../utils/feedback';
 import { safeErrorMessage, toError } from '../utils/errorUtils';
+import { exponentialBackoff } from '../utils/backoff';
 import { jidBareId } from '../utils/jid';
 import type { BotProvider, BotProviderStatus } from './BotProvider';
 import { ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
@@ -353,7 +354,7 @@ export class WhatsAppProvider implements BotProvider {
 
   private scheduleReconnect(generation: number): void {
     if (!this.desiredRunning || generation !== this.generation || this.reconnectTimer) return;
-    const delay = Math.min(1500 * 2 ** this.reconnectAttempts, 300_000);
+    const delay = exponentialBackoff(this.reconnectAttempts + 1, { baseMs: 1500, maxMs: 300_000 });
     this.reconnectAttempts++;
     this.providerStatus = 'backoff';
     logger.info({ delayMs: delay, attempt: this.reconnectAttempts }, '[WhatsApp] Scheduling reconnect');

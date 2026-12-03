@@ -29,7 +29,7 @@ import { BotProvider, type BotProviderStatus } from './BotProvider';
 import { createLazyPromise } from './media';
 import { MessageContext, type PlatformName, type ReplyOptions, type SendMediaOptions } from '../core/MessageContext';
 import type { MediaAttachmentDescriptor } from '../core/MessageContext';
-import { ProviderLifecycleError, ProviderOperationError } from './errors';
+import { ProviderLifecycleError, ProviderOperationError, ProviderStartError } from './errors';
 import { chunkTelegramText, clampTelegramCaption, TELEGRAM_TEXT_LIMIT } from './telegramText';
 import { splitTextAtUtf16Limit } from '../utils/textChunking';
 import { logger } from '../utils/logger';
@@ -38,6 +38,7 @@ import { IdentityService } from '../utils/IdentityService';
 import { readMediaBuffer, saveMediaResponse, type SavedMedia } from '../utils/MediaStorage';
 import { noteBotMessageSent, recordReactionFeedback } from '../utils/feedback';
 import { safeErrorMessage, toError } from '../utils/errorUtils';
+import { exponentialBackoff } from '../utils/backoff';
 import { abortable } from '../utils/withTimeout';
 import { roleSatisfies } from '../core/roleAccess';
 
@@ -305,7 +306,10 @@ export class TelegramProvider implements BotProvider {
         // dropped to 'running'. Clearing `this.bot` makes `isCurrent` fail, and
         // `stop()` cancels the long-poll. Storing the promise lets a later
         // `stop()` await the same close.
-        const error = new ProviderLifecycleError('telegram', 'Timed out authenticating with the Telegram API.');
+        // `ProviderLifecycleError` renders "…connection changed before
+        // <operation> completed.", so the operation slot takes a name; the
+        // sentence belongs in a `ProviderStartError`.
+        const error = new ProviderStartError('telegram', 'authenticate', 'Timed out authenticating with the Telegram API.');
         this.providerStatus = this.desiredRunning ? 'backoff' : 'stopped';
         this.providerError = error;
         this.bot = null;
@@ -382,7 +386,7 @@ export class TelegramProvider implements BotProvider {
     if (this.bootReject) {
       const reject = this.bootReject;
       this.bootReject = null;
-      reject(new ProviderLifecycleError('telegram', 'Provider stopped during startup.'));
+      reject(new ProviderStartError('telegram', 'startup', 'Provider stopped during startup.'));
     }
     // Abort in-flight media downloads: WhatsApp and Discord both do this, and a
     // download that outlives the shutdown keeps writing into the media
@@ -412,7 +416,7 @@ export class TelegramProvider implements BotProvider {
 
   private scheduleReconnect(generation: number): void {
     if (!this.desiredRunning || generation !== this.lifecycleGeneration || this.reconnectTimer) return;
-    const delay = Math.min(1500 * 2 ** this.reconnectAttempts, 300_000);
+    const delay = exponentialBackoff(this.reconnectAttempts + 1, { baseMs: 1500, maxMs: 300_000 });
     this.reconnectAttempts++;
     this.providerStatus = 'backoff';
     log.info({ delayMs: delay, attempt: this.reconnectAttempts }, '[Telegram] Scheduling reconnect');

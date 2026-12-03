@@ -10,9 +10,7 @@
  */
 
 import { existsSync } from 'fs';
-import { createReadStream } from 'fs';
 import { readFile } from 'fs/promises';
-import { Readable } from 'stream';
 import type { MessageContext } from '../core/MessageContext';
 
 /** A located media file. At least one of `path` / `buffer` is always set. */
@@ -112,12 +110,5 @@ export async function resolveTargetMedia(
 export async function loadMediaBytes(media: ResolvedMedia): Promise<Buffer> {
   if (media.buffer) return media.buffer;
   if (media.path) return readFile(media.path);
-  throw new Error('ResolvedMedia has neither path nor buffer');
-}
-
-/** Open a readable stream for a {@link ResolvedMedia} regardless of how it was sourced. */
-export async function loadMediaStream(media: ResolvedMedia): Promise<Readable> {
-  if (media.path) return createReadStream(media.path);
-  if (media.buffer) return Readable.from(media.buffer);
   throw new Error('ResolvedMedia has neither path nor buffer');
 }

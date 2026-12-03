@@ -499,8 +499,11 @@ export const roomMedia = sqliteTable('room_media', {
   expiresAtIdx: index('room_media_expires_at_idx').on(table.expiresAt),
 }));
 
-export type RoomMedia = typeof roomMedia.$inferSelect;
-
+/**
+ * `RoomMedia` (`typeof roomMedia.$inferSelect`) was exported here with no
+ * consumer anywhere in the repo; removed as provably unused. The table itself
+ * stays — `roomMedia` is the drizzle handle the registry queries.
+ */
 
 export const dbSchemaMeta = sqliteTable('db_schema_meta', {
   id: integer('id').primaryKey(),
