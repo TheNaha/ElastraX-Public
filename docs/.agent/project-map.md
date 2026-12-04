@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `acdd66b` (maintenance pass 19 merged; internal consolidation only — shared `normalizeLocale`, `hasDurableStore`, `formatUptime(ms)`, `SearxSearchToolBase` helpers, dead `loadMediaStream`/`RoomMedia` removed; no contract change; docs re-verified 2026-12-04)
-**Date:** 2026-12-04
+**Recorded Commit:** `1dab098` (maintenance pass 20 merged; internal refactors only — security-pin refresh for cross-spawn/minimatch/ws, surrogate-safe truncation in tool progress and webhook text via `clampTextEnd`, shared `exponentialBackoff`/`localeDisplayName`/`normalizeLocale` helpers, `SearxSearchToolBase` guard/format helpers, removed unused `RoomMedia` type export; no env var, route, tool, or schema-table change; docs re-verified 2026-12-05)
+**Date:** 2026-12-05
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---

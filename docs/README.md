@@ -28,5 +28,6 @@ Everything above is a living document: it describes the code at the current comm
 
 - [`maintenance/`](./maintenance/) — code audits written by the maintenance passes (`audit-YYYY-MM-DD.md`), including deferred decisions.
 - [`.audit/`](./.audit/) — documentation audits (`docs-audit-YYYY-MM-DD.md`): what was stale, what was changed, and what could not be verified.
+- [`.agent/specs/`](./.agent/specs/) — dated design/tech-debt specs kept as a record (for example the `mock.module` → `*Deps` migration), not kept current.
 
 The project map for agents is at [`.agent/project-map.md`](./.agent/project-map.md). It records the commit it was written at, so re-verify against the code once HEAD has moved.
