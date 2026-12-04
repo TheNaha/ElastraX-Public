@@ -1,6 +1,7 @@
 import type { MessageContext } from '../core/MessageContext';
 import { t } from '../utils/i18n';
 import { stripControlChars } from '../utils/errorUtils';
+import { clampTextEnd } from '../utils/textUtils';
 
 export type ToolStepState = 'running' | 'completed' | 'failed';
 
@@ -21,7 +22,9 @@ export function sanitizeInlineText(value: unknown, maxLen = 60): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (text.length <= maxLen) return text;
-  return `${text.slice(0, Math.max(1, maxLen - 1))}…`;
+  // `clampTextEnd` cuts on a UTF-16 boundary that cannot split a surrogate pair;
+  // a plain `slice` left a lone high surrogate that rendered as U+FFFD.
+  return `${clampTextEnd(text, Math.max(1, maxLen - 1))}…`;
 }
 
 export function extractSafeHost(rawUrl: unknown): string {
