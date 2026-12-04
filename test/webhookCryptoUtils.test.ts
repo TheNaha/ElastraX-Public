@@ -12,11 +12,14 @@ describe('truncateText', () => {
   });
 
   test('does not split a surrogate pair at the cut point', () => {
-    // 199 'a' then an astral emoji straddling the 200-unit cap (minus ellipsis).
-    const input = `${'a'.repeat(199)}😀${'b'.repeat(50)}`;
+    // boundedLength 200 -> cut at 199 units (indices 0..198). Place the astral
+    // emoji so its HIGH surrogate is the last kept unit (index 198): 198 'a'
+    // then the emoji. A plain slice(0,199) keeps the lone high surrogate.
+    const input = `${'a'.repeat(198)}😀${'b'.repeat(50)}`;
     const out = truncateText(input, 200);
     expect(out.endsWith('…')).toBe(true);
     expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(out).toBe(`${'a'.repeat(198)}…`);
   });
 });
 
