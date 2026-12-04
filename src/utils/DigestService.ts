@@ -36,7 +36,7 @@ import { dateKey, nowISO } from './date';
 import { getErrorMessage } from './errorUtils';
 import { getModelRouter } from './ModelRouter';
 import { MediaService } from './MediaService';
-import { t, normalizeLocale, type Locale } from './i18n';
+import { t, normalizeLocale, localeDisplayName, type Locale } from './i18n';
 import {
   inferRoomPlatform,
   keyPlatformOf,
@@ -357,7 +357,7 @@ export async function summarizeRoom(
   if (transcript.length === 0) return null;
 
   const callLLM = opts.deps?.callLLM ?? defaultCallLLM;
-  const language = opts.lang === 'id' ? 'Indonesian' : 'English';
+  const language = localeDisplayName(opts.lang);
   const prompt = [
     `These are chat messages from the last ${opts.hours} hours.`,
     'Write a concise summary as short bullet points covering:',
