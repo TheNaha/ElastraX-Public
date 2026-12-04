@@ -18,7 +18,7 @@
 
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { t } from '../utils/i18n';
+import { t, localeDisplayName } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getModelRouter } from '../utils/ModelRouter';
 import { ParameterValidator } from './ParameterValidator';
@@ -115,7 +115,7 @@ export class TranslateTool extends BaseTool<TranslateArgs> {
     const query = args.query ? String(args.query).trim() : '';
 
     // Determine default target language based on room language
-    let targetLang = lang === 'id' ? 'Indonesian' : 'English';
+    let targetLang = localeDisplayName(lang);
     let sourceText = '';
 
     const tokens = ParameterValidator.parseCommandString(query);

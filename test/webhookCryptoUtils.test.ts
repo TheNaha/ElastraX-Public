@@ -1,6 +1,27 @@
 import { createHmac } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
-import { safeSecretCompare, verifyGitHubSignature } from '../src/webhooks/utils';
+import { safeSecretCompare, verifyGitHubSignature, truncateText } from '../src/webhooks/utils';
+
+describe('truncateText', () => {
+  test('leaves short text untouched and appends an ellipsis past the cap', () => {
+    expect(truncateText('short', 200)).toBe('short');
+    const long = 'a'.repeat(300);
+    const out = truncateText(long, 200);
+    expect(out.endsWith('…')).toBe(true);
+    expect(out).toBe(`${'a'.repeat(199)}…`);
+  });
+
+  test('does not split a surrogate pair at the cut point', () => {
+    // boundedLength 200 -> cut at 199 units (indices 0..198). Place the astral
+    // emoji so its HIGH surrogate is the last kept unit (index 198): 198 'a'
+    // then the emoji. A plain slice(0,199) keeps the lone high surrogate.
+    const input = `${'a'.repeat(198)}😀${'b'.repeat(50)}`;
+    const out = truncateText(input, 200);
+    expect(out.endsWith('…')).toBe(true);
+    expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(out).toBe(`${'a'.repeat(198)}…`);
+  });
+});
 
 describe('webhook constant-time comparison', () => {
   test('accepts identical secrets and rejects different values or lengths', () => {

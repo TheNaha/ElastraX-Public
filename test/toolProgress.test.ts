@@ -23,6 +23,19 @@ describe('toolProgress helpers', () => {
       expect(sanitized.length).toBe(20);
       expect(sanitized.endsWith('…')).toBe(true);
     });
+
+    test('does not split a surrogate pair at the cut point', () => {
+      // maxLen 20 -> cut at 19 units (indices 0..18). Place the astral emoji so
+      // its HIGH surrogate is the last kept unit (index 18): 18 'a' then the
+      // emoji. A plain slice(0,19) keeps the lone high surrogate; clampTextEnd
+      // must drop it.
+      const input = `${'a'.repeat(18)}😀${'b'.repeat(10)}`;
+      const sanitized = sanitizeInlineText(input, 20);
+      expect(sanitized.endsWith('…')).toBe(true);
+      expect(sanitized).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      // The emoji is dropped whole; the kept head is the 18 'a'.
+      expect(sanitized).toBe(`${'a'.repeat(18)}…`);
+    });
   });
 
   describe('extractSafeHost', () => {

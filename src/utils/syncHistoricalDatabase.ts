@@ -5,6 +5,7 @@ import { logger } from './logger';
 import type { MessageContext } from '../core/MessageContext';
 import { ConfigService } from './ConfigService';
 import { sanitizeRawMessage } from './rawMessage';
+import { exponentialBackoff } from './backoff';
 import {
   chatRoomKeyInsertValues,
   chatRoomsRoomColumns,
@@ -64,7 +65,7 @@ async function withRetry<T>(operation: () => T | Promise<T>, attempts = 3): Prom
     } catch (error) {
       lastError = error;
       if (attempt < attempts) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(1_000, 50 * 2 ** (attempt - 1))));
+        await new Promise(resolve => setTimeout(resolve, exponentialBackoff(attempt, { baseMs: 50, maxMs: 1_000 })));
       }
     }
   }

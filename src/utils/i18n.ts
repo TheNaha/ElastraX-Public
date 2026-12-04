@@ -43,6 +43,17 @@ export function normalizeLocale(lang: string | null | undefined): Locale {
 }
 
 /**
+ * English display name of a locale, for prompts that must name the language.
+ *
+ * `TranslateTool` and `DigestService` each inlined `lang === 'id' ?
+ * 'Indonesian' : 'English'`; the agent uses a longer parenthetical label and
+ * keeps its own.
+ */
+export function localeDisplayName(lang: string | null | undefined): string {
+  return normalizeLocale(lang) === 'id' ? 'Indonesian' : 'English';
+}
+
+/**
  * Translation table. Exported so tests can enforce en/id key parity —
  * `t()` silently falls back to English for missing keys, which would
  * otherwise let locale drift ship unnoticed.

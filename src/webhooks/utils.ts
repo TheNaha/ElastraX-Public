@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { isLoopbackHost } from '../utils/netAddress';
 import { normalizeLocale } from '../utils/i18n';
+import { clampTextEnd } from '../utils/textUtils';
 import type { WebhookBody } from './types';
 
 export class WebhookRequestError extends Error {
@@ -89,7 +90,9 @@ export function normalizePriority(value: string | null): string | null {
 export function truncateText(text: string, maxLength: number): string {
   const boundedLength = Math.max(200, Math.trunc(maxLength));
   if (text.length <= boundedLength) return text;
-  return `${text.slice(0, boundedLength - 1)}…`;
+  // Surrogate-safe cut (see `clampTextEnd`): a plain slice could leave a lone
+  // high surrogate at the truncation point, rendered as U+FFFD downstream.
+  return `${clampTextEnd(text, boundedLength - 1)}…`;
 }
 
 export function mergeBindings<T extends { id: number }>(...bindingGroups: T[][]): T[] {
