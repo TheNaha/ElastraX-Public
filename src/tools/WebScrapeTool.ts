@@ -7,7 +7,7 @@ import { readResponseTextBounded } from '../utils/httpBody';
 import { clampTextEnd } from '../utils/textUtils';
 import { validateSsrfUrl } from '../providers/ssrf';
 import { redactUrl } from './DownloadTool';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'WebScrapeTool' });
 const esc = (s: string) => s.replace(/([*`_[\]\\])/g, '\\$1');
@@ -52,7 +52,7 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
 
   async execute(args: WebScrapeArgs, ctx: MessageContext): Promise<string> {
     const query = args.query;
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     if (!args.url) return t(lang, 'web_scrape.url_required');
     try {
       const url = new URL(args.url);

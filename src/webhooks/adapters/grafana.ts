@@ -1,12 +1,13 @@
 import type { WebhookBody } from '../types';
 import { asNonEmptyString, asRecord, toObjectArray } from '../utils';
 import { t } from '../../utils/i18n';
+import { clampTextEnd } from '../../utils/textUtils';
 
 /** Grafana alert notifications. `lang` is the target room's language. */
 export function adaptGrafana(body: WebhookBody, lang: string = 'en'): string {
   const alerts = toObjectArray(body.alerts);
   if (alerts.length === 0) {
-    return `${t(lang, 'webhook.grafana.alert', { title: t(lang, 'webhook.unknown') })}\n${JSON.stringify(body).slice(0, 300)}`;
+    return `${t(lang, 'webhook.grafana.alert', { title: t(lang, 'webhook.unknown') })}\n${clampTextEnd(JSON.stringify(body), 300)}`;
   }
 
   return alerts.map((alert) => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { assistantMessageText, clampTextEnd, stripPartialThinkTags, stripThinkTags } from '../src/utils/textUtils';
+import { assistantMessageText, clampTextEnd, stripPartialThinkTags, stripThinkTags, truncateUtf8ToBytes } from '../src/utils/textUtils';
 
 // Built from parts so the literal tags below cannot be reformatted or lost.
 const OPEN = '<' + 'think>';
@@ -20,6 +20,31 @@ describe('clampTextEnd', () => {
   test('returns empty for a non-positive limit', () => {
     expect(clampTextEnd('abc', 0)).toBe('');
     expect(clampTextEnd('abc', -1)).toBe('');
+  });
+});
+
+describe('truncateUtf8ToBytes', () => {
+  test('returns the input unchanged when within the byte cap', () => {
+    expect(truncateUtf8ToBytes('hello', 5)).toBe('hello');
+    expect(truncateUtf8ToBytes('héllo', 6)).toBe('héllo'); // é is 2 bytes
+  });
+
+  test('never splits a multi-byte sequence', () => {
+    // 'é' = 2 bytes, '😀' = 4 bytes. A cap landing mid-sequence must drop the
+    // partial character, not leave a U+FFFD.
+    expect(truncateUtf8ToBytes('aébc', 2)).toBe('a');
+    expect(truncateUtf8ToBytes('a😀bc', 3)).toBe('a');
+    expect(truncateUtf8ToBytes('a😀bc', 5)).toBe('a😀');
+  });
+
+  test('result never exceeds the byte cap', () => {
+    const result = truncateUtf8ToBytes('héllo wörld 😀😀😀', 7);
+    expect(Buffer.byteLength(result, 'utf8')).toBeLessThanOrEqual(7);
+  });
+
+  test('returns empty for a non-positive cap', () => {
+    expect(truncateUtf8ToBytes('abc', 0)).toBe('');
+    expect(truncateUtf8ToBytes('abc', -1)).toBe('');
   });
 });
 

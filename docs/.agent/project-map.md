@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `1dab098` (maintenance pass 20 merged; internal refactors only — security-pin refresh for cross-spawn/minimatch/ws, surrogate-safe truncation in tool progress and webhook text via `clampTextEnd`, shared `exponentialBackoff`/`localeDisplayName`/`normalizeLocale` helpers, `SearxSearchToolBase` guard/format helpers, removed unused `RoomMedia` type export; no env var, route, tool, or schema-table change; docs re-verified 2026-12-05)
-**Date:** 2026-12-05
+**Recorded Commit:** `85328e5` (maintenance pass 21 merged; internal correctness + consolidation only — malformed-entry guards in WhatsApp upsert/history handlers and Telegram text_mention entities, `validateEnv` now checks webhook keys with the webhook parser's own syntax, webhook enqueue failures log with preserved cause, shared `createJobDir`/`truncateUtf8ToBytes`/`parseStrictInteger` helpers, all 30 `ctx.language ?? 'en'` sites routed through `normalizeLocale`, MIME normalization delegated to `normalizeMime`, admin `CONFIG_ALLOWLIST` covers the documented non-secret keys; no env-var meaning, route, tool, or schema change — see `docs/maintenance/audit-2026-12-06.md`)
+**Date:** 2026-12-06
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step)
 
 ---

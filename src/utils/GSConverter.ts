@@ -15,6 +15,7 @@ import { logger } from './logger';
 import { HARD_MEDIA_MAX_BYTES } from '../providers/media';
 import { runBoundedProcess, type BoundedProcessOptions, type BoundedProcessResult } from '../providers/process';
 import { safeErrorMessage } from '../utils/errorUtils';
+import { createJobDir } from './mediaShared';
 
 const log = logger.child({ module: 'GSConverter' });
 
@@ -79,9 +80,7 @@ export class GSConverter {
     const jobDir = path.join(parentDir, jobId);
     const jobOutputPath = path.join(jobDir, 'output.pdf');
 
-    await gsConverterDeps.fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
-    await gsConverterDeps.fs.chmod(parentDir, 0o700);
-    await gsConverterDeps.fs.mkdir(jobDir, { recursive: false, mode: 0o700 });
+    await createJobDir(gsConverterDeps.fs, parentDir, jobDir);
     try {
       const argsList = [
         '-sDEVICE=pdfwrite',

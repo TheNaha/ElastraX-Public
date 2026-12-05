@@ -7,8 +7,8 @@ import type { WebhookBody } from './types';
 export class WebhookRequestError extends Error {
   readonly status: number;
 
-  constructor(status: number, message: string) {
-    super(message);
+  constructor(status: number, message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = 'WebhookRequestError';
     this.status = status;
   }

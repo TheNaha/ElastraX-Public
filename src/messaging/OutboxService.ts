@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { hashCompositeKey } from '../utils/compositeKey';
+import { truncateUtf8ToBytes } from '../utils/textUtils';
 
 const LEASE_MS = 120_000;
 const MAX_ATTEMPTS = 5;
@@ -65,12 +66,8 @@ export type PendingOutboxRow = {
 
 function normalizeText(text: string): string {
   const value = text.trim();
-  const bytes = Buffer.from(value, 'utf8');
-  if (bytes.byteLength <= MAX_TEXT_BYTES) return value;
-  // Truncate at a character boundary so multi-byte UTF-8 sequences are not split,
-  // which would produce a replacement character (\uFFFD) at the cut point.
-  const truncated = bytes.subarray(0, MAX_TEXT_BYTES).toString('utf8').replace(/\uFFFD$/, '');
-  return `${truncated}\n[Message truncated]`;
+  const truncated = truncateUtf8ToBytes(value, MAX_TEXT_BYTES);
+  return truncated === value ? value : `${truncated}\n[Message truncated]`;
 }
 
 function enqueueOptions(options?: number | OutboxEnqueueOptions): OutboxEnqueueOptions {

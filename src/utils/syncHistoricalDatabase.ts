@@ -6,6 +6,7 @@ import type { MessageContext } from '../core/MessageContext';
 import { ConfigService } from './ConfigService';
 import { sanitizeRawMessage } from './rawMessage';
 import { exponentialBackoff } from './backoff';
+import { clampTextEnd } from './textUtils';
 import {
   chatRoomKeyInsertValues,
   chatRoomsRoomColumns,
@@ -185,9 +186,9 @@ export async function syncHistoricalDatabase(
       platform: ctx.platform,
       providerMessageId: ctx.messageId,
       senderId: ctx.senderId,
-      senderName: ctx.senderName?.slice(0, 200) || 'unknown',
+      senderName: clampTextEnd(ctx.senderName ?? '', 200) || 'unknown',
       role: isFromMe ? 'assistant' : 'user',
-      content: ctx.text?.slice(0, 20_000) || '',
+      content: clampTextEnd(ctx.text ?? '', 20_000),
       rawMessage: sanitizeRawMessage(ctx.rawMessage),
       mimeType: ctx.text ? null : 'application/octet-stream',
       created_at: historicalTimestamp(ctx),

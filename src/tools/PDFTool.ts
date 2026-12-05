@@ -1,7 +1,7 @@
 import { BaseTool, type ToolArgs, ToolDefinition, type ToolCommandGrammar } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { FlowHandler, type FlowProcessor } from '../core/FlowHandler';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { readFile, stat, rm } from 'fs/promises';
@@ -182,7 +182,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
   }
 
   async execute(args: PDFArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const action = String(args.action || 'info') as PDFAction;
 
     try {
@@ -688,7 +688,7 @@ function isPdf(mime: string, path: string): boolean {
 }
 
 export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
-  const lang = ctx.language ?? 'en';
+  const lang = normalizeLocale(ctx.language);
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
@@ -737,7 +737,7 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
 };
 
 export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
-  const lang = ctx.language ?? 'en';
+  const lang = normalizeLocale(ctx.language);
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);

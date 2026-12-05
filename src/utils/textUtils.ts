@@ -54,6 +54,23 @@ export function clampTextEnd(text: string, maxLength: number): string {
   return text.slice(0, end);
 }
 
+/**
+ * Truncate `text` to at most `maxBytes` UTF-8 bytes without splitting a
+ * multi-byte sequence.
+ *
+ * The byte-cap counterpart of {@link clampTextEnd} (which caps UTF-16 units):
+ * cutting the encoded buffer mid-sequence decodes to a trailing U+FFFD, so
+ * drop it. Note a legitimate trailing U+FFFD in the source is also dropped at
+ * the cut — indistinguishable from a split sequence, and losing one
+ * replacement character at a truncation boundary is harmless.
+ */
+export function truncateUtf8ToBytes(text: string, maxBytes: number): string {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) return '';
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.byteLength <= maxBytes) return text;
+  return bytes.subarray(0, maxBytes).toString('utf8').replace(/\uFFFD$/, '');
+}
+
 /** The shapes providers use for an assistant reply, all optional. */
 export interface AssistantTextSource {
   content?: unknown;

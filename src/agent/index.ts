@@ -58,7 +58,7 @@ import { isToolExecutionError } from '../tools/errors';
 const log = logger.child({ module: 'Agent' });
 import { FlowHandler } from '../core/FlowHandler';
 import { MAX_INJECTED_MEMORIES, MAX_ROOM_KNOWLEDGE_CHUNKS, UNLIMITED, BOT_NAME } from '../core/constants';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { resolveSenderHasBinding } from '../utils/toolAccess';
 import { levenshtein } from '../utils/similarity';
 import { readFile } from 'fs/promises';
@@ -547,7 +547,7 @@ async function transcribeVoiceIfAny(ctx: MessageContext): Promise<string | null>
   try {
     const source = await resolveTranscriptionSource(ctx, false);
     if (!source) return null;
-    return await transcribeSource(source, ctx.language || 'en');
+    return await transcribeSource(source, normalizeLocale(ctx.language));
   } catch (err: unknown) {
     log.warn({ err }, '[Transcription] Failed to transcribe voice note');
     return null;
@@ -581,7 +581,7 @@ export async function handleIncomingMessage(ctx: MessageContext): Promise<void> 
     log.error({ err: error, chatId: ctx.chatId, platform: ctx.platform }, 'Error handling message (pre-reply)');
     healthMetrics.recordMessageError();
     await ctx.react?.('❌').catch(err => log.warn({ err, chatId: ctx.chatId }, '[Agent] Reaction failed'));
-    await ctx.reply(t(ctx.language ?? 'en', 'agent.internal_error')).catch(err =>
+    await ctx.reply(t(normalizeLocale(ctx.language), 'agent.internal_error')).catch(err =>
       log.warn({ err, chatId: ctx.chatId }, '[Agent] Error reply failed'),
     );
     // Rethrow: the caller owns durable delivery state. Swallowing the error made

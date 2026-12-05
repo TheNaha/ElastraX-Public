@@ -13,7 +13,7 @@ import { BaseTool, type ToolArgs, type ToolDefinition, type ToolResult } from '.
 import { MessageContext } from '../core/MessageContext';
 import { ToolSearchIndex } from '../agent/ToolSearchIndex';
 import { isToolAccessible } from './access';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { buildToolAccessContext } from '../utils/toolAccess';
 
 interface FindToolsArgs extends ToolArgs {
@@ -62,7 +62,7 @@ export class FindToolsTool extends BaseTool<FindToolsArgs> {
    */
   async execute(args: FindToolsArgs, ctx: MessageContext): Promise<ToolResult> {
     const query = typeof args.query === 'string' ? args.query.trim() : '';
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     if (!query) {
       return t(lang, 'find_tools.no_query');
     }

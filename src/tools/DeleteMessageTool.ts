@@ -1,6 +1,6 @@
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 
@@ -33,7 +33,7 @@ export class DeleteMessageTool extends BaseTool<ToolArgs> {
   }
 
   async execute(_args: ToolArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
 
     if (!ctx.deleteMessage) {
       return t(lang, 'delete.not_supported');

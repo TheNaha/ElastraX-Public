@@ -9,7 +9,7 @@ import { ConfigService } from '../utils/ConfigService';
 import { MAX_LISTED_MEMORIES, MEMORY_DOCUMENT_CATEGORY } from '../core/constants';
 import { findSemanticDuplicate, updateMemoryEmbedding } from '../utils/semanticMemory';
 import { chatRoomsRoomColumns, getCanonicalRoomKey, pickPreferredRoomRow, resolveRoomIdentity, roomIdentityCondition } from '../agent/roomKey';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'MemoryTool' });
 
@@ -180,7 +180,7 @@ export class MemoryTool extends BaseTool {
   }
 
   async execute(args: MemoryArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const roomIdentity = resolveRoomIdentity(ctx);
     const roomRows = await db
       .select()

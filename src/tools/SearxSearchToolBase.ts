@@ -11,7 +11,7 @@ import { BaseTool, isExactTrustedHostname, type ToolArgs, type ToolDefinition } 
 import type { MessageContext } from '../core/MessageContext';
 import { logger } from '../utils/logger';
 import { searchSearXng, type SearXngRawResult } from './searchUtils';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'SearxSearchToolBase' });
 
@@ -51,7 +51,7 @@ export abstract class SearxSearchToolBase extends BaseTool<SearchToolArgs> {
   }
 
   async execute(args: SearchToolArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const query = args.query;
     // Subclasses that gate on an opt-in flag override `isEnabled()`; the guard
     // lived in both GameSearchTool and SoftwareSearchTool as the same two

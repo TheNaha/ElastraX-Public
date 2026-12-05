@@ -21,7 +21,7 @@ import { MessageContext } from '../core/MessageContext';
 import { db } from '../db';
 import { chatRooms, reminders } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { isValidRecurrence, Scheduler } from '../utils/Scheduler';
 import {
@@ -271,7 +271,7 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
     let time = rawTime;
     let message = rawMessage;
     const { number, recurrence } = args;
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const roomIdentity = resolveRoomIdentity(ctx);
     const reminderRoomCondition = roomIdentityCondition(remindersRoomColumns(), roomIdentity);
 
@@ -438,7 +438,7 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
         // (Jan 31 -> Feb 28). The scheduler used to derive it from `created_at`,
         // which is unrelated to the fire date.
         anchorDay: fireAt.getDate(),
-        language: ctx.language ?? 'en',
+        language: normalizeLocale(ctx.language),
         created_at: new Date(),
       }).run();
 

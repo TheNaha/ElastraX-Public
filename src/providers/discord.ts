@@ -22,6 +22,7 @@ import { exponentialBackoff } from '../utils/backoff';
 import { AuthService } from '../utils/AuthService';
 import { IdentityService } from '../utils/IdentityService';
 import { chunkTextDiscord, splitTextAtUtf16Limit } from '../utils/textChunking';
+import { clampTextEnd } from '../utils/textUtils';
 import { readResponseBytesBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
 
 const log = logger.child({ module: 'Discord' });
@@ -977,9 +978,7 @@ function defaultMediaFilename(mimeType?: string): string {
 
 function safeFilename(filename?: string): string | undefined {
   if (!filename) return undefined;
-  return stripControlChars(filename, '_')
-    .replace(/[/\\]/g, '_')
-    .slice(0, 200) || undefined;
+  return clampTextEnd(stripControlChars(filename, '_').replace(/[/\\]/g, '_'), 200) || undefined;
 }
 
 function hasSendTyping(channel: DiscordMessage['channel']): channel is DiscordMessage['channel'] & DiscordTypingChannel {

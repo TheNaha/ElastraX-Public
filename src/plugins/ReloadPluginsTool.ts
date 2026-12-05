@@ -2,7 +2,7 @@ import { BaseTool, type ToolArgs, ToolDefinition } from '../tools/BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { getPluginLoadReports, reloadRegistry } from '../tools/registry';
 import { getErrorMessage } from '../utils/errorUtils';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 
 /**
  * Declares what this plugin asks for so the loader can gate it. `owner` sits
@@ -48,7 +48,7 @@ export class ReloadPluginsTool extends BaseTool<ToolArgs> {
   }
 
   async execute(_args: ToolArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     if (!this.isEnabled()) return t(lang, 'reload.disabled');
     if (!(await ctx.checkPermissions('owner'))) {
       return t(lang, 'reload.owner_only');

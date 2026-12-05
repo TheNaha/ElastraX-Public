@@ -293,8 +293,9 @@ export class WebhookServer {
           config.enqueueTimeoutMs,
           'webhook:enqueue',
         );
-      } catch {
-        throw new WebhookRequestError(503, 'Webhook enqueue failed');
+      } catch (error) {
+        log.error({ err: error }, 'Webhook enqueue failed');
+        throw new WebhookRequestError(503, 'Webhook enqueue failed', { cause: error });
       }
       if (!result.accepted && !result.duplicate) {
         throw new WebhookRequestError(503, 'Webhook delivery was not accepted');

@@ -5,9 +5,10 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
+import { createJobDir } from '../utils/mediaShared';
 import { getDownloadMaxMb, getYtDlpPath } from '../config/runtime';
 import { AuthService } from '../utils/AuthService';
 import { HARD_MEDIA_MAX_BYTES, MIB } from '../providers/media';
@@ -274,9 +275,7 @@ export async function downloadViaYtDlp(
   const ytDlpPath = getYtDlpPath();
 
   try {
-    await downloadToolDeps.fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
-    await downloadToolDeps.fs.chmod(parentDir, 0o700);
-    await downloadToolDeps.fs.mkdir(workDir, { recursive: false, mode: 0o700 });
+    await createJobDir(downloadToolDeps.fs, parentDir, workDir);
     await proxy.start();
     proxyStarted = true;
     const args = [
@@ -410,7 +409,7 @@ export class DownloadTool extends BaseTool<DownloadArgs> {
   }
 
   async execute(args: DownloadArgs, ctx: MessageContext, signal?: AbortSignal): Promise<string> {
-    const language = ctx.language || 'en';
+    const language = normalizeLocale(ctx.language);
     const url = String(args.url || '').trim();
     const format = (args.format || 'mp4') as DownloadFormat;
     if (!url) return t(language, 'download.no_url');

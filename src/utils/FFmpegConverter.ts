@@ -7,6 +7,7 @@ import { logger } from './logger';
 import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../providers/media';
 import { runBoundedProcess, type BoundedProcessOptions } from '../providers/process';
 import { safeErrorMessage } from '../utils/errorUtils';
+import { createJobDir } from './mediaShared';
 
 const log = logger.child({ module: 'FFmpegConverter' });
 const ALLOWED_FLAGS = new Set([
@@ -82,9 +83,7 @@ export class FFmpegConverter {
     const inputPath = path.join(jobDir, `input.${extIn}`);
     const outputPath = path.join(jobDir, `output.${extOut}`);
 
-    await ffmpegConverterDeps.fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
-    await ffmpegConverterDeps.fs.chmod(parentDir, 0o700);
-    await ffmpegConverterDeps.fs.mkdir(jobDir, { recursive: false, mode: 0o700 });
+    await createJobDir(ffmpegConverterDeps.fs, parentDir, jobDir);
     try {
       await ffmpegConverterDeps.fs.writeFile(inputPath, inputBuffer, { mode: 0o600, flag: 'wx' });
       const argsList = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath, ...args, outputPath];
@@ -142,9 +141,7 @@ export class FFmpegConverter {
     const jobDir = path.join(parentDir, jobId);
     const jobOutputPath = path.join(jobDir, `output.${extOut}`);
 
-    await ffmpegConverterDeps.fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
-    await ffmpegConverterDeps.fs.chmod(parentDir, 0o700);
-    await ffmpegConverterDeps.fs.mkdir(jobDir, { recursive: false, mode: 0o700 });
+    await createJobDir(ffmpegConverterDeps.fs, parentDir, jobDir);
     try {
       const argsList = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath, ...args, jobOutputPath];
       const run = ffmpegConverterDeps.runProcess ?? (runOptions => runBoundedProcess({ ...runOptions, spawn: ffmpegConverterDeps.spawn }));

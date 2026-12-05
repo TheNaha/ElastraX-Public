@@ -10,9 +10,31 @@ export const TYPE_DETECTION_BYTES = 4100;
 const DEFAULT_STORAGE_QUOTA_BYTES = 2048 * 1024 * 1024;
 export const DEFAULT_STORAGE_MAX_FILES = 10_000;
 export const TEMP_FILE_GRACE_MS = 5 * 60_000;
-import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../providers/media';
+import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES, normalizeMime } from '../providers/media';
 export { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES };
 import { toError } from './errorUtils';
+
+/** The `fs.promises` subset a job-directory creator needs. Converter modules
+ * pass their own injected `*Deps.fs` so the test seam is preserved. */
+export interface JobDirFs {
+  mkdir: typeof mkdir;
+  chmod: typeof chmod;
+}
+
+/**
+ * Create a parent temp dir and a job subdir inside it, both `0700`.
+ *
+ * The parent is created first so the job dir's `mkdir` cannot race a
+ * traversal through a not-yet-created (or umask-relaxed) parent, and chmodded
+ * explicitly because `mode` is masked by umask on existing directories.
+ * Converters and the download tool share this hardening; a mode change must
+ * land here once, not in every copy.
+ */
+export async function createJobDir(fs: JobDirFs, parentDir: string, jobDir: string): Promise<void> {
+  await fs.mkdir(parentDir, { recursive: true, mode: 0o700 });
+  await fs.chmod(parentDir, 0o700);
+  await fs.mkdir(jobDir, { recursive: false, mode: 0o700 });
+}
 
 /** In-memory cache of media directory totals to avoid O(n) rescans on every save. */
 interface MediaDirCache {
@@ -135,7 +157,7 @@ export function initialReservation(contentLength: number | null | undefined, max
 }
 
 export function normalizeFallbackMime(mimeType?: string): string {
-  const normalized = (mimeType || '').split(';', 1)[0].trim().toLowerCase();
+  const normalized = normalizeMime(mimeType);
   return /^[\w.+-]+\/[\w.+-]+$/.test(normalized) ? normalized : 'application/octet-stream';
 }
 

@@ -18,7 +18,7 @@
 
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { t, localeDisplayName } from '../utils/i18n';
+import { t, localeDisplayName, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getModelRouter } from '../utils/ModelRouter';
 import { ParameterValidator } from './ParameterValidator';
@@ -111,7 +111,7 @@ export class TranslateTool extends BaseTool<TranslateArgs> {
   }
 
   async execute(args: TranslateArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const query = args.query ? String(args.query).trim() : '';
 
     // Determine default target language based on room language
