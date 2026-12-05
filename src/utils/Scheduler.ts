@@ -3,7 +3,7 @@ import { reminders } from '../db/schema';
 import { asc, eq, lte, and, or, isNull } from 'drizzle-orm';
 import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
-import { t } from './i18n';
+import { t, normalizeLocale } from './i18n';
 import { exponentialBackoff } from './backoff';
 import { drainWithin, withCancellableTimeout } from './withTimeout.js';
 import {
@@ -431,7 +431,7 @@ export class Scheduler {
                 platform: reminder.platform,
                 remoteRoomId: target.remoteRoomId,
                 roomKey: target.roomKey,
-                language: target.language ?? 'en',
+                language: normalizeLocale(target.language),
                 instruction,
                 signal,
               }),
@@ -439,7 +439,7 @@ export class Scheduler {
               'scheduled agent task',
             );
           } else {
-            const message = t(target.language ?? 'en', 'reminder.fired', {
+            const message = t(normalizeLocale(target.language), 'reminder.fired', {
               name: reminder.senderName,
               message: reminder.message,
             });

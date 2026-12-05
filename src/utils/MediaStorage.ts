@@ -4,6 +4,7 @@ import {
   globalMediaByteBudget,
   globalMediaDownloadSlots,
   globalMediaIoSlots,
+  normalizeMime,
 } from '../providers/media';
 import {
   MEDIA_DIR,
@@ -235,7 +236,7 @@ export async function detectAudioMimeType(buffer: Buffer): Promise<string | null
 
 export function isAudioMagic(buffer: Buffer, mimeType?: string): boolean {
   if (buffer.length < 4) return false;
-  const normalized = (mimeType || '').split(';', 1)[0].trim().toLowerCase();
+  const normalized = normalizeMime(mimeType);
   if (normalized === 'audio/mpeg' && (buffer.toString('ascii', 0, 3) === 'ID3' || buffer[0] === 0xff && (buffer[1]! & 0xe0) === 0xe0)) return true;
   if (buffer.toString('ascii', 0, 4) === 'OggS') return true;
   if (buffer.toString('ascii', 0, 4) === 'fLaC') return true;

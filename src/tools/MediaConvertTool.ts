@@ -21,7 +21,7 @@
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { FFmpegConverter } from '../utils/FFmpegConverter';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { resolveTargetMedia, loadMediaBytes } from '../utils/mediaResolve';
@@ -212,7 +212,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
   }
 
   async execute(args: MediaConvertArgs, ctx: MessageContext, signal?: AbortSignal): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const targetFmt = (args.format || '').toLowerCase() as ConvertFormat;
 
     // Security: Validate the requested format safely to prevent prototype pollution

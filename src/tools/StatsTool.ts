@@ -3,7 +3,7 @@ import { MessageContext } from '../core/MessageContext';
 import { db } from '../db';
 import { messages } from '../db/schema';
 import { eq, count, min, sql, desc, and } from 'drizzle-orm';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { messagesRoomColumns, resolveRoomIdentity, roomIdentityCondition } from '../agent/roomKey';
@@ -33,7 +33,7 @@ export class StatsTool extends BaseTool<ToolArgs> {
   }
 
   async execute(_args: ToolArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     // Stats are room-scoped: query the canonical room key and keep the legacy
     // chat-room-id column readable so pre-migration history still counts.
     const roomIdentity = resolveRoomIdentity(ctx);

@@ -33,7 +33,7 @@ import { AuthService, BUILTIN_ROLES, PRIVILEGE_FIELDS, isPrivilegeField, legacyS
 import type { RolePrivileges } from '../utils/AuthService';
 import { IdentityService } from '../utils/IdentityService';
 import { resolveTargetUser } from '../utils/resolveTargetUser';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { invalidateNativeAdminCache } from '../utils/permissions';
 import { logger } from '../utils/logger';
 import { jidBareId as bareNumber } from '../utils/jid';
@@ -153,7 +153,7 @@ export class RoleTool extends BaseTool {
   }
 
   async execute(args: RoleToolArgs, ctx: MessageContext): Promise<ToolResult> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     let { action, scope } = args;
     const { user, role, field, value } = args;
 

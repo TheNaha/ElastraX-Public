@@ -40,7 +40,7 @@ import { getToolTimeoutMs, readIntegerEnv } from '../config/runtime';
 import { withCancellableTimeout } from '../utils/withTimeout.js';
 import type { MessageContext } from '../core/MessageContext';
 import { parseExplicitCommand, validateToolArguments, type ValidationResult } from './ParameterValidator';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import type { ToolResult } from './BaseTool';
 import { roleSatisfies } from '../core/roleAccess';
 import { safeErrorMessage } from '../utils/errorUtils';
@@ -408,7 +408,7 @@ export async function executeAuthorizedCommand(
 ): Promise<ToolResult | undefined> {
   const tool = resolvedTool ?? await getAuthorizedTool(command, ctx);
   if (!tool) return undefined;
-  const lang = ctx.language ?? 'en';
+  const lang = normalizeLocale(ctx.language);
   let args: Record<string, unknown>;
   try {
     args = parseExplicitCommand(tool, argsString, command, lang) as Record<string, unknown>;

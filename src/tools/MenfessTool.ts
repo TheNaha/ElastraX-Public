@@ -27,7 +27,7 @@
 import { BaseTool, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { FlowHandler, type FlowSession } from '../core/FlowHandler';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 
@@ -92,7 +92,7 @@ export function resolveTarget(input: string, aliases = loadTargetAliases()): str
 // ── Flow Processor ──────────────────────────────────────────────────
 
 export const menfessConfirmFlowProcessor = async (ctx: MessageContext, flowData: FlowSession) => {
-  const lang = ctx.language ?? 'en';
+  const lang = normalizeLocale(ctx.language);
   const response = ctx.text.trim().toLowerCase();
 
   if (!isMenfessFlowData(flowData.data)) {
@@ -171,7 +171,7 @@ export class MenfessTool extends BaseTool {
   }
 
   async execute(args: MenfessArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const targetInput = String(args.target || '').trim();
     const message = String(args.message || '').trim();
     const aliases = loadTargetAliases();

@@ -20,7 +20,7 @@ import { formatUptime } from './PingTool';
 import { db } from '../db';
 import { chatRooms } from '../db/schema';
 import { count, eq } from 'drizzle-orm';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import type { ModelTier } from '../types/ai';
 import { isSameRoom, roomRemoteId } from '../agent/roomKey';
@@ -85,7 +85,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
 
   async execute(args: OwnerArgs, ctx: MessageContext, signal?: AbortSignal): Promise<string> {
     const { action, message } = args;
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const cmd = String(args.__command || '').toLowerCase();
 
     log.info({ action, cmd, senderId: ctx.senderId }, 'Owner action requested');

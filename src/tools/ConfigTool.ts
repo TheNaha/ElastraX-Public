@@ -35,7 +35,7 @@ import { readBooleanEnv } from '../config/runtime';
 import { logger } from '../utils/logger';
 import { levenshtein } from '../utils/similarity';
 import { getErrorMessage } from '../utils/errorUtils';
-import { t, type Locale } from '../utils/i18n';
+import { t, type Locale, normalizeLocale } from '../utils/i18n';
 import {
   chatRoomsRoomColumns,
   pickPreferredRoomRow,
@@ -157,7 +157,7 @@ export class ConfigTool extends BaseTool {
 
   async execute(args: ConfigArgs, ctx: MessageContext): Promise<string> {
     const { action, key, value } = args;
-    const lang = (ctx.language ?? 'en') as Locale;
+    const lang = normalizeLocale(ctx.language);
     log.debug({ action, key, chatId: ctx.chatId, senderId: ctx.senderId }, 'Config tool invoked');
 
     // Room config lookup prefers the canonical room key and falls back to the

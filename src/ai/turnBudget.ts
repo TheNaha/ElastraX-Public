@@ -1,3 +1,5 @@
+import { truncateUtf8ToBytes } from '../utils/textUtils';
+
 export interface TurnBudgetLimits {
   maxToolCalls: number;
   maxParallelToolCalls: number;
@@ -140,7 +142,7 @@ export class TurnBudget {
       const bytes = this.recordToolResult(value, encoded.byteLength);
       return { value, bytes, truncated: false };
     }
-    let truncated = encoded.subarray(0, allowed).toString('utf8').replace(/\uFFFD$/, '');
+    let truncated = truncateUtf8ToBytes(value, allowed);
     while (Buffer.byteLength(truncated, 'utf8') > allowed && truncated.length > 0) {
       truncated = truncated.slice(0, -1);
     }

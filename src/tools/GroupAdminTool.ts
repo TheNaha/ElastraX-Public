@@ -2,7 +2,7 @@ import { BaseTool, type ToolArgs, ToolDefinition, type ToolCommandGrammar } from
 import { MessageContext } from '../core/MessageContext';
 import { resolveTargetUser } from '../utils/resolveTargetUser';
 import { logger } from '../utils/logger';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { getErrorMessage } from '../utils/errorUtils';
 
 const log = logger.child({ module: 'GroupAdminTool' });
@@ -87,7 +87,7 @@ export class GroupAdminTool extends BaseTool<GroupAdminArgs> {
   }
 
   async execute(args: GroupAdminArgs, ctx: MessageContext): Promise<string> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     let { action, user } = args;
     const cmd = String(args.__command || '').toLowerCase();
 

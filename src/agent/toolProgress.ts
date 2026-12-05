@@ -210,10 +210,7 @@ export class ToolProgressTracker {
     // preview avoids. The cap matches Discord's smallest platform limit.
     const text = lines.join('\n');
     if (text.length <= MAX_PROGRESS_CHARS) return text;
-    let end = MAX_PROGRESS_CHARS - 20;
-    const last = text.charCodeAt(end - 1);
-    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-    const kept = text.slice(0, end);
+    const kept = clampTextEnd(text, MAX_PROGRESS_CHARS - 20);
     // Count the lines actually hidden. The previous `lines.length - 1` assumed
     // the cap keeps exactly one line, so "(+N more steps)" overstated the
     // remainder for every ordinary multi-line status.

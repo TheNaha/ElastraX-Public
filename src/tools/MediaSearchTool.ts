@@ -9,7 +9,7 @@ import { type SeerrSearchResult, type SeerrMediaStatus } from '../providers/seer
 import { MediaService } from '../utils/MediaService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'MediaSearchTool' });
 
@@ -105,7 +105,7 @@ export class MediaSearchTool extends BaseTool {
   }
 
   async execute(args: MediaSearchArgs, ctx: MessageContext): Promise<ToolResult> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const seerr = MediaService.createSeerrClient();
 
     if (!seerr.isConfigured) {

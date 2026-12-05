@@ -1,6 +1,6 @@
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { isTranscriptionConfigured, resolveTranscriptionSource, transcribeSource } from '../utils/transcription';
@@ -57,7 +57,7 @@ export class TranscribeTool extends BaseTool<TranscribeArgs> {
         return t(ctx.language, 'transcribe.no_media');
       }
 
-      const transcript = await transcribeSource(source, ctx.language || 'en', fetch, process.env, {
+      const transcript = await transcribeSource(source, normalizeLocale(ctx.language), fetch, process.env, {
         signal: signal ?? ctx.signal,
       });
 

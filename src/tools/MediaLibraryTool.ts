@@ -9,7 +9,7 @@ import { type JellyfinItem } from '../providers/jellyfin/JellyfinClient';
 import { MediaService } from '../utils/MediaService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
-import { t } from '../utils/i18n';
+import { t, normalizeLocale } from '../utils/i18n';
 import { bindingPlatformMismatch } from '../utils/toolAccess';
 
 const log = logger.child({ module: 'MediaLibraryTool' });
@@ -130,7 +130,7 @@ export class MediaLibraryTool extends BaseTool {
   }
 
   async execute(args: MediaLibraryArgs, ctx: MessageContext): Promise<ToolResult> {
-    const lang = ctx.language ?? 'en';
+    const lang = normalizeLocale(ctx.language);
     const jellyfin = MediaService.createJellyfinClient();
     if (!jellyfin.isConfigured) return t(lang, 'media_library.not_configured');
 
