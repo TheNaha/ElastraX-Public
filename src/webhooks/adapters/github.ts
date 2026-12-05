@@ -1,6 +1,7 @@
 import type { WebhookBody } from '../types';
 import { asNonEmptyString, asRecord, toObjectArray } from '../utils';
 import { t } from '../../utils/i18n';
+import { clampTextEnd } from '../../utils/textUtils';
 
 /** GitHub event notifications. `lang` is the target room's language. */
 export function adaptGitHub(event: string, body: WebhookBody, lang: string = 'en'): string {
@@ -79,6 +80,6 @@ export function adaptGitHub(event: string, body: WebhookBody, lang: string = 'en
       ].join('\n');
     }
     default:
-      return `${t(lang, 'webhook.github.event', { event })}\n${JSON.stringify(body).slice(0, 200)}`;
+      return `${t(lang, 'webhook.github.event', { event })}\n${clampTextEnd(JSON.stringify(body), 200)}`;
   }
 }

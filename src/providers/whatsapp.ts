@@ -534,47 +534,59 @@ export class WhatsAppProvider implements BotProvider {
       // are safe here: the context has a provider message id and the agent's
       // message/inbox dedupe rejects a repeat.
       if (!this.isCurrent(socket, generation) || (event.type !== 'notify' && event.type !== 'append')) return;
-      await mapWithConcurrency(event.messages, UPSERT_CONCURRENCY, async message => {
-        if (!message.message || message.key.fromMe) return;
-        if (isNonConversationalJid(message.key.remoteJid)) return;
-        if (!this.isCurrent(socket, generation) || !this.messageHandler) return;
-        const ctx = await this.createContext(message, generation).catch(error => {
-          logger.warn({ err: error, key: message.key }, '[WhatsApp] Failed to create message context');
-          return null;
-        });
-        if (!ctx || !this.isCurrent(socket, generation)) return;
-        // Send read receipt immediately after context creation, before handler runs
-        // This ensures the message is marked read even if handler throws
-        await socket.readMessages([message.key]).catch(err => 
-          logger.debug({ err, key: message.key }, '[WhatsApp] Failed to send read receipt')
-        );
-        try {
-          await this.messageHandler(ctx);
-        } catch (error) {
-          if (error instanceof ProviderLifecycleError) {
-            logger.error({ err: error, key: message.key }, '[WhatsApp] Lifecycle error during message handling');
-          } else {
-            logger.error({ err: error, key: message.key }, '[WhatsApp] Error processing message');
+      try {
+        await mapWithConcurrency(event.messages, UPSERT_CONCURRENCY, async message => {
+          if (!message?.message || !message.key || message.key.fromMe) return;
+          if (isNonConversationalJid(message.key.remoteJid)) return;
+          if (!this.isCurrent(socket, generation) || !this.messageHandler) return;
+          const ctx = await this.createContext(message, generation).catch(error => {
+            logger.warn({ err: error, key: message.key }, '[WhatsApp] Failed to create message context');
+            return null;
+          });
+          if (!ctx || !this.isCurrent(socket, generation)) return;
+          // Send read receipt immediately after context creation, before handler runs
+          // This ensures the message is marked read even if handler throws
+          await socket.readMessages([message.key]).catch(err =>
+            logger.debug({ err, key: message.key }, '[WhatsApp] Failed to send read receipt')
+          );
+          try {
+            await this.messageHandler(ctx);
+          } catch (error) {
+            if (error instanceof ProviderLifecycleError) {
+              logger.error({ err: error, key: message.key }, '[WhatsApp] Lifecycle error during message handling');
+            } else {
+              logger.error({ err: error, key: message.key }, '[WhatsApp] Error processing message');
+            }
           }
-        }
-      });
+        });
+      } catch (error) {
+        // Per-item work above is guarded; this only catches a malformed batch
+        // envelope (e.g. `event.messages` not an array) so it cannot surface
+        // as an unhandled rejection out of the socket handler. Remaining items
+        // in a poisoned batch are skipped — there is no safe way to address them.
+        logger.error({ err: error }, '[WhatsApp] messages.upsert batch failed');
+      }
     });
 
     socket.ev.on('messaging-history.set', async event => {
       if (!this.isCurrent(socket, generation)) return;
-      logger.info(`[WhatsApp] Received history sync with ${event.messages.length} messages.`);
-      // History sync arrives as one large batch too; share the upsert bound
-      // instead of starting every context build at once.
-      const contexts = (await mapWithConcurrency(event.messages, UPSERT_CONCURRENCY, async message => {
-        if (!message.message || message.key.fromMe) return null;
-        try {
-          return await this.createContext(message, generation, true);
-        } catch {
-          return null;
+      try {
+        logger.info(`[WhatsApp] Received history sync with ${event.messages.length} messages.`);
+        // History sync arrives as one large batch too; share the upsert bound
+        // instead of starting every context build at once.
+        const contexts = (await mapWithConcurrency(event.messages, UPSERT_CONCURRENCY, async message => {
+          if (!message?.message || !message.key || message.key.fromMe) return null;
+          try {
+            return await this.createContext(message, generation, true);
+          } catch {
+            return null;
+          }
+        })).filter((context): context is MessageContext => context !== null);
+        if (this.isCurrent(socket, generation)) {
+          syncHistoricalDatabase(contexts).catch(error => logger.error({ err: error }, 'Background history sync failed'));
         }
-      })).filter((context): context is MessageContext => context !== null);
-      if (this.isCurrent(socket, generation)) {
-        syncHistoricalDatabase(contexts).catch(error => logger.error({ err: error }, 'Background history sync failed'));
+      } catch (error) {
+        logger.error({ err: error }, '[WhatsApp] messaging-history.set parity failed');
       }
     });
   }

@@ -232,6 +232,52 @@ describe('TelegramProvider lifecycle', () => {
     await provider.stop();
   });
 
+  test('a malformed text_mention entity without user does not drop the message', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+    let messageCallback: ((ctx: unknown) => Promise<void>) | undefined;
+    telegramProviderDeps.createBot = () => ({
+      api: { sendMessage: async () => undefined, sendChatAction: async () => undefined },
+      catch: () => undefined,
+      webhookCallback: () => async () => undefined,
+      on: (event: string, cb?: (ctx: unknown) => Promise<void>) => {
+        if (event === 'message') messageCallback = cb;
+      },
+      start: async (options?: { onStart?: (info: { id: number; username: string }) => Promise<void> }) => {
+        options?.onStart?.({ id: 999001, username: 'elastrax_bot' });
+      },
+    }) as never;
+
+    const provider = new TelegramProvider();
+    let receivedContext: MessageContext | null = null;
+    provider.onMessage(async ctx => {
+      receivedContext = ctx;
+    });
+
+    await provider.start();
+    expect(messageCallback).toBeDefined();
+
+    await messageCallback!({
+      chat: { id: 12345, type: 'private' },
+      from: { id: 67890, first_name: 'TestUser', is_bot: false },
+      message: {
+        message_id: 42,
+        text: 'hello @someone',
+        date: 1000,
+        from: { id: 67890, first_name: 'TestUser' },
+        // Malformed: a text_mention entity with no `user` (the old unchecked
+        // cast threw here and dropped the whole message).
+        entities: [{ type: 'text_mention', offset: 6, length: 8 }],
+      },
+      date: 1000,
+    });
+
+    expect(receivedContext).not.toBeNull();
+    expect(receivedContext!.text).toBe('hello @someone');
+    expect(receivedContext!.mentionedIds ?? []).toEqual([]);
+
+    await provider.stop();
+  });
+
   /**
    * Telegram answers 400 "message to be replied not found" when the original is
    * deleted for everyone in the seconds before the answer. The whole reply used

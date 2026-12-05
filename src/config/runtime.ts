@@ -51,6 +51,21 @@ function warnOnce(message: string): void {
   logger.warn(message);
 }
 
+/**
+ * Parse a strict base-10 integer: optional sign, digits only, safe range.
+ * Returns `null` for anything else (empty/whitespace-only included).
+ *
+ * The one primitive shared by `readIntegerEnv` (warn-once + fallback) and
+ * `validateEnv`'s `parseInteger` (collect startup errors) — the *policies*
+ * stay separate by design; only the syntax is shared.
+ */
+export function parseStrictInteger(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^[+-]?\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
 export function readIntegerEnv(
   rawValue: string | undefined,
   fallback: number,
@@ -61,13 +76,9 @@ export function readIntegerEnv(
   // template and a compose `KEY: ${KEY-}` both spell an omitted optional
   // setting. Treating it as invalid logged a warning on every message.
   if (raw === '') return fallback;
-  if (!/^[+-]?\d+$/.test(raw)) {
+  const parsed = parseStrictInteger(raw);
+  if (parsed === null) {
     warnOnce(`[Config] Invalid integer "${rawValue ?? ''}", using fallback ${fallback}`);
-    return fallback;
-  }
-  const parsed = Number(raw);
-  if (!Number.isSafeInteger(parsed)) {
-    warnOnce(`[Config] Integer "${rawValue}" out of safe range, using fallback ${fallback}`);
     return fallback;
   }
   if (options.min !== undefined && parsed < options.min) {

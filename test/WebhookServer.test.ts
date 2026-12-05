@@ -1,8 +1,24 @@
 import { describe, test, expect } from 'bun:test';
 
-import { readRequestBodyWithLimit, resolveRoomIds, resolveWebhookMaxBodyBytes, resolveWebhookPort } from '../src/webhooks/utils';
+import { readRequestBodyWithLimit, resolveRoomIds, resolveWebhookMaxBodyBytes, resolveWebhookPort, WebhookRequestError } from '../src/webhooks/utils';
 import { buildWebhookMessage } from '../src/webhooks/adapters';
 
+
+describe('WebhookRequestError', () => {
+  test('preserves the cause so enqueue failures stay diagnosable', () => {
+    const root = new Error('database is locked');
+    const err = new WebhookRequestError(503, 'Webhook enqueue failed', { cause: root });
+    expect(err.status).toBe(503);
+    expect(err.message).toBe('Webhook enqueue failed');
+    expect(err.cause).toBe(root);
+  });
+
+  test('two-argument construction is unchanged', () => {
+    const err = new WebhookRequestError(400, 'bad request');
+    expect(err.status).toBe(400);
+    expect(err.cause).toBeUndefined();
+  });
+});
 describe('WebhookServer helpers', () => {
   test('buildWebhookMessage should parse Apprise-like payload', () => {
     const msg = buildWebhookMessage({}, {

@@ -1,15 +1,11 @@
 import { logger } from '../utils/logger';
 import { isLoopbackHost as isLoopbackHostShared, isPrivateHost } from '../utils/netAddress';
 import { buildCloudflareBaseUrl } from './llm';
+import { parseStrictInteger } from './runtime';
 
 type Env = Record<string, string | undefined>;
 
-function parseInteger(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) return null;
-  const value = Number(trimmed);
-  return Number.isSafeInteger(value) ? value : null;
-}
+const parseInteger = parseStrictInteger;
 
 function validateInteger(
   raw: string | undefined,
@@ -44,6 +40,56 @@ function validateFloat(
   const value = Number(raw.trim());
   if (!Number.isFinite(value) || value < options.min || value > options.max) {
     errors.push(`${key} must be a number between ${options.min} and ${options.max}`);
+  }
+}
+
+/**
+ * Webhook keys are parsed by `parseWebhookConfig` (`src/webhooks/config.ts`)
+ * with stricter syntax than the rest of `validateEnv`: booleans must be
+ * exactly `'true'`/`'false'` (no trim, case-sensitive) and integers must match
+ * `/^\d+$/` on the raw value. Validating them here with the webhook parser's
+ * own rules means a typo fails startup once, aggregated, instead of throwing
+ * one key at a time when the webhook server starts. Ranges mirror
+ * `parseWebhookConfig` exactly; keep the two in step.
+ */
+function validateWebhookSyntax(env: Env, errors: string[]): void {
+  // Booleans the webhook parser reads with exact-match (`readBoolean`):
+  // WEBHOOK_ENABLED plus the two secret-compat windows. `WEBHOOK_CONTAINER_MODE`
+  // is only ever compared to `'true'` (config.ts `readHost`), so any other
+  // value is inert rather than an error — validate the compat pair only.
+  for (const key of ['WEBHOOK_ENABLED', 'WEBHOOK_BODY_SECRET_COMPAT_ENABLED', 'WEBHOOK_QUERY_SECRET_COMPAT_ENABLED']) {
+    const raw = env[key];
+    if (raw !== undefined && raw.trim() !== '' && raw !== 'true' && raw !== 'false') {
+      errors.push(`${key} must be exactly "true" or "false"`);
+    }
+  }
+  const integers: Array<[string, number, number]> = [
+    ['WEBHOOK_PORT', 0, 65_535],
+    ['WEBHOOK_MAX_BODY_BYTES', 1_024, 10 * 1024 * 1024],
+    ['WEBHOOK_MAX_TEXT_LENGTH', 200, 20_000],
+    ['WEBHOOK_MAX_DESTINATIONS', 1, 100],
+    ['WEBHOOK_MAX_SOURCE_LENGTH', 8, 1024],
+    ['WEBHOOK_MAX_ROOM_ID_LENGTH', 16, 512],
+    ['WEBHOOK_BODY_READ_TIMEOUT_MS', 100, 30_000],
+    ['WEBHOOK_ENQUEUE_TIMEOUT_MS', 100, 30_000],
+    ['WEBHOOK_READINESS_TIMEOUT_MS', 100, 10_000],
+    ['WEBHOOK_RATE_LIMIT_MAX', 1, 10_000],
+    ['WEBHOOK_RATE_LIMIT_WINDOW_MS', 1000, 60 * 60 * 1000],
+    ['WEBHOOK_RATE_LIMIT_MAX_SOURCES', 100, 100_000],
+    ['WEBHOOK_REPLAY_TTL_MS', 1000, 7 * 24 * 60 * 60 * 1000],
+    ['WEBHOOK_REPLAY_MAX_ENTRIES', 100, 100_000],
+  ];
+  for (const [key, min, max] of integers) {
+    const raw = env[key];
+    if (raw === undefined || raw.trim() === '') continue;
+    if (!/^\d+$/.test(raw)) {
+      errors.push(`${key} must be a base-10 integer`);
+      continue;
+    }
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < min || value > max) {
+      errors.push(`${key} must be between ${min} and ${max}`);
+    }
   }
 }
 
@@ -194,13 +240,11 @@ export function validateEnv(env: Env = process.env): void {
   validateInteger(env.AI_PROVIDER_COOLDOWN_MS, 'AI_PROVIDER_COOLDOWN_MS', errors, { min: 1_000, max: 3_600_000 });
   validateInteger(env.CONTEXT_MESSAGE_LIMIT, 'CONTEXT_MESSAGE_LIMIT', errors, { min: -1, max: 10_000 });
   validateInteger(env.TRANSCRIBE_TIMEOUT_MS, 'TRANSCRIBE_TIMEOUT_MS', errors, { min: 1_000, max: 600_000 });
-  validateInteger(env.WEBHOOK_MAX_BODY_BYTES, 'WEBHOOK_MAX_BODY_BYTES', errors, { min: 1_024, max: 10 * 1024 * 1024 });
-  validateInteger(env.WEBHOOK_MAX_TEXT_LENGTH, 'WEBHOOK_MAX_TEXT_LENGTH', errors, { min: 200, max: 20_000 });
-  // 0 is legal: it binds an ephemeral port, which is what the CI webhook smoke
-  // test and any "pick a free port" operator script do. `parseWebhookConfig`
-  // already allowed `min: 0`, so this validator was the only thing rejecting a
-  // configuration the rest of the system — and the project's own CI — uses.
-  validateInteger(env.WEBHOOK_PORT, 'WEBHOOK_PORT', errors, { min: 0, max: 65_535 });
+  // Webhook keys are validated with the webhook parser's own syntax (see
+  // `validateWebhookSyntax` below): this block replaces the older lenient
+  // `validateInteger` calls for PORT/MAX_BODY_BYTES/MAX_TEXT_LENGTH, whose
+  // trim-and-sign tolerance let values through that `parseWebhookConfig`
+  // then rejected at server start.
   validateInteger(env.RATE_LIMIT_MESSAGES, 'RATE_LIMIT_MESSAGES', errors, { min: 1, max: 100_000 });
   validateInteger(env.RATE_LIMIT_WINDOW_SEC, 'RATE_LIMIT_WINDOW_SEC', errors, { min: 1, max: 86_400 });
   validateInteger(env.DOWNLOAD_MAX_MB, 'DOWNLOAD_MAX_MB', errors, { min: 1, max: 1_024 });
@@ -222,8 +266,9 @@ export function validateEnv(env: Env = process.env): void {
 
   validateFloat(env.AI_TEMPERATURE, 'AI_TEMPERATURE', errors, { min: 0, max: 2 });
 
+  validateWebhookSyntax(env, errors);
+
   for (const key of [
-    'WEBHOOK_ENABLED',
     'AUTO_REPLY_ALL',
     'ALLOW_TOOLS',
     'CONTEXT_SUMMARIZE',

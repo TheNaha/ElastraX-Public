@@ -220,6 +220,44 @@ describe('WhatsAppProvider', () => {
     createContextSpy.mockRestore();
   });
 
+  test('a malformed upsert entry without a key does not sink its batch-mates', async () => {
+    const { sock, emit } = createFakeSocket();
+
+    whatsAppProviderDeps.useAuthState = async () => createFakeAuthState();
+    whatsAppProviderDeps.fetchLatestVersion = async () => ({ version: [1, 2, 3], isLatest: true });
+    whatsAppProviderDeps.createSocket = () => asWhatsAppSocket(sock);
+    whatsAppProviderDeps.renderQr = mock(() => {});
+
+    const provider = new WhatsAppProvider();
+    const handler = mock(async () => {});
+    const ctx = { platform: 'whatsapp', chatId: 'chat-1' } as Pick<MessageContext, 'platform' | 'chatId'>;
+    const createContextSpy = spyOn(
+      provider as unknown as { createContext: (message: unknown) => Promise<unknown> },
+      'createContext',
+    ).mockResolvedValue(ctx);
+
+    provider.onMessage(handler);
+    await provider.start();
+    // A protocol message with no `key` used to throw at the unguarded
+    // `message.key.fromMe` read, ending its worker and rejecting the whole
+    // socket handler — the well-formed entries after it never ran.
+    await emit('messages.upsert', {
+      type: 'notify',
+      messages: [
+        { message: { conversation: 'no key at all' } },
+        {
+          key: { id: 'msg-good', remoteJid: 'chat-1', fromMe: false },
+          message: { conversation: 'hello' },
+        },
+      ],
+    });
+
+    expect(createContextSpy).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith(ctx);
+
+    createContextSpy.mockRestore();
+  });
+
   test('ignores status broadcasts and newsletter posts instead of treating them as DMs', async () => {
     const { sock, emit } = createFakeSocket();
 

@@ -172,8 +172,9 @@ describe("Config Validation", () => {
     expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_PORT: "70000" })).toThrow("Environment validation failed");
     // Port 0 is legal: it binds an ephemeral port, which `parseWebhookConfig`
     // already accepted and which the project's own CI webhook smoke test uses.
-    // This validator was the only thing rejecting it.
-    expect(mockLoggerError).toHaveBeenCalledWith("WEBHOOK_PORT must be an integer between 0 and 65535");
+    // This validator was the only thing rejecting it. (Message text follows
+    // the webhook parser's own wording — see `validateWebhookSyntax`.)
+    expect(mockLoggerError).toHaveBeenCalledWith("WEBHOOK_PORT must be between 0 and 65535");
   });
 
   test("accepts WEBHOOK_PORT=0 for an ephemeral port", () => {
@@ -182,7 +183,33 @@ describe("Config Validation", () => {
 
   test("should throw if WEBHOOK_MAX_BODY_BYTES is not a positive integer", () => {
     expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_MAX_BODY_BYTES: "NaN" })).toThrow("Environment validation failed");
-    expect(mockLoggerError).toHaveBeenCalledWith("WEBHOOK_MAX_BODY_BYTES must be an integer between 1024 and 10485760");
+    expect(mockLoggerError).toHaveBeenCalledWith("WEBHOOK_MAX_BODY_BYTES must be a base-10 integer");
+  });
+
+  test("rejects WEBHOOK_ENABLED values the webhook parser would reject", () => {
+    // Previously these passed startup validation (case-insensitive, trimmed)
+    // and then threw one-at-a-time when the webhook server started.
+    for (const bad of ["True", "TRUE", " true", "yes", "1"]) {
+      expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_ENABLED: bad })).toThrow("Environment validation failed");
+    }
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_ENABLED: "true" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_ENABLED: "false" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_ENABLED: "" })).not.toThrow();
+    // The secret-compat windows are read with the same exact-match parser.
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_BODY_SECRET_COMPAT_ENABLED: "True" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_QUERY_SECRET_COMPAT_ENABLED: "yes" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_BODY_SECRET_COMPAT_ENABLED: "false" })).not.toThrow();
+  });
+
+  test("rejects webhook integers with non-webhook syntax", () => {
+    // `parseWebhookConfig` requires /^\d+$/ on the raw value; the lenient
+    // integer validator used to accept these and fail later at server start.
+    for (const bad of [" 3500", "3500 ", "+3500", "-1", "35.0", "3_500"]) {
+      expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_PORT: bad })).toThrow("Environment validation failed");
+    }
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_REPLAY_TTL_MS: "abc" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_RATE_LIMIT_MAX: "0" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, WEBHOOK_REPLAY_TTL_MS: "86400000" })).not.toThrow();
   });
 
   test("should throw if TRANSCRIBE_ENDPOINT is not a valid URL", () => {

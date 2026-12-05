@@ -605,9 +605,16 @@ export class TelegramProvider implements BotProvider {
     // mention form that resolves to a real Telegram account. Plain `mention`
     // entities are just `@username` text already present in `text`; adding them
     // as IDs would fabricate bogus JIDs that never match a stored user.
-    const mentionedIds: string[] = (msg.entities ?? [])
-      .filter((entity) => entity.type === 'text_mention')
-      .map((entity) => String((entity as { user: { id: number } }).user.id));
+    const mentionedIds: string[] = [];
+    for (const entity of msg.entities ?? []) {
+      if (!entity || typeof entity !== 'object' || entity.type !== 'text_mention') continue;
+      // grammy types `text_mention` entities with `user`, but the payload is
+      // network data: a malformed entity without it would throw here and drop
+      // the whole message, so narrow with `in` instead of trusting the cast.
+      if (!('user' in entity) || !entity.user || typeof entity.user !== 'object') continue;
+      if (!('id' in entity.user) || typeof entity.user.id !== 'number') continue;
+      mentionedIds.push(String(entity.user.id));
+    }
     const botId = this.botUserId;
     const isBotMentioned = Boolean(
       // `text_mention` entities are the one mention form Telegram resolves to a
