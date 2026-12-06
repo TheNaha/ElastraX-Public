@@ -24,6 +24,7 @@ import { eq, and } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { isValidRecurrence, Scheduler } from '../utils/Scheduler';
+import { AGENT_TASK_PREFIX, readScheduledTaskPolicy } from '../utils/scheduledTasks';
 import {
   chatRoomKeyInsertValues,
   chatRoomsRoomColumns,
@@ -53,9 +54,10 @@ function collectRows(query: unknown, limit: number): unknown[] {
   return bounded.all();
 }
 type ReminderArgs = ToolArgs & {
-  action?: 'set' | 'list' | 'cancel' | string;
+  action?: 'set' | 'list' | 'cancel' | 'schedule_task' | string;
   time?: string;
   message?: string;
+  instruction?: string;
   number?: string;
   recurrence?: string;
 };
@@ -240,16 +242,20 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
           properties: {
             action: {
               type: 'string',
-              enum: ['set', 'list', 'cancel'],
-              description: '"set" to create a reminder, "list" to view active reminders, "cancel" to delete one by number.',
+              enum: ['set', 'list', 'cancel', 'schedule_task'],
+              description: '"set" creates a reminder, "list" views active reminders, "cancel" deletes one by number, "schedule_task" schedules an agent instruction (optionally recurring) that runs unattended.',
             },
             time: {
               type: 'string',
-              description: 'When to fire the reminder. Examples: "in 30 minutes", "tomorrow at 3pm", "at 18:00". Required for action=set.',
+              description: 'When to fire. Examples: "in 30 minutes", "tomorrow at 3pm", "at 18:00". Required for action=set and schedule_task.',
             },
             message: {
               type: 'string',
               description: 'What to remind the user about. Required for action=set.',
+            },
+            instruction: {
+              type: 'string',
+              description: 'For action=schedule_task: what the agent should do when the task fires, e.g. "check the server status page and summarise changes". Runs with baseline permissions; mutating tools are denied.',
             },
             number: {
               type: 'string',
@@ -257,7 +263,7 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
             },
             recurrence: {
               type: 'string',
-              description: 'Optional recurrence pattern for repeating reminders. Examples: "daily", "weekly", "monthly", "hourly", "every 30m", "every 2h", "every 7d". Omit for one-shot reminders.',
+              description: 'Optional recurrence pattern for repeating reminders/tasks. Examples: "daily", "weekly", "monthly", "hourly", "every 30m", "every 2h", "every 7d". Omit for one-shot.',
             },
           },
           required: ['action'],
@@ -270,12 +276,33 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
     const { action, time: rawTime, message: rawMessage } = args;
     let time = rawTime;
     let message = rawMessage;
+    const isScheduleTask = String(action) === 'schedule_task';
     const { number, recurrence } = args;
     const lang = normalizeLocale(ctx.language);
     const roomIdentity = resolveRoomIdentity(ctx);
     const reminderRoomCondition = roomIdentityCondition(remindersRoomColumns(), roomIdentity);
 
     log.debug({ action, chatId: ctx.chatId, senderId: ctx.senderId }, 'Reminder action requested');
+
+    // ── SCHEDULE_TASK gate ───────────────────────────────────────────────────
+    // A scheduled agent task is stored as a reminder whose text carries the
+    // `/task` marker; the Scheduler detects it at fire time. Creation is
+    // gated here by the same policy the runner enforces, so a room outside
+    // the allowlist (or scheduled tasks disabled) hears it now, not at fire
+    // time. The instruction rides the normal SET path below.
+    if (isScheduleTask) {
+      const policy = readScheduledTaskPolicy();
+      const roomKey = roomIdentity.roomKey;
+      const allowed = policy.enabled
+        && policy.allowedRooms.some(entry => entry === roomKey || entry === ctx.chatId);
+      if (!allowed) {
+        log.warn({ roomKey, enabled: policy.enabled }, 'Scheduled task refused: room not allowed');
+        return t(lang, 'reminder.task_not_allowed');
+      }
+      const instruction = String(args.instruction ?? '').trim();
+      if (!instruction) return t(lang, 'reminder.task_no_instruction');
+      message = `${AGENT_TASK_PREFIX} ${instruction}`;
+    }
 
     // Slash shorthand support:
     // /remind in 30 minutes take a break
@@ -447,6 +474,15 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
         'Reminder set',
       );
 
+      if (isScheduleTask) {
+        const display = reminderMessage.startsWith(`${AGENT_TASK_PREFIX} `)
+          ? reminderMessage.slice(AGENT_TASK_PREFIX.length).trim()
+          : reminderMessage;
+        return t(lang, 'reminder.task_set', {
+          time: formatTime(fireAt),
+          message: display,
+        });
+      }
       if (recurrence) {
         return t(lang, 'reminder.recurrence_set', {
           time: formatTime(fireAt),

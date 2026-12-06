@@ -26,6 +26,13 @@ export type WebhookDeliveryJob = {
    * what older queue rows and the idempotency key are built from.
    */
   textVariants?: Partial<Record<WebhookLocale, string>>;
+  /**
+   * Sanitized raw payload, kept only so a per-room template
+   * (`src/webhooks/template.ts`) can substitute `{{field}}` placeholders at
+   * dispatch. Absent on jobs built by older callers — templates then fall
+   * back to `textVariants`.
+   */
+  payload?: WebhookBody;
   destinations: WebhookDestination[];
   receivedAt: string;
 };

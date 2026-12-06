@@ -52,6 +52,7 @@ import {
   runMutatingTool,
   secureDefinition,
   validateAndAuthorizeInvocation,
+  getToolMutability,
 } from '../tools';
 import { isToolExecutionError } from '../tools/errors';
 
@@ -389,28 +390,30 @@ async function executeRequestedToolCalls(
   // never starts.
   options.progressTracker?.addPlannedSteps(executableReady);
 
-  for (const item of prepared) {
-    if (item.kind === 'error') {
-      toolResults.push({
-        role: 'tool',
-        tool_call_id: item.toolCall.id,
-        name: item.toolName,
-        content: item.errorText,
-      });
-      continue;
-    }
-    readySeen += 1;
-    if (readySeen > executableReady) {
-      toolResults.push({
-        role: 'tool',
-        tool_call_id: item.toolCall.id,
-        name: item.toolName,
-        content: `Error: ${budgetError ?? 'Tool-call limit exceeded.'}`,
-      });
-      continue;
-    }
+  // Parallel execution is gated narrowly: every executable call in the batch
+  // must be read-only (mutating calls keep their admission queue and strict
+  // order) and `find_tools` stays sequential because it mutates the available
+  // tool set the rest of the iteration relies on. The progress tracker does
+  // NOT gate parallelism: announcements are serialized in call order below
+  // (start step → reaction → start next), so the edits a user sees are the
+  // same sequence as sequential execution — only the tools themselves
+  // overlap. Production always passes a tracker, so gating on its absence
+  // would make the parallel path unreachable.
+  const executableReadyItems = prepared.filter(
+    (item): item is Extract<PreparedToolCall, { kind: 'ready' }> => item.kind === 'ready',
+  ).slice(0, executableReady);
+  const runInParallel = executableReadyItems.length > 1
+    && executableReadyItems.every(item => item.toolName !== 'find_tools' && getToolMutability(item.tool) === 'read');
 
-    const { toolCall, toolName, tool, validArgs } = item;
+  type ReadyItem = Extract<PreparedToolCall, { kind: 'ready' }>;
+  type ToolOutcome = { content: string; resultTier: ModelTier | undefined; stepFailed: boolean };
+
+  // The narration half of one call: log, progress step, reaction. Kept
+  // separate from execution so the parallel path can announce every call in
+  // order before any tool starts. Announcing is awaited (it edits a message),
+  // but that is a chat round-trip, not tool latency.
+  const announce = async (item: ReadyItem): Promise<number | undefined> => {
+    const { toolName, tool, validArgs } = item;
     log.info(
       { toolName, chatId: options.chatId, iteration: options.iteration, ...(options.mode ? { mode: options.mode } : {}) },
       'Tool call invoked',
@@ -420,10 +423,20 @@ async function executeRequestedToolCalls(
     const description = typeof tool.describeAction === 'function'
       ? tool.describeAction(validArgs, options.ctx.language)
       : formatToolAction(tool.name, tool.category ?? 'utility', validArgs, options.ctx.language);
-
     const stepIndex = await options.progressTracker?.startStep(description);
     await options.ctx.react?.('🔧').catch(err => log.warn({ err, toolName, chatId: options.chatId }, '[Agent] Reaction failed'));
+    return stepIndex;
+  };
 
+  // The execution half: the tool itself (through the mutation gate), result
+  // budgeting, and the `find_tools` side effect. Failures become result text,
+  // exactly as before; a non-budget `constrainTextResult` failure is
+  // rethrown, also as before. `stepIndex` is the caller's narration handle:
+  // this returns `stepFailed` and lets the caller complete the step (inline
+  // when sequential, in call order when parallel).
+  const executeOne = async (item: ReadyItem, stepIndex: number | undefined): Promise<ToolOutcome> => {
+    const { toolName, tool, validArgs } = item;
+    void stepIndex;
     let toolResultText: string;
     let resultTier: ModelTier | undefined;
     let toolFailed = false;
@@ -432,6 +445,8 @@ async function executeRequestedToolCalls(
       // Route through runMutatingTool so the LLM path shares the slash
       // command path's mutation rate limit and per-user serialization.
       // Without this, a mutating tool invoked by the model bypassed both.
+      // (In the parallel path every call is read-only, so this is a pass-
+      // through; the gate above is what keeps mutating calls sequential.)
       const rawResult = await runMutatingTool(
         tool,
         options.ctx,
@@ -467,11 +482,6 @@ async function executeRequestedToolCalls(
         : `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
     }
 
-    const stepFailed = toolFailed || /^(\s*(?:Error:|❌))/i.test(toolResultText);
-    if (stepIndex !== undefined) {
-      options.progressTracker?.completeStep(stepIndex, stepFailed);
-    }
-
     if (toolName === 'find_tools' && options.toolLoadingMode === 'search') {
       const query = typeof validArgs.query === 'string' ? validArgs.query : '';
       const discovered = discoverMatchingTools(
@@ -483,13 +493,117 @@ async function executeRequestedToolCalls(
       log.info({ chatId: options.chatId, discovered }, '[Agent] Tools discovered via find_tools');
     }
 
-    if (resultTier && !preferredTier) preferredTier = resultTier;
-    toolResults.push({
-      role: 'tool',
-      tool_call_id: toolCall.id,
-      name: toolName,
-      content: toolResultText,
-    });
+    return { content: toolResultText, resultTier, stepFailed: toolFailed || /^(\s*(?:Error:|❌))/i.test(toolResultText) };
+  };
+
+  if (runInParallel) {
+    // Tools run concurrently (bounded by the turn budget's parallel cap);
+    // narration stays in call order. Step 1 is announced immediately, the
+    // pool launches every execution, and each later step is announced only
+    // after the previous outcome completes its step — the same frames
+    // sequential execution renders (the next `startStep` sync is what shows
+    // the previous ✅), just without the serial waiting between tools.
+    // The pool cannot throw here: with `workers <= cap` each
+    // `beginParallelCall` succeeds, and `executeOne` turns execution failures
+    // into result text — except a non-budget `constrainTextResult` failure,
+    // which is rethrown to match sequential behaviour.
+    const stepIndexesForParallel = new Map<ReadyItem, number | undefined>();
+    const outcomePromises = new Map<ReadyItem, Promise<ToolOutcome>>();
+    const launchPool = (): Promise<void> => {
+      let nextParallel = 0;
+      const worker = async (): Promise<void> => {
+        while (nextParallel < executableReadyItems.length) {
+          const item = executableReadyItems[nextParallel++]!;
+          options.turnBudget.beginParallelCall();
+          try {
+            const outcomePromise = executeOne(item, undefined);
+            outcomePromises.set(item, outcomePromise);
+            await outcomePromise;
+          } finally {
+            options.turnBudget.endParallelCall();
+          }
+        }
+      };
+      const workerCount = Math.min(options.turnBudget.limits.maxParallelToolCalls, executableReadyItems.length);
+      return Promise.all(Array.from({ length: workerCount }, () => worker())).then(() => undefined);
+    };
+    const firstItem = executableReadyItems[0]!;
+    stepIndexesForParallel.set(firstItem, await announce(firstItem));
+    const poolDone = launchPool();
+    // Narrate in order as outcomes land; results keep request order. The
+    // pool is drained in `finally`: a non-budget failure rethrown from
+    // `executeOne` (matching sequential behaviour) must not leave sibling
+    // workers running past this turn, and their promises get a no-op catch
+    // so the early throw cannot also surface as unhandled rejections.
+    try {
+      let parallelSeen = 0;
+      for (const item of prepared) {
+        if (item.kind === 'error') {
+          toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: item.errorText });
+          continue;
+        }
+        parallelSeen += 1;
+        if (parallelSeen > executableReady) {
+          toolResults.push({
+            role: 'tool',
+            tool_call_id: item.toolCall.id,
+            name: item.toolName,
+            content: `Error: ${budgetError ?? 'Tool-call limit exceeded.'}`,
+          });
+          continue;
+        }
+        const outcome = await outcomePromises.get(item)!;
+        const stepIndex = stepIndexesForParallel.get(item);
+        if (stepIndex !== undefined) {
+          options.progressTracker?.completeStep(stepIndex, outcome.stepFailed);
+        }
+        if (outcome.resultTier && !preferredTier) preferredTier = outcome.resultTier;
+        toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: outcome.content });
+        // Announce the next executable step after completing this one, so its
+        // sync renders this ✅ — identical frames to sequential execution.
+        const nextItem = executableReadyItems[parallelSeen];
+        if (nextItem) {
+          stepIndexesForParallel.set(nextItem, await announce(nextItem));
+        }
+      }
+    } finally {
+      for (const promise of outcomePromises.values()) promise.catch(() => undefined);
+      await poolDone.catch(() => undefined);
+    }
+  } else {
+    for (const item of prepared) {
+      if (item.kind === 'error') {
+        toolResults.push({
+          role: 'tool',
+          tool_call_id: item.toolCall.id,
+          name: item.toolName,
+          content: item.errorText,
+        });
+        continue;
+      }
+      readySeen += 1;
+      if (readySeen > executableReady) {
+        toolResults.push({
+          role: 'tool',
+          tool_call_id: item.toolCall.id,
+          name: item.toolName,
+          content: `Error: ${budgetError ?? 'Tool-call limit exceeded.'}`,
+        });
+        continue;
+      }
+      const stepIndex = await announce(item);
+      const outcome = await executeOne(item, stepIndex);
+      if (stepIndex !== undefined) {
+        options.progressTracker?.completeStep(stepIndex, outcome.stepFailed);
+      }
+      if (outcome.resultTier && !preferredTier) preferredTier = outcome.resultTier;
+      toolResults.push({
+        role: 'tool',
+        tool_call_id: item.toolCall.id,
+        name: item.toolName,
+        content: outcome.content,
+      });
+    }
   }
 
   await options.progressTracker?.flush();
@@ -1672,6 +1786,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         isDone = true;
       }
     }
+    // The loop is done (or aborted into the fallback below): clear the
+    // typing indicator so WhatsApp does not keep showing "typing…" after
+    // the answer lands. Discord/Telegram expire it themselves.
+    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
 
     if (turnAborted) {
       // Nothing was answered, so there is no turn to save. Throwing leaves the
@@ -1776,6 +1894,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // Shutdown cancelled this turn. It is not an error, and it is not an
       // answer either: rethrow so the caller leaves the inbox row retryable.
       log.info({ chatId, platform }, '[Agent] Turn aborted before it produced an answer');
+      await ctx.stopTyping?.().catch(() => undefined);
       throw error;
     }
     log.error(error, 'Error handling message');
@@ -1788,6 +1907,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       return;
     }
     await ctx.react?.('❌').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed')); // show error
+    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
     await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), 'agent:fatal');
   }
 }

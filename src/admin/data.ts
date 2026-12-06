@@ -17,6 +17,7 @@ import {
   reminders,
   roomKeys,
   flowSessions,
+  webhookTemplates,
 } from '../db/schema';
 import { healthMetrics } from '../utils/HealthMetrics';
 import { nowISO } from '../utils/date';
@@ -25,6 +26,8 @@ import { getToolCatalog, getPluginLoadReports, getAlwaysLoadedDefinitions, getTr
 import { reloadRegistry } from '../tools/registry';
 import type { ToolDefinition } from '../tools/BaseTool';
 import { removeRoomDocument, listRoomDocuments, documentIdOf, DOCUMENT_CATEGORY } from '../utils/roomKnowledge';
+import { setRoomLanguage } from '../db/roomLanguage';
+import { setWebhookTemplate, deleteWebhookTemplate } from '../db/webhookTemplates';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { readBooleanEnv, readStringEnv } from '../config/runtime';
@@ -147,6 +150,8 @@ export type RoomRow = {
   createdAt: string | null;
   knowledgeDocuments: number;
   reminders: number;
+  language: string | null;
+  hasWebhookTemplate: boolean;
 };
 
 export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total: number; keyStats: unknown } {
@@ -190,6 +195,11 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
       reminderCounts.set(row.chatRoomId, row.n);
     }
   }
+  const templateRoomKeys = new Set<string>();
+  const scopedKeys = rows.map(room => room.roomKey).filter((key): key is string => Boolean(key));
+  if (scopedKeys.length > 0) {
+    for (const row of db.select({ roomKey: webhookTemplates.roomKey }).from(webhookTemplates).where(inArray(webhookTemplates.roomKey, scopedKeys)).all()) templateRoomKeys.add(row.roomKey);
+  }
   const rooms: RoomRow[] = rows.map(room => {
     const scopedKey = room.roomKey ?? null;
     return {
@@ -200,6 +210,8 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
       createdAt: room.created_at ? room.created_at.toISOString() : null,
       knowledgeDocuments: scopedKey ? documentCounts.get(scopedKey) ?? 0 : 0,
       reminders: reminderCounts.get(room.id) ?? 0,
+      language: room.language ?? null,
+      hasWebhookTemplate: scopedKey ? templateRoomKeys.has(scopedKey) : false,
     };
   });
   const total = db.select({ n: count() }).from(chatRooms).all()[0]?.n ?? 0;
@@ -586,6 +598,30 @@ export async function actionDeleteKnowledge(roomKey: string, documentId?: string
   if (removed === 0) return { ok: false, message: 'Nothing matched, so nothing was removed.' };
   log.info({ roomKey: key, documentId: documentId ?? '(all)', removed }, '[Admin] Knowledge removed');
   return { ok: true, message: `Removed ${removed} knowledge chunk(s).`, detail: { roomKey: key, removed } };
+}
+
+export async function actionSetRoomLanguage(roomKey: string, language: string): Promise<ActionResult> {
+  const key = String(roomKey ?? '').trim();
+  const lang = String(language ?? '').trim().toLowerCase();
+  if (!key) return { ok: false, message: 'A room key is required.' };
+  if (lang !== 'en' && lang !== 'id') return { ok: false, message: 'Language must be "en" or "id".' };
+  const updated = setRoomLanguage(key, lang);
+  if (!updated) return { ok: false, message: `No room matched ${key}.` };
+  log.info({ roomKey: key, language: lang }, '[Admin] Room language set');
+  return { ok: true, message: `Room language set to ${lang}.`, detail: { roomKey: key, language: lang } };
+}
+
+export async function actionSetRoomWebhookTemplate(roomKey: string, template: string | null): Promise<ActionResult> {
+  const key = String(roomKey ?? '').trim();
+  if (!key) return { ok: false, message: 'A room key is required.' };
+  if (template === null || template === '') {
+    const removed = deleteWebhookTemplate(key);
+    log.info({ roomKey: key, removed }, '[Admin] Room webhook template cleared');
+    return { ok: true, message: removed ? 'Webhook template cleared.' : 'No webhook template was set.', detail: { roomKey: key, removed } };
+  }
+  if (!setWebhookTemplate(key, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
+  log.info({ roomKey: key }, '[Admin] Room webhook template set');
+  return { ok: true, message: 'Webhook template saved.', detail: { roomKey: key } };
 }
 
 export function actionRetentionReport(): ActionResult {

@@ -872,6 +872,72 @@ describe('handleIncomingMessage', () => {
       expectReply(ctx.reply, 'Arsenal won 2-0.');
     });
 
+    test('runs an all-read tool batch concurrently but returns results in request order', async () => {
+      process.env.AI_STREAMING = 'false';
+      // Deferred executions: call 1 finishes last, call 2 first. If the batch
+      // ran sequentially, peak active would stay 1 and the second tool would
+      // not even start until the first resolved.
+      let active = 0;
+      let peak = 0;
+      const resolvers = new Map<string, (value: string) => void>();
+      let signalBothStarted!: () => void;
+      const bothStarted = new Promise<void>((resolve) => { signalBothStarted = resolve; });
+      const deferred = (label: string) => async () => {
+        active++;
+        peak = Math.max(peak, active);
+        const value = await new Promise<string>((resolve) => { resolvers.set(label, resolve); });
+        active--;
+        return value;
+      };
+      const trackStart = (label: string) => {
+        const run = deferred(label);
+        return async (...args: Parameters<typeof run>) => {
+          const result = run(...args);
+          if (resolvers.has('search') && resolvers.has('scrape')) signalBothStarted();
+          return result;
+        };
+      };
+      registerTools(
+        new FakeTool('web_search', trackStart('search')),
+        new FakeTool('web_scrape', trackStart('scrape')),
+      );
+
+      const requestBodies: string[] = [];
+      let callCount = 0;
+      global.fetch = mock(async (_url: unknown, init?: { body?: string }) => {
+        callCount++;
+        if (init?.body) requestBodies.push(init.body);
+        if (callCount === 1) {
+          return makeToolCallResponse([
+            { id: 'call-1', name: 'web_search', args: JSON.stringify({ query: 'slow first' }) },
+            { id: 'call-2', name: 'web_scrape', args: JSON.stringify({ query: 'fast second' }) },
+          ]);
+        }
+        return makeFetchResponse('Done.');
+      }) as unknown as typeof global.fetch;
+
+      const ctx = makeCtx({ isGroup: false, text: 'search then scrape' });
+      const handling = handleIncomingMessage(ctx);
+      // Wait until both deferred tools have actually started (an event, not a
+      // guessed duration): sequential execution would never reach this latch.
+      await bothStarted;
+      expect(resolvers.has('search')).toBe(true);
+      expect(resolvers.has('scrape')).toBe(true);
+      expect(peak).toBe(2);
+      // Finish in reverse order; result order must still follow the request.
+      resolvers.get('scrape')!('Scrape result');
+      resolvers.get('search')!('Search result');
+      await handling;
+
+      const toolResultsBody = requestBodies.at(-1) ?? '';
+      const searchAt = toolResultsBody.indexOf('Search result');
+      const scrapeAt = toolResultsBody.indexOf('Scrape result');
+      expect(searchAt).toBeGreaterThan(-1);
+      expect(scrapeAt).toBeGreaterThan(-1);
+      expect(searchAt).toBeLessThan(scrapeAt);
+      expectReply(ctx.reply, 'Done.');
+    });
+
     test('dynamically updates step counter denominator across multi-turn sequential tool calls', async () => {
       process.env.AI_STREAMING = 'false';
       const execSearch = mock(async () => 'Search results');

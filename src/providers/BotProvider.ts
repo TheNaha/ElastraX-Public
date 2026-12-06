@@ -61,3 +61,21 @@ export interface BotProvider {
    */
   sendMessage(chatId: string, text: string, signal?: AbortSignal, options?: { mentions?: string[] }): Promise<unknown>;
 }
+
+/**
+ * Optional WhatsApp-style phone pairing surface. Only the WhatsApp provider
+ * implements it; tools that need it narrow with `isPairingProvider` instead of
+ * casting to the concrete class, so other platforms answer "not supported"
+ * rather than crashing on a missing capability.
+ */
+export interface PairingProvider {
+  /** Latest linking QR string, or null once connected. */
+  getPairingQr(): { qr: string; at: number } | null;
+  /** Ask WhatsApp for an 8-character pairing code for this phone number. */
+  requestPairingCode(phoneNumber: string): Promise<string>;
+}
+
+export function isPairingProvider(provider: BotProvider): provider is BotProvider & PairingProvider {
+  const candidate = provider as Partial<PairingProvider>;
+  return typeof candidate.getPairingQr === 'function' && typeof candidate.requestPairingCode === 'function';
+}

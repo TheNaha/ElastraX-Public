@@ -217,6 +217,12 @@ export interface MessageContext {
   sendTyping(): Promise<void>;
 
   /**
+   * Clear the typing indicator. Optional: Discord/Telegram expire it on
+   * their own, WhatsApp needs an explicit `paused` presence update.
+   */
+  stopTyping?(): Promise<void>;
+
+  /**
    * Send a text message and return a key/handle that can be used with `editMessage`.
    * Used for streaming responses — send an initial message, then edit it as chunks arrive.
    * Optional: a synthetic context (a scheduled run, a test double) may have no

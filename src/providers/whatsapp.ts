@@ -236,6 +236,20 @@ export class WhatsAppProvider implements BotProvider {
   private providerError: Error | null = null;
   private botLid: string | null = null;
   private readonly mediaControllers = new Set<AbortController>();
+  /** Latest linking QR string from `connection.update`; cleared on `open`. */
+  private latestQr: string | null = null;
+  private latestQrAt = 0;
+
+  /** Most recent pairing QR (Baileys rotates it roughly every 20 s), or null. */
+  getPairingQr(): { qr: string; at: number } | null {
+    return this.latestQr ? { qr: this.latestQr, at: this.latestQrAt } : null;
+  }
+
+  /** Request a phone-number pairing code from the live socket. */
+  async requestPairingCode(phoneNumber: string): Promise<string> {
+    if (!this.sock) throw new Error('WhatsApp socket is not available');
+    return this.sock.requestPairingCode(phoneNumber);
+  }
 
   get status(): BotProviderStatus {
     return this.providerStatus;
@@ -456,6 +470,8 @@ export class WhatsAppProvider implements BotProvider {
       try {
         const { connection, lastDisconnect, qr } = update;
         if (qr) {
+          this.latestQr = qr;
+          this.latestQrAt = Date.now();
           logger.info('[WhatsApp] Scan this QR code to login:');
           whatsAppProviderDeps.renderQr(qr);
         }
@@ -483,6 +499,7 @@ export class WhatsAppProvider implements BotProvider {
           this.providerStatus = shouldReconnect ? 'backoff' : statusCode === DisconnectReason.loggedOut ? 'error' : 'stopped';
           if (shouldReconnect) this.scheduleReconnect(generation);
         } else if (connection === 'open') {
+          this.latestQr = null;
           this.providerStatus = 'running';
           this.providerError = null;
           this.reconnectAttempts = 0;
@@ -942,6 +959,10 @@ export class WhatsAppProvider implements BotProvider {
       sendTyping: async () => {
         if (!this.isCurrent(socket, generation)) return;
         await socket.sendPresenceUpdate('composing', jid).catch(() => undefined);
+      },
+      stopTyping: async () => {
+        if (!this.isCurrent(socket, generation)) return;
+        await socket.sendPresenceUpdate('paused', jid).catch(() => undefined);
       },
 
       sendMessage: async (text: string, options?: ReplyOptions) => {
