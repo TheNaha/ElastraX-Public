@@ -26,6 +26,7 @@ import { CalendarTool } from './CalendarTool';
 import { WhoisTool } from './WhoisTool';
 import { LookTool } from './LookTool';
 import { ChatSearchTool } from './ChatSearchTool';
+import { UsageTool } from './UsageTool';
 import { FindToolsTool, setToolSearchIndex } from './FindToolsTool';
 import { SpeakTool } from './SpeakTool';
 import { KnowledgeTool } from './KnowledgeTool';
@@ -664,7 +665,7 @@ function buildCoreTools(): BaseTool[] {
     new TranscribeTool(), new MemoryTool(), new DigestTool(), new WebScrapeTool(), new MakeStickerTool(),
     new DownloadTool(), new MediaConvertTool(), new PDFTool(), new GroupAdminTool(), new LanguageTool(), new ConfigTool(),
     new RoleTool(), new MenfessTool(), new MediaBindTool(), new MediaSearchTool(), new MediaRequestTool(),
-    new MediaLibraryTool(), new OwnerTool(), new FindToolsTool(), new SpeakTool(), new KnowledgeTool(), new PairTool(), new CalendarTool(), new WhoisTool(), new LookTool(), new ChatSearchTool(),
+    new MediaLibraryTool(), new OwnerTool(), new FindToolsTool(), new SpeakTool(), new KnowledgeTool(), new PairTool(), new CalendarTool(), new WhoisTool(), new LookTool(), new ChatSearchTool(), new UsageTool(),
   ];
 }
 

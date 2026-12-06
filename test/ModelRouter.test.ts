@@ -511,3 +511,22 @@ describe('provider request adaptation', () => {
     expect(adapted.tools).toBeUndefined();
   });
 });
+
+describe('ModelRouter circuit reset', () => {
+  test('opens after repeated failures and reset makes the provider a candidate again', async () => {
+    const router = new ModelRouter();
+    const providers = providersOf(router);
+    const key = providers[0]!.key;
+    spyOn(providers[0]!.client, 'chatCompletionEnvelope').mockRejectedValue(new Error('boom'));
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await router.chatCompletionEnvelope([{ role: 'user', content: 'hi' }]).catch(() => undefined);
+    }
+    expect(router.getProviderCircuit(key).state).toBe('open');
+    expect(router.listProviderCircuits().map(c => c.key)).toContain(key);
+
+    expect(router.resetProviderCircuit(key)).toBe(true);
+    expect(router.getProviderCircuit(key).state).toBe('closed');
+    expect(router.resetProviderCircuit(key)).toBe(false);
+  });
+});

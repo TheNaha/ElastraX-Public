@@ -88,4 +88,41 @@ describe('ChatSearchTool', () => {
     const result = await tool.execute({ query: '   ' }, ctx);
     expect(result).toContain('Give me something to search for');
   });
+
+  test('sender filter narrows to one sender', async () => {
+    const result = await tool.execute({ query: 'flux', sender: 'u2' }, ctx);
+    expect(result).toContain('No messages');
+    // `u1` authored both the question and the bot's reply for this room.
+    const u1 = await tool.execute({ query: 'flux', sender: 'u1' }, ctx);
+    expect(u1).toContain('*2*');
+    // Combined with a role filter the pair narrows to one message.
+    const u1User = await tool.execute({ query: 'flux', sender: 'u1', role: 'user' }, ctx);
+    expect(u1User).toContain('*1*');
+    expect(u1User).toContain('needs plutonium');
+  });
+
+  test('role filter separates user and assistant messages', async () => {
+    const assistant = await tool.execute({ query: 'flux', role: 'assistant' }, ctx);
+    expect(assistant).toContain('part numbers');
+    expect(assistant).not.toContain('needs plutonium');
+    const user = await tool.execute({ query: 'flux', role: 'user' }, ctx);
+    expect(user).toContain('needs plutonium');
+    expect(user).not.toContain('part numbers');
+  });
+
+  test('days filter excludes older rows', async () => {
+    const recent = await tool.execute({ query: 'flux', days: 1 }, ctx);
+    expect(recent).toContain('*2*');
+    await db.insert(messages).values({
+      chatRoomId: ROOM_A_ID, platform: 'whatsapp', roomKey: ROOM_A_KEY,
+      senderId: 'u1', senderName: 'Alice', role: 'user',
+      content: 'ancient flux note', created_at: new Date(Date.now() - 2 * 86_400_000),
+    });
+    const narrowed = await tool.execute({ query: 'flux', days: 1 }, ctx);
+    expect(narrowed).toContain('*2*');
+    const wide = await tool.execute({ query: 'flux', days: 3 }, ctx);
+    expect(wide).toContain('*3*');
+    expect(wide).toContain('ancient flux note');
+  });
+
 });

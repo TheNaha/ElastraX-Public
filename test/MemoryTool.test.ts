@@ -3,13 +3,17 @@ import { desc, eq } from 'drizzle-orm';
 import { MessageContext } from '../src/core/MessageContext';
 import { db } from '../src/db';
 import { appKv, chatRooms, memories } from '../src/db/schema';
-
+// The real module is spread into the mock below: a partial replacement broke
+// every other module that imports another export (roomKnowledge needs
+// `embedInCurrentSpace`), which surfaced as an unhandled SyntaxError.
+import * as semanticMemory from '../src/utils/semanticMemory';
 let configEnabled = true;
 let dupResult: { id: string; content: string; similarity: number } | null = null;
 let embedCalls: string[] = [];
 let duplicateEmbedCalls: string[] = [];
 
 mock.module('../src/utils/semanticMemory', () => ({
+  ...semanticMemory,
   findSemanticDuplicate: mock(async (_ownerId: string, content: string) => {
     duplicateEmbedCalls.push(content);
     return dupResult;

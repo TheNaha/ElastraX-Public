@@ -38,6 +38,7 @@ const BASE = `http://${HOST}`;
 const READ_ROUTES = [
   'api/overview', 'api/tools', 'api/rooms', 'api/delivery',
   'api/reminders', 'api/roomkeys', 'api/feedback', 'api/config', 'api/analytics',
+  'api/webhook-rules', 'api/circuits',
 ];
 
 /** Drive the handler the way WebhookServer does, returning a real Response. */
@@ -695,6 +696,8 @@ describe('admin app bundle', () => {
       'api/roomkeys': { total: 0, rows: [] },
       'api/feedback': { positive: 0, negative: 0, ratio: null, entries: [], truncated: false },
       'api/config': { missing: [], keys: [] },
+      'api/webhook-rules': { rules: [], sources: ['github'] },
+      'api/circuits': { circuits: [{ key: 'modal-1', state: 'open', failures: 5, openUntil: Date.now() + 60_000 }] },
     };
     const documentStub = {
       createElement: () => new StubNode(),
@@ -786,5 +789,16 @@ describe('admin analytics and inbox actions', () => {
     expect(result.ok).toBe(true);
     expect(result.message).toBe('push by owner/repo');
     expect(adminData.previewWebhookTemplate('').ok).toBe(false);
+  });
+});
+
+describe('provider circuit reset', () => {
+  // Only the input guard is exercised here: a configured key would construct
+  // the real ModelRouter singleton, which opens handles the test worker never
+  // closes. Router-level reset semantics are covered in test/ModelRouter.test.ts.
+  test('actionResetCircuit rejects an empty provider key', () => {
+    const missing = adminData.actionResetCircuit('   ');
+    expect(missing.ok).toBe(false);
+    expect(missing.message).toContain('provider key is required');
   });
 });

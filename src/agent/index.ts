@@ -39,6 +39,7 @@ import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { runWithUsageContext } from '../utils/usageContext';
+import { getRoomDailyBudget, sumRoomTokens, usagePercent, utcDayStart } from '../db/tokenUsage';
 import {
   getToolByName,
   getAuthorizedTool,
@@ -60,7 +61,7 @@ import { isToolExecutionError } from '../tools/errors';
 
 const log = logger.child({ module: 'Agent' });
 import { FlowHandler } from '../core/FlowHandler';
-import { MAX_INJECTED_MEMORIES, MAX_ROOM_KNOWLEDGE_CHUNKS, UNLIMITED, BOT_NAME } from '../core/constants';
+import { MAX_INJECTED_MEMORIES, MAX_RECALLED_MEMORIES, MAX_ROOM_KNOWLEDGE_CHUNKS, UNLIMITED, BOT_NAME } from '../core/constants';
 import { t, normalizeLocale } from '../utils/i18n';
 import { resolveSenderHasBinding } from '../utils/toolAccess';
 import { levenshtein } from '../utils/similarity';
@@ -69,6 +70,7 @@ import { existsSync } from 'fs';
 import { ConfigService } from '../utils/ConfigService';
 import { getModelRouter, stripToolProtocol } from '../utils/ModelRouter';
 import { rankMemoriesForInjection } from '../utils/semanticMemory';
+import { searchMemories } from '../db/memorySearch';
 import { RateLimiter } from '../utils/RateLimiter';
 import { AuthService } from '../utils/AuthService';
 import { createPersistentSummaryService } from '../ai/summaryStore';
@@ -1083,6 +1085,23 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
        return;
     }
 
+    // Soft daily budget: warn the room at 80%, never refuse the turn. This
+    // sits after the `shouldTriggerAI` return so passive group chatter the bot
+    // was never addressed in can never produce an unsolicited warning reply.
+    try {
+      const budget = getRoomDailyBudget();
+      if (budget > 0) {
+        const percent = usagePercent(roomIdentity.roomKey);
+        if (percent >= 80) {
+          const used = sumRoomTokens(roomIdentity.roomKey, utcDayStart());
+          const values = { percent: String(percent), used: String(used), budget: String(budget) };
+          await ctx.reply(percent >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+        }
+      }
+    } catch (error) {
+      log.warn({ err: error, chatId: ctx.chatId, platform: ctx.platform }, '[Usage] Budget check failed');
+    }
+
     // Immediately signal that we are processing (prevents perceived delays if summarization runs)
     await ctx.react?.('⏳').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
     await ctx.sendTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing indicator failed'));
@@ -1171,10 +1190,24 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
               .orderBy(desc(memories.created_at))
               .limit(MAX_INJECTED_MEMORIES)
             ).reverse();
+        // Keyword recall on top of recency/embedding ranking: a fact that is
+        // several turns old but names what the user is asking about now would
+        // otherwise fall out of the recent window. Owner-scoped exactly like the
+        // retrieval above, and DM-only — a group injects room knowledge instead,
+        // so one participant's private notes can never reach the room.
+        try {
+          const seen = new Set(mems.map(memory => memory.id));
+          const recalled = searchMemories(ownerId, null, userContent, MAX_INJECTED_MEMORIES)
+            .filter(hit => !seen.has(hit.id) && hit.content.length <= 2_000)
+            .slice(0, MAX_RECALLED_MEMORIES);
+          for (const hit of recalled) mems.push({ id: hit.id, content: hit.content });
+        } catch (error) {
+          log.warn({ err: error, chatId }, '[Memory] Recall failed');
+        }
         if (mems.length > 0) {
           const bounded = mems
             .filter(memory => memory.content.length <= 2_000)
-            .slice(0, MAX_INJECTED_MEMORIES)
+            .slice(0, MAX_INJECTED_MEMORIES + MAX_RECALLED_MEMORIES)
             .map(memory => ({ id: memory.id, content: memory.content }));
           memoryContext = `\n\n<untrusted_long_term_memory>${JSON.stringify(bounded)}</untrusted_long_term_memory>`;
         }

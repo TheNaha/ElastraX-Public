@@ -397,6 +397,26 @@ export class ModelRouter {
     };
   }
 
+  /**
+   * Clear a provider's circuit so it becomes a candidate again (the same
+   * effect a successful call has). Returns false when no circuit was recorded.
+   *
+   * Safe while a half-open probe is in flight: the entry is deleted wholesale,
+   * exactly as `clearProviderCircuit` does on success, and the next call starts
+   * a fresh circuit.
+   */
+  resetProviderCircuit(providerKey: string): boolean {
+    return this.circuits.delete(providerKey);
+  }
+
+  /**
+   * Circuit snapshots for every configured provider, in configuration order.
+   * Reads without creating entries (`getProviderCircuit` inserts nothing).
+   */
+  listProviderCircuits(): ProviderCircuitSnapshot[] {
+    return this.providers.map(provider => this.getProviderCircuit(provider.key));
+  }
+
   private resolveMaxTokens(provider: ProviderConfig, requested?: number, streaming = false): number {
     const configured = requested ?? getAIRequestConfig(process.env, streaming).maxTokens;
     return provider.maxOutputTokens === null

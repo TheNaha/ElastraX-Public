@@ -45,6 +45,13 @@ import {
   analyticsInventory,
   previewWebhookTemplate,
   actionRecoverInbox,
+  actionSetRoomConfig,
+  providerCircuitInventory,
+  actionResetCircuit,
+  webhookRuleInventory,
+  actionCreateWebhookRule,
+  actionDeleteWebhookRule,
+  actionSetWebhookRuleEnabled,
 } from './data';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
@@ -302,6 +309,10 @@ function handleRead(path: string, url: URL): Response {
         return json(configInventory());
       case 'api/analytics':
         return json(analyticsInventory(Number(url.searchParams.get('days') ?? 7)));
+      case 'api/webhook-rules':
+        return json(webhookRuleInventory());
+      case 'api/circuits':
+        return json(providerCircuitInventory());
       default:
         return json({ error: 'Not Found' }, 404);
     }
@@ -336,6 +347,24 @@ const ADMIN_ACTIONS: Record<string, (params: Record<string, unknown>, url: URL) 
   ),
   'api/action/preview-webhook-template': params => previewWebhookTemplate(String(params.template ?? '')),
   'api/action/recover-inbox': () => actionRecoverInbox(),
+  'api/action/set-room-config': params => actionSetRoomConfig(
+    String(params.roomKey ?? ''),
+    String(params.key ?? ''),
+    params.value,
+  ),
+  'api/action/create-webhook-rule': params => actionCreateWebhookRule({
+    roomKey: String(params.roomKey ?? ''),
+    source: String(params.source ?? ''),
+    instruction: String(params.instruction ?? ''),
+    field: typeof params.field === 'string' ? params.field : '',
+    equals: typeof params.equals === 'string' ? params.equals : '',
+  }),
+  'api/action/delete-webhook-rule': params => actionDeleteWebhookRule(String(params.id ?? '')),
+  'api/action/set-webhook-rule-enabled': params => actionSetWebhookRuleEnabled(
+    String(params.id ?? ''),
+    params.enabled === true || params.enabled === 'true',
+  ),
+  'api/action/reset-circuit': params => actionResetCircuit(String(params.providerKey ?? '')),
 };
 
 async function handleAction(req: Request, path: string, url: URL): Promise<Response> {
@@ -554,6 +583,7 @@ function card(title, ...body) {
 const VIEWS = {
   async overview() {
     const d = await api('api/overview');
+    d.circuits = await api('api/circuits').then(r => r.circuits).catch(() => []);
     const s = d.services || {};
     const unhealthy = Object.entries(s).filter(([, v]) => v.status !== 'healthy');
     return [
@@ -576,6 +606,16 @@ const VIEWS = {
         ]))),
       card('Token spend by model', table(['Model', 'Prompt', 'Completion', 'Total'],
         ((d.tokens && d.tokens.models) || []).map(m => [m.model, num(m.prompt), num(m.completion), num(m.total)]))),
+      (d.circuits && d.circuits.length)
+        ? card('Provider circuits', table(['Provider', 'State', 'Failures', 'Open until', 'Actions'],
+            d.circuits.map(c => [c.key,
+              el('span', { class: 'tag ' + (c.state === 'closed' ? 'on' : 'off') }, c.state),
+              num(c.failures),
+              c.openUntil ? new Date(c.openUntil).toLocaleTimeString() : '—',
+              c.state === 'closed'
+                ? '—'
+                : el('button', { class: 'secondary', onclick: () => act('api/action/reset-circuit', { providerKey: c.key }, 'Reset the circuit for ' + c.key + '?') }, 'Reset circuit')])))
+        : null,
       unhealthy.length
         ? card('Attention', el('p', { class: 'bad' },
             unhealthy.length + ' service(s) reporting unhealthy: ' + unhealthy.map(([n]) => n).join(', ')))
@@ -615,6 +655,7 @@ const VIEWS = {
 
   async rooms() {
     const d = await api('api/rooms');
+    d.rules = await api('api/webhook-rules').catch(() => ({ rules: [], sources: [] }));
     return [
       el('div', { class: 'grid' },
         stat('Rooms', num(d.total), 'canonical keys'),
@@ -624,9 +665,9 @@ const VIEWS = {
       card('Rooms', table(['Room', 'Platform', 'Key', 'Documents', 'Reminders', 'Language', 'Webhook template', 'Created', 'Actions'],
         d.rooms.map(r => [r.label, r.platform || '—', r.roomKey || '—', num(r.knowledgeDocuments), num(r.reminders), r.language || '—', r.hasWebhookTemplate ? 'yes' : '—', r.createdAt ? r.createdAt.slice(0, 19).replace('T', ' ') : '—',
           r.roomKey ? el('div', {},
-            el('button', { class: 'secondary', onclick: act('api/action/set-room-language', { roomKey: r.roomKey, language: r.language === 'id' ? 'en' : 'id' }, 'Toggle room language to ' + (r.language === 'id' ? 'en' : 'id') + '?') }, 'Toggle lang'),
+            el('button', { class: 'secondary', onclick: () => act('api/action/set-room-language', { roomKey: r.roomKey, language: r.language === 'id' ? 'en' : 'id' }, 'Toggle room language to ' + (r.language === 'id' ? 'en' : 'id') + '?') }, 'Toggle lang'),
             r.hasWebhookTemplate
-              ? el('button', { class: 'secondary', onclick: act('api/action/set-room-webhook-template', { roomKey: r.roomKey, template: null }, 'Clear webhook template?') }, 'Clear template')
+              ? el('button', { class: 'secondary', onclick: () => act('api/action/set-room-webhook-template', { roomKey: r.roomKey, template: null }, 'Clear webhook template?') }, 'Clear template')
               : '—') : '—']))),
       card('Webhook template',
         el('p', { class: 'muted' }, 'Set or preview a per-room template. Placeholders look like {{repository.full_name}}; the preview uses a sample payload. Templates render the raw webhook payload.'),
@@ -636,6 +677,36 @@ const VIEWS = {
         el('div', { class: 'row-actions' },
           el('button', { class: 'secondary', onclick: () => act('api/action/preview-webhook-template', { template: val('wt-template') }) }, 'Preview'),
           el('button', { class: 'secondary', onclick: () => act('api/action/set-room-webhook-template', { roomKey: val('wt-room'), template: val('wt-template') }, 'Save this webhook template?') }, 'Save template'))),
+      card('Room config',
+        el('p', { class: 'muted' }, 'Override one per-room setting. An empty value clears the override and falls back to the env default. Validated exactly like /config in chat.'),
+        el('select', { id: 'rc-room' },
+          d.rooms.filter(r => r.roomKey).map(r => el('option', { value: r.roomKey }, r.label))),
+        el('select', { id: 'rc-key' },
+          ['systemPrompt', 'contextLimit', 'temperature', 'maxTokens', 'allowTools', 'autoReplyAll', 'summarize', 'longTermMemory']
+            .map(k => el('option', { value: k }, k))),
+        el('input', { id: 'rc-value', placeholder: 'New value (blank clears)' }),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'secondary', onclick: () => act('api/action/set-room-config', { roomKey: val('rc-room'), key: val('rc-key'), value: val('rc-value') }, 'Save room config?') }, 'Save'),
+          el('button', { class: 'secondary', onclick: () => act('api/action/set-room-config', { roomKey: val('rc-room'), key: val('rc-key'), value: null }, 'Clear this room config override?') }, 'Clear'))),
+      card('Webhook rules',
+        el('p', { class: 'muted' }, 'Rules run before templates: when an event from the chosen source matches, the bot runs a read-only agent turn with your instruction plus the sanitized payload, and posts its answer. No match, no runner, or a failed run falls back to the template/text.'),
+        el('select', { id: 'wr-room' },
+          d.rooms.filter(r => r.roomKey).map(r => el('option', { value: r.roomKey }, r.label))),
+        el('select', { id: 'wr-source' },
+          (d.rules && d.rules.sources ? d.rules.sources : ['github', 'seerr', 'jellyfin', 'generic'])
+            .map(s => el('option', { value: s }, s))),
+        el('textarea', { id: 'wr-instruction', rows: '3', placeholder: 'Summarize this push and flag anything that touches the database layer.' }),
+        el('input', { id: 'wr-field', placeholder: 'Optional filter field, e.g. repository.full_name' }),
+        el('input', { id: 'wr-equals', placeholder: 'Optional filter value, e.g. owner/repo' }),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'secondary', onclick: () => act('api/action/create-webhook-rule', { roomKey: val('wr-room'), source: val('wr-source'), instruction: val('wr-instruction'), field: val('wr-field'), equals: val('wr-equals') }, 'Create this webhook rule?') }, 'Add rule'))),
+      card('Existing rules', table(['ID', 'Room', 'Source', 'Filter', 'Enabled', 'Instruction', 'Actions'],
+        ((d.rules && d.rules.rules) || []).map(r => [String(r.id), r.roomKey, r.source,
+          r.filter ? r.filter.field + ' = ' + r.filter.equals : 'any',
+          r.enabled ? 'yes' : 'no', r.instruction,
+          el('div', { class: 'row-actions' },
+            el('button', { class: 'secondary', onclick: () => act('api/action/set-webhook-rule-enabled', { id: r.id, enabled: !r.enabled }, 'Toggle this rule?') }, r.enabled ? 'Disable' : 'Enable'),
+            el('button', { class: 'secondary', onclick: () => act('api/action/delete-webhook-rule', { id: r.id }, 'Delete this rule?') }, 'Delete'))]))),
     ];
   },
 

@@ -297,6 +297,29 @@ export class Scheduler {
     this.taskRunner = fn;
   }
 
+  /** Whether a task runner is registered (scheduled reminders or webhook rules). */
+  static hasTaskRunner(): boolean {
+    return this.taskRunner !== null;
+  }
+
+  /**
+   * Run one agent instruction out of band (webhook rules). Same runner, same
+   * policy and budget, same timeout as a scheduled reminder; throws when no
+   * runner is registered so the caller can fall back to plain delivery.
+   */
+  static async runTask(request: {
+    platform: string;
+    remoteRoomId: string;
+    roomKey: string;
+    language: string;
+    instruction: string;
+    signal?: AbortSignal;
+  }): Promise<void> {
+    const runner = this.taskRunner;
+    if (!runner) throw new Error('No scheduled task runner registered');
+    await withCancellableTimeout(signal => runner({ ...request, signal }), this.taskTimeoutMs(), 'scheduled agent task');
+  }
+
   /**
    * Drop the in-memory delivery-retry counter for a reminder that no longer
    * exists. `processReminders` only clears entries on success or retirement, so

@@ -15,6 +15,9 @@ import { t, normalizeLocale } from '../utils/i18n';
 type ChatSearchArgs = ToolArgs & {
   query?: string;
   limit?: number | string;
+  sender?: string;
+  days?: number | string;
+  role?: string;
 };
 
 type SearchRow = {
@@ -27,6 +30,7 @@ type SearchRow = {
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 const MAX_SNIPPET_CHARS = 300;
+const MAX_DAYS = 365;
 
 export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
   readonly name = 'chat_search';
@@ -58,6 +62,21 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
               minimum: 1,
               maximum: MAX_LIMIT,
             },
+            sender: {
+              type: 'string',
+              description: 'Only messages from this exact sender id.',
+            },
+            days: {
+              type: 'integer',
+              description: 'Only messages from the last N days (1-365).',
+              minimum: 1,
+              maximum: MAX_DAYS,
+            },
+            role: {
+              type: 'string',
+              enum: ['user', 'assistant'],
+              description: 'Only messages sent by the user(s) or by the bot.',
+            },
           },
           required: ['query'],
         },
@@ -79,17 +98,40 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
       .map(term => `"${term.replace(/"/g, '""')}"`)
       .join(' ');
 
+    // Optional narrowing filters. Every value is bound; only the clause text is
+    // assembled, and only from constants, so nothing user-supplied is interpolated.
+    const filters: string[] = [];
+    const params: Array<string | number> = [match, roomKey, ctx.chatId];
+    const sender = String(args.sender ?? '').trim();
+    if (sender) {
+      filters.push('AND m.sender_id = ?');
+      params.push(sender);
+    }
+    const days = Math.trunc(Number(args.days) || 0);
+    if (days > 0) {
+      filters.push('AND m.created_at >= ?');
+      // `created_at` is a unix-seconds integer column.
+      params.push(Math.floor(Date.now() / 1000) - Math.min(days, MAX_DAYS) * 86_400);
+    }
+    const role = String(args.role ?? '').trim().toLowerCase();
+    if (role === 'user' || role === 'assistant') {
+      filters.push('AND m.role = ?');
+      params.push(role);
+    }
+    params.push(limit);
+
     const rows = sqlite
-      .query<SearchRow, [string, string, string, number]>(
+      .query<SearchRow, Array<string | number>>(
         `SELECT m.id, m.content, m.sender_name, m.created_at
          FROM message_search
          JOIN messages m ON m.id = message_search.rowid
          WHERE message_search MATCH ?
            AND (m.room_key = ? OR m.chat_room_id = ?)
+           ${filters.join('\n           ')}
          ORDER BY m.created_at DESC
          LIMIT ?`,
       )
-      .all(match, roomKey, ctx.chatId, limit);
+      .all(...params);
 
     if (rows.length === 0) return t(lang, 'chat_search.empty', { query: rawQuery });
 

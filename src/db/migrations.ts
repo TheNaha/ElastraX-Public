@@ -98,6 +98,8 @@ const REQUIRED_TABLES = [
   'user_identities',
   'user_roles',
   'wa_auth_state',
+  'webhook_rules',
+  'webhook_templates',
 ];
 
 /**
@@ -169,6 +171,7 @@ export const REQUIRED_INDEXES = [
   'calendar_items_room_key_due_idx',
   'calendar_items_pending_due_idx',
   'token_usage_room_key_created_at_idx',
+  'webhook_rules_room_source_idx',
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {

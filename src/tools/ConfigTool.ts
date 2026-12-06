@@ -31,7 +31,13 @@ import { MessageContext } from '../core/MessageContext';
 import { db } from '../db';
 import { chatRooms, type ChatRoom } from '../db/schema';
 import { ConfigService } from '../utils/ConfigService';
-import { readBooleanEnv } from '../config/runtime';
+import {
+  ROOM_CONFIG_KEYS,
+  buildRoomConfigUpdate,
+  isRoomConfigKey,
+  parseRoomConfigValue,
+  type RoomConfigUpdate,
+} from '../db/roomConfig';
 import { logger } from '../utils/logger';
 import { levenshtein } from '../utils/similarity';
 import { getErrorMessage } from '../utils/errorUtils';
@@ -45,69 +51,12 @@ import {
 } from '../agent/roomKey';
 
 const log = logger.child({ module: 'ConfigTool' });
-const CONFIG_KEYS = ['systemPrompt', 'contextLimit', 'temperature', 'maxTokens', 'allowTools', 'autoReplyAll', 'summarize', 'longTermMemory'] as const;
-type ConfigKey = (typeof CONFIG_KEYS)[number];
-type RoomConfigUpdate = Partial<Pick<ChatRoom, ConfigKey>>;
-type ConfigValue = Exclude<ChatRoom[ConfigKey], null | undefined>;
+
 type ConfigArgs = {
   action?: string;
   key?: string;
   value?: string;
 };
-
-function isConfigKey(value: string | undefined): value is ConfigKey {
-  return value !== undefined && CONFIG_KEYS.includes(value as ConfigKey);
-}
-
-function parseIntegerValue(value: string, min: number, max: number, lang: Locale): number {
-  const trimmed = value.trim();
-  if (!/^[+-]?\d+$/.test(trimmed)) throw new Error(t(lang, 'config.parse_integer'));
-  const parsed = Number(trimmed);
-  if (!Number.isSafeInteger(parsed)) throw new Error(t(lang, 'config.parse_integer'));
-  if (parsed < min || parsed > max) throw new Error(t(lang, 'config.parse_range', { min: String(min), max: String(max) }));
-  return parsed;
-}
-
-function parseFloatValue(value: string, min: number, max: number, lang: Locale): number {
-  const trimmed = value.trim();
-  const parsed = Number(trimmed);
-  if (!Number.isFinite(parsed)) throw new Error(t(lang, 'config.parse_float'));
-  if (parsed < min || parsed > max) throw new Error(t(lang, 'config.parse_range', { min: String(min), max: String(max) }));
-  return parsed;
-}
-
-function parseConfigValue(key: ConfigKey, value: string, lang: Locale): ConfigValue {
-  switch (key) {
-    case 'systemPrompt':
-      if (value.length > 20_000) throw new Error(t(lang, 'config.system_prompt_too_long'));
-      return value;
-    case 'contextLimit':
-      return parseIntegerValue(value, 1, 50, lang);
-    case 'temperature':
-      try {
-        return parseFloatValue(value, 0, 2.0, lang);
-      } catch {
-        throw new Error(t(lang, 'config.invalid_temperature'));
-      }
-    case 'maxTokens':
-      return parseIntegerValue(value, 64, 8192, lang);
-    case 'allowTools':
-    case 'autoReplyAll':
-    case 'summarize':
-    case 'longTermMemory': {
-      const normalized = value.trim().toLowerCase();
-      if (normalized === '1') return true;
-      if (normalized === '0') return false;
-      if (normalized !== 'true' && normalized !== 'false') throw new Error(t(lang, 'config.must_be_boolean'));
-      return readBooleanEnv(normalized, false);
-    }
-  }
-}
-
-function buildConfigUpdate<K extends ConfigKey>(key: K, value: Exclude<ChatRoom[K], null | undefined>): Pick<ChatRoom, K> {
-  return { [key]: value } as unknown as Pick<ChatRoom, K>;
-}
-
 export class ConfigTool extends BaseTool {
   readonly name = 'config';
   readonly description = 'Manage dynamic bot configurations for this chat room.';
@@ -175,7 +124,7 @@ export class ConfigTool extends BaseTool {
       if (!inputKey) return '';
       let bestMatch = '';
       let bestDist = Infinity;
-      for (const validKey of CONFIG_KEYS) {
+      for (const validKey of ROOM_CONFIG_KEYS) {
         const dist = levenshtein(inputKey.toLowerCase(), validKey.toLowerCase());
         if (dist <= 3 && dist < bestDist) {
           bestDist = dist;
@@ -194,7 +143,7 @@ export class ConfigTool extends BaseTool {
       if (!key) {
         return `${t(lang, 'config.please_specify_key')}\n\n${t(lang, 'config.available_keys')}${this.buildKeyListing(room, resolved, lang)}`;
       }
-      if (!isConfigKey(key)) {
+      if (!isRoomConfigKey(key)) {
         const suggestionStr = getSuggestionMessage(key);
         return `${t(lang, 'config.invalid_key', { key: String(key), suggestion: suggestionStr })}\n\n${t(lang, 'config.available_keys')}${this.buildKeyListing(room, resolved, lang)}`;
       }
@@ -211,7 +160,7 @@ export class ConfigTool extends BaseTool {
       if (!key) {
         return `${t(lang, 'config.please_specify_key')}\n\n${t(lang, 'config.available_keys')}${this.buildKeyListing(room, resolved, lang)}`;
       }
-      if (!isConfigKey(key)) {
+      if (!isRoomConfigKey(key)) {
         const suggestionStr = getSuggestionMessage(key);
         return `${t(lang, 'config.invalid_key', { key: String(key), suggestion: suggestionStr })}\n\n${t(lang, 'config.available_keys')}${this.buildKeyListing(room, resolved, lang)}`;
       }
@@ -220,8 +169,8 @@ export class ConfigTool extends BaseTool {
       }
 
       try {
-        const parsedValue = parseConfigValue(key, value, lang);
-        const updateData = buildConfigUpdate(key, parsedValue);
+        const parsedValue = parseRoomConfigValue(key, value, lang);
+        const updateData = buildRoomConfigUpdate(key, parsedValue);
         const backfill = roomKeyBackfill(room.roomKey, roomIdentity.roomKey);
 
         await db.update(chatRooms).set({ ...updateData, ...backfill }).where(roomCondition);

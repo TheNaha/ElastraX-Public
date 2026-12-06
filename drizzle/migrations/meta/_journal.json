@@ -175,6 +175,20 @@
       "when": 31,
       "tag": "0030_message_search",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 32,
+      "tag": "0031_webhook_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 33,
+      "tag": "0032_memory_search",
+      "breakpoints": true
     }
   ]
 }

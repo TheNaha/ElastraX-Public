@@ -10,6 +10,7 @@ import { MAX_LISTED_MEMORIES, MEMORY_DOCUMENT_CATEGORY } from '../core/constants
 import { findSemanticDuplicate, updateMemoryEmbedding } from '../utils/semanticMemory';
 import { chatRoomsRoomColumns, getCanonicalRoomKey, pickPreferredRoomRow, resolveRoomIdentity, roomIdentityCondition } from '../agent/roomKey';
 import { t, normalizeLocale } from '../utils/i18n';
+import { searchMemories } from '../db/memorySearch';
 
 const log = logger.child({ module: 'MemoryTool' });
 
@@ -45,6 +46,7 @@ type MemoryArgs = {
   id?: string;
   scope?: 'private' | 'group' | string;
   consent?: boolean;
+  query?: string;
 };
 
 /**
@@ -152,6 +154,7 @@ export class MemoryTool extends BaseTool {
       { value: 'store', arguments: [{ name: 'content', kind: 'string', required: true }, { name: 'scope', kind: 'string' }, { name: 'consent', kind: 'boolean' }] },
       { value: 'retrieve', arguments: [{ name: 'scope', kind: 'string' }] },
       { value: 'forget', arguments: [{ name: 'id', kind: 'string', required: true }] },
+      { value: 'search', arguments: [{ name: 'query', kind: 'string', required: true }, { name: 'scope', kind: 'string' }] },
     ],
   };
 
@@ -166,11 +169,12 @@ export class MemoryTool extends BaseTool {
         parameters: {
           type: 'object',
           properties: {
-            action: { type: 'string', enum: ['consent', 'revoke', 'store', 'retrieve', 'forget'], description: 'Action to perform.' },
+            action: { type: 'string', enum: ['consent', 'revoke', 'store', 'retrieve', 'forget', 'search'], description: 'Action to perform.' },
             content: { type: 'string', maxLength: MEMORY_CONTENT_QUOTA, description: 'The fact to store (required for store).' },
             id: { type: 'string', description: 'The memory ID to forget (required for forget).' },
             scope: { type: 'string', enum: ['private', 'group'], description: 'Storage scope. Private is the default; group requires admin authorization.' },
             consent: { type: 'boolean', description: 'Explicitly consent to private long-term memory storage.' },
+            query: { type: 'string', description: 'Keywords to search stored memories for (required for search).' },
           },
           required: ['action'],
           additionalProperties: false,
@@ -238,6 +242,15 @@ export class MemoryTool extends BaseTool {
           .map((m) => t(lang, 'memory.list_item', { id: m.id, content: formatMemoryForPrompt(m.content) }))
           .join('\n'),
       });
+    }
+    if (args.action === 'search') {
+      const query = String(args.query ?? '').trim();
+      if (!query) return t(lang, 'memory.search_empty_query');
+      const hits = searchMemories(ownerId, legacyRoomId, query, MAX_LISTED_MEMORIES);
+      if (hits.length === 0) return t(lang, 'memory.search_empty', { query });
+      return `${t(lang, 'memory.search_header', { count: String(hits.length), query })}\n${hits
+        .map(hit => t(lang, 'memory.search_item', { id: hit.id, content: formatMemoryForPrompt(hit.content) }))
+        .join('\n')}`;
     }
     if (args.action === 'forget') {
       if (!args.id) return t(lang, 'memory.id_required');

@@ -24,7 +24,19 @@ export function renderWebhookTemplate(template: string, payload: WebhookBody): s
   return template.replace(PLACEHOLDER, (_match, path: string) => stringifyField(lookupPath(payload, path)));
 }
 
-function lookupPath(payload: WebhookBody, path: string): unknown {
+/**
+ * Single-equality filter used by webhook → agent rules: the dotted `field`
+ * path in the payload must stringify to exactly `equals`. A missing path never
+ * matches, so a rule narrowed on `repository.full_name` stays silent for
+ * payloads without that field.
+ */
+export function matchesFilter(payload: WebhookBody, filter: { field: string; equals: string }): boolean {
+  const value = lookupPath(payload, filter.field);
+  if (value === null || value === undefined) return false;
+  return stringifyField(value) === filter.equals;
+}
+
+export function lookupPath(payload: WebhookBody, path: string): unknown {
   let current: unknown = payload;
   for (const segment of path.split('.')) {
     if (current === null || current === undefined) return undefined;

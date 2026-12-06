@@ -40,6 +40,10 @@ import { resolveSubscriptionDestination, resolveWebhookDestinations } from './ro
 import { pickWebhookText } from './utils';
 import { renderWebhookTemplate } from './template';
 import { getWebhookTemplate } from '../db/webhookTemplates';
+import { matchWebhookRule, runWebhookAgentRule } from './agentRules';
+import type { WebhookRule } from '../db/webhookRules';
+import { getRoomLanguage } from '../db/roomLanguage';
+import { Scheduler } from '../utils/Scheduler';
 import { clampTextEnd } from '../utils/textUtils';
 import { isLoopbackHost } from '../utils/netAddress';
 
@@ -287,12 +291,28 @@ export class WebhookServer {
     replay: ReplayContext,
   ): Promise<Response> {
     const config = this.requireConfig();
+    // Webhook → agent rules are evaluated once per destination, here, before
+    // either delivery path runs, so the direct and queued routes cannot diverge.
+    // Matched destinations never hold the HTTP response: a model turn can run
+    // far longer than the sender's enqueue timeout, and a retried request would
+    // then run the agent a second time.
+    const { ruleTargets, remaining } = this.splitRuleDestinations(job);
+    for (const target of ruleTargets) {
+      void this.runRuleOrDeliver(job, target);
+    }
+    if (remaining.length === 0) {
+      this.completeReplay(replay);
+      return jsonResponse({ ok: true, status: 'queued', rules: ruleTargets.length }, 202);
+    }
+    const delivery: WebhookDeliveryJob = remaining.length === job.destinations.length
+      ? job
+      : { ...job, destinations: remaining };
     if (this.enqueuer) {
       const enqueuer = this.enqueuer;
       let result: Awaited<ReturnType<WebhookEnqueuer>>;
       try {
         result = await withCancellableTimeout(
-          signal => enqueuer(job, signal),
+          signal => enqueuer(delivery, signal),
           config.enqueueTimeoutMs,
           'webhook:enqueue',
         );
@@ -314,7 +334,7 @@ export class WebhookServer {
     }
 
     const results = await Promise.allSettled(
-      job.destinations.map(destination => {
+      delivery.destinations.map(destination => {
         const roomKey = destination.roomKey ?? '';
         const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
         const text = template && job.payload
@@ -325,7 +345,7 @@ export class WebhookServer {
     );
     const failed = results.flatMap((result, index) => {
       if (result.status !== 'rejected') return [];
-      const destination = job.destinations[index];
+      const destination = delivery.destinations[index];
       // The HTTP body deliberately carries only "Delivery failed" (no internals),
       // but nothing else recorded the reason, so a timed-out or aborted send left
       // no server-side trace of which destination failed or why — including the
@@ -341,14 +361,14 @@ export class WebhookServer {
       );
       return [{ roomId: destination!.chatRoomId, error: 'Delivery failed' }];
     });
-    const delivered = job.destinations.length - failed.length;
+    const delivered = delivery.destinations.length - failed.length;
 
     // Partial delivery keeps the replay reservation: a retry would re-send to
     // the destinations that already received the message (the duplicate the cache
     // exists to prevent), and 207 is a success for senders that only retry on
     // 5xx. Only a delivery where nothing was sent is retryable, so the key is
     // released and the answer is a 5xx in that one case.
-    if (job.destinations.length > 0 && failed.length === job.destinations.length) {
+    if (delivery.destinations.length > 0 && failed.length === delivery.destinations.length) {
       this.releaseReplay(replay);
       return jsonResponse({ ok: false, delivered: 0, failed }, 502);
     }
@@ -360,6 +380,64 @@ export class WebhookServer {
     this.completeReplay(replay);
     return jsonResponse({ ok: true, delivered });
   }
+
+  /**
+   * Split a job's destinations into those a webhook rule claims and the rest.
+   * A destination without a resolved canonical key or platform cannot be matched
+   * (rules are keyed by room), so it always takes the template path.
+   */
+  private splitRuleDestinations(job: WebhookDeliveryJob): {
+    ruleTargets: Array<{ destination: WebhookDestination; platform: string; roomKey: string; rule: WebhookRule }>;
+    remaining: WebhookDestination[];
+  } {
+    const ruleTargets: Array<{ destination: WebhookDestination; platform: string; roomKey: string; rule: WebhookRule }> = [];
+    const remaining: WebhookDestination[] = [];
+    if (!job.payload || !Scheduler.hasTaskRunner()) {
+      return { ruleTargets, remaining: [...job.destinations] };
+    }
+    const source = job.source;
+    for (const destination of job.destinations) {
+      const platform = destination.platform;
+      const roomKey = destination.roomKey?.trim() ?? '';
+      const rule = platform && roomKey ? matchWebhookRule(roomKey, source, job.payload) : null;
+      if (rule && platform) ruleTargets.push({ destination, platform, roomKey, rule });
+      else remaining.push(destination);
+    }
+    return { ruleTargets, remaining };
+  }
+
+  /**
+   * Run the rule's agent turn, and deliver the normal template text for that one
+   * destination only if the turn produced nothing. Runs in the background: the
+   * webhook response must never wait on a model turn.
+   */
+  private async runRuleOrDeliver(
+    job: WebhookDeliveryJob,
+    target: { destination: WebhookDestination; platform: string; roomKey: string; rule: WebhookRule },
+  ): Promise<void> {
+    const ran = await runWebhookAgentRule({
+      roomKey: target.roomKey,
+      platform: target.platform,
+      remoteRoomId: target.destination.chatRoomId,
+      language: target.destination.language ?? getRoomLanguage(target.roomKey) ?? 'en',
+      source: job.source,
+      payload: job.payload,
+      rule: target.rule,
+    });
+    if (ran) return;
+    try {
+      const template = job.payload ? getWebhookTemplate(target.roomKey) : null;
+      const text = template && job.payload
+        ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
+        : pickWebhookText(job, target.destination.language);
+      await this.send(target.destination.chatRoomId, text, target.destination.platform);
+    } catch (error) {
+      log.error(
+        { err: getErrorMessage(error), roomId: target.destination.chatRoomId, roomKey: target.roomKey },
+      '[WebhookRules] Fallback delivery failed',
+    );
+  }
+}
 
   private async addMediaTargets(
     userIds: Array<{ userId: string; platform: string }>,

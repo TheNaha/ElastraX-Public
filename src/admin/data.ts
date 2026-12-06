@@ -31,6 +31,16 @@ import type { ToolDefinition } from '../tools/BaseTool';
 import { removeRoomDocument, listRoomDocuments, documentIdOf, DOCUMENT_CATEGORY } from '../utils/roomKnowledge';
 import { setRoomLanguage } from '../db/roomLanguage';
 import { setWebhookTemplate, deleteWebhookTemplate } from '../db/webhookTemplates';
+import { isRoomConfigKey, resetRoomConfigValue, setRoomConfigValue } from '../db/roomConfig';
+import {
+  MAX_RULE_INSTRUCTION_CHARS,
+  createWebhookRule,
+  deleteWebhookRule,
+  listAllRules,
+  parseRuleFilter,
+  setWebhookRuleEnabled,
+} from '../db/webhookRules';
+import { getModelRouter } from '../utils/ModelRouter';
 import { renderWebhookTemplate, isValidTemplate } from '../webhooks/template';
 import { InboxService } from '../messaging/InboxService';
 import { logger } from '../utils/logger';
@@ -157,6 +167,17 @@ export type RoomRow = {
   reminders: number;
   language: string | null;
   hasWebhookTemplate: boolean;
+  /** Raw nullable overrides from `chat_rooms`; `null` means "env default". */
+  config: {
+    systemPrompt: string | null;
+    contextLimit: number | null;
+    temperature: number | null;
+    maxTokens: number | null;
+    allowTools: boolean | null;
+    autoReplyAll: boolean | null;
+    summarize: boolean | null;
+    longTermMemory: boolean | null;
+  };
 };
 
 export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total: number; keyStats: unknown } {
@@ -217,6 +238,16 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
       reminders: reminderCounts.get(room.id) ?? 0,
       language: room.language ?? null,
       hasWebhookTemplate: scopedKey ? templateRoomKeys.has(scopedKey) : false,
+      config: {
+        systemPrompt: room.systemPrompt ?? null,
+        contextLimit: room.contextLimit ?? null,
+        temperature: room.temperature ?? null,
+        maxTokens: room.maxTokens ?? null,
+        allowTools: room.allowTools ?? null,
+        autoReplyAll: room.autoReplyAll ?? null,
+        summarize: room.summarize ?? null,
+        longTermMemory: room.longTermMemory ?? null,
+      },
     };
   });
   const total = db.select({ n: count() }).from(chatRooms).all()[0]?.n ?? 0;
@@ -644,8 +675,9 @@ export function configInventory(env: NodeJS.ProcessEnv = process.env): { keys: A
 
 // ── Safe actions ────────────────────────────────────────────────────────────
 // Each is idempotent or narrowly scoped, logs what it did, and returns a
-// human-readable result. None can delete user history or change a room's
-// configuration.
+// human-readable result. None can delete user history; `actionSetRoomConfig`
+// is the only action that changes a room's configuration, and it validates
+// through the same shared parser the chat tool uses.
 
 export type ActionResult = { ok: boolean; message: string; detail?: unknown };
 
@@ -737,6 +769,32 @@ export async function actionSetRoomWebhookTemplate(roomKey: string, template: st
   return { ok: true, message: 'Webhook template saved.', detail: { roomKey: key } };
 }
 
+/**
+ * Set or clear one per-room config override from the dashboard. It validates
+ * through the same `parseRoomConfigValue` the chat tool uses, so both front
+ * doors accept and reject exactly the same values.
+ */
+export function actionSetRoomConfig(roomKey: string, key: string, value: unknown): ActionResult {
+  const room = String(roomKey ?? '').trim();
+  const configKey = String(key ?? '').trim();
+  if (!room) return { ok: false, message: 'A room key is required.' };
+  if (!isRoomConfigKey(configKey)) return { ok: false, message: `Unknown config key "${configKey}".` };
+  if (value === null || value === undefined || value === '') {
+    const cleared = resetRoomConfigValue(room, configKey);
+    if (!cleared) return { ok: false, message: `No room matched ${room}.` };
+    log.info({ roomKey: room, key: configKey }, '[Admin] Room config cleared');
+    return { ok: true, message: 'Room config cleared.', detail: { roomKey: room, key: configKey } };
+  }
+  try {
+    const saved = setRoomConfigValue(room, configKey, String(value), 'en');
+    if (!saved) return { ok: false, message: `No room matched ${room}.` };
+    log.info({ roomKey: room, key: configKey }, '[Admin] Room config saved');
+    return { ok: true, message: 'Room config saved.', detail: { roomKey: room, key: configKey } };
+  } catch (error) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
+}
+
 /** Stand-in payload used by the template editor's preview button. */
 const SAMPLE_WEBHOOK_PAYLOAD = {
   event: 'push',
@@ -778,4 +836,111 @@ export function actionRetentionReport(): ActionResult {
       ? 'RETENTION_DRY_RUN is on, so the scheduler only counts. Apply from the CLI with `bun run db:retention --apply`.'
       : 'Retention is live. A no-op preview was not run, to avoid touching rows from a request.',
   };
+}
+
+/** Webhook sources the dashboard offers; must mirror `WebhookRoute`. */
+export const WEBHOOK_RULE_SOURCES = ['github', 'seerr', 'jellyfin', 'generic'] as const;
+
+export type WebhookRuleRow = {
+  id: number;
+  roomKey: string;
+  source: string;
+  instruction: string;
+  filter: { field: string; equals: string } | null;
+  enabled: boolean;
+};
+
+export function webhookRuleInventory(limit = MAX_TABLE_ROWS): { rules: WebhookRuleRow[]; sources: readonly string[] } {
+  return {
+    rules: listAllRules(limit).map(rule => ({
+      id: rule.id,
+      roomKey: rule.roomKey,
+      source: rule.source,
+      instruction: clip(rule.instruction, 200),
+      filter: parseRuleFilter(rule.eventFilter),
+      enabled: rule.enabled,
+    })),
+    sources: WEBHOOK_RULE_SOURCES,
+  };
+}
+
+/**
+ * Create a webhook → agent rule. Both filter halves must be present or absent:
+ * half a filter would silently turn a narrowed rule into "every event".
+ */
+export function actionCreateWebhookRule(input: {
+  roomKey: string;
+  source: string;
+  instruction: string;
+  field?: string;
+  equals?: string;
+}): ActionResult {
+  const roomKey = String(input.roomKey ?? '').trim();
+  const source = String(input.source ?? '').trim();
+  const instruction = String(input.instruction ?? '').trim();
+  if (!roomKey) return { ok: false, message: 'A room key is required.' };
+  if (!WEBHOOK_RULE_SOURCES.includes(source as (typeof WEBHOOK_RULE_SOURCES)[number])) {
+    return { ok: false, message: `Source must be one of: ${WEBHOOK_RULE_SOURCES.join(', ')}.` };
+  }
+  if (!instruction) return { ok: false, message: 'An instruction is required.' };
+  if (instruction.length > MAX_RULE_INSTRUCTION_CHARS) {
+    return { ok: false, message: `Instruction is too long (max ${MAX_RULE_INSTRUCTION_CHARS} chars).` };
+  }
+  const room = db.select({ id: chatRooms.id }).from(chatRooms).where(eq(chatRooms.roomKey, roomKey)).all()[0];
+  if (!room) return { ok: false, message: `No room matched ${roomKey}.` };
+  const field = String(input.field ?? '').trim();
+  const equals = String(input.equals ?? '');
+  if ((field.length > 0) !== (equals.length > 0)) {
+    return { ok: false, message: 'A filter needs both a field and a value, or neither.' };
+  }
+  const id = createWebhookRule({ roomKey, source, instruction, filter: field ? { field, equals } : null });
+  log.info({ id, roomKey, source }, '[Admin] Webhook rule created');
+  return { ok: true, message: `Webhook rule #${id} created.`, detail: { id, roomKey, source } };
+}
+
+export function actionDeleteWebhookRule(id: number | string): ActionResult {
+  const ruleId = Number(id);
+  if (!Number.isSafeInteger(ruleId) || ruleId <= 0) return { ok: false, message: 'A valid rule id is required.' };
+  if (!deleteWebhookRule(ruleId)) return { ok: false, message: `No webhook rule with id ${ruleId}.` };
+  log.info({ id: ruleId }, '[Admin] Webhook rule deleted');
+  return { ok: true, message: `Webhook rule #${ruleId} deleted.`, detail: { id: ruleId } };
+}
+
+export function actionSetWebhookRuleEnabled(id: number | string, enabled: boolean): ActionResult {
+  const ruleId = Number(id);
+  if (!Number.isSafeInteger(ruleId) || ruleId <= 0) return { ok: false, message: 'A valid rule id is required.' };
+  if (!setWebhookRuleEnabled(ruleId, enabled)) return { ok: false, message: `No webhook rule with id ${ruleId}.` };
+  log.info({ id: ruleId, enabled }, '[Admin] Webhook rule toggled');
+  return { ok: true, message: `Webhook rule #${ruleId} ${enabled ? 'enabled' : 'disabled'}.`, detail: { id: ruleId, enabled } };
+}
+
+/** Circuit state per configured provider, fail-soft for the Overview view. */
+export function providerCircuitInventory(): { circuits: Array<{ key: string; state: string; failures: number; openUntil: number }> } {
+  try {
+    return {
+      circuits: getModelRouter().listProviderCircuits().map(circuit => ({
+        key: circuit.key,
+        state: circuit.state,
+        failures: circuit.failures,
+        openUntil: circuit.openUntil,
+      })),
+    };
+  } catch (error) {
+    log.warn({ err: getErrorMessage(error) }, '[Admin] Provider circuits unavailable');
+    return { circuits: [] };
+  }
+}
+
+export function actionResetCircuit(providerKey: string): ActionResult {
+  const key = String(providerKey ?? '').trim();
+  if (!key) return { ok: false, message: 'A provider key is required.' };
+  try {
+    if (!getModelRouter().resetProviderCircuit(key)) {
+      return { ok: false, message: 'No circuit recorded for that provider.' };
+    }
+    log.info({ providerKey: key }, '[Admin] Provider circuit reset');
+    return { ok: true, message: 'Provider circuit reset.', detail: { providerKey: key } };
+  } catch (error) {
+    return { ok: false, message: getErrorMessage(error) };
+  }
 }

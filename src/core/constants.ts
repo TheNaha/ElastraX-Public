@@ -24,6 +24,8 @@ export const CANCEL_COMMANDS = ['/cancel', '/batal'];
  * Prevents unbounded context growth in chatty rooms; most recent N win.
  */
 export const MAX_INJECTED_MEMORIES = 50;
+/** Extra keyword-recalled memories appended to the recency/embedding set. */
+export const MAX_RECALLED_MEMORIES = 5;
 /** Room knowledge excerpts injected per AI turn. Kept small: these are verbatim document text. */
 export const MAX_ROOM_KNOWLEDGE_CHUNKS = 4;
 

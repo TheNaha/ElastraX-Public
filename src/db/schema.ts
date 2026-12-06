@@ -551,6 +551,26 @@ export const webhookTemplates = sqliteTable('webhook_templates', {
 });
 
 /**
+ * Per-room webhook → agent rule (migration 0031). When an inbound webhook
+ * matches a room's enabled rule, the bot runs a read-only agent turn with
+ * `instruction` plus the sanitized payload instead of posting template text.
+ * `eventFilter` is a JSON `{ field, equals }` equality on a dotted payload
+ * path; null means "every event from this source".
+ */
+export const webhookRules = sqliteTable('webhook_rules', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  roomKey: text('room_key').notNull(),
+  source: text('source').notNull(),
+  eventFilter: text('event_filter'),
+  instruction: text('instruction').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+}, (table) => ({
+  roomSourceIdx: index('webhook_rules_room_source_idx').on(table.roomKey, table.source, table.enabled),
+}));
+
+/**
  * Per-room LLM token usage, written from the request's async context so a
  * chat turn, its summary call, and any tool-issued model call are all
  * attributed to the room that caused them. Retained by `RETENTION_TOKEN_USAGE_DAYS`.
