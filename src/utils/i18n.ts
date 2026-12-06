@@ -318,6 +318,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'reminder.cancel_invalid': '❌ Invalid reminder number.',
     'reminder.error': '❌ Failed to set reminder: {msg}',
     'reminder.task_set': '🤖 Scheduled task set! I will run it *{time}*:\n_{message}_',
+    'reminder.task_not_allowed': '❌ Scheduled agent tasks are not enabled for this room. An operator must set SCHEDULED_TASKS_ENABLED=true and add this room to SCHEDULED_TASKS_ALLOWED_ROOMS.',
     'reminder.task_no_instruction': '❌ Please describe what the scheduled task should do.',
 
     // Calendar / to-do
@@ -1133,6 +1134,7 @@ export const translations: Record<Locale, Record<string, string>> = {
     'reminder.cancel': '✅ Pengingat #{n} dibatalkan.',
     'reminder.cancel_invalid': '❌ Nomor pengingat tidak valid.',
     'reminder.error': '❌ Gagal mengatur pengingat: {msg}',
+    'reminder.task_not_allowed': '❌ Tugas agen terjadwal tidak diaktifkan untuk ruangan ini. Operator harus mengatur SCHEDULED_TASKS_ENABLED=true dan menambahkan ruangan ini ke SCHEDULED_TASKS_ALLOWED_ROOMS.',
     'reminder.task_set': '🤖 Tugas terjadwal diatur! Saya akan menjalankannya pada *{time}*:\n_{message}_',
     'reminder.task_no_instruction': '❌ Tolong jelaskan apa yang harus dilakukan tugas terjadwal ini.',
 

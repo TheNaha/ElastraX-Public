@@ -343,4 +343,59 @@ describe('ReminderTool', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.recurrence).toBe('daily');
   });
+
+  describe('action=schedule_task', () => {
+    const savedEnv: Record<string, string | undefined> = {};
+    const setEnv = (key: string, value: string) => {
+      savedEnv[key] = process.env[key];
+      process.env[key] = value;
+    };
+    const restoreEnv = () => {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    };
+
+    afterEach(() => restoreEnv());
+
+    test('allowed room stores the /task-prefixed instruction with recurrence', async () => {
+      setEnv('SCHEDULED_TASKS_ENABLED', 'true');
+      setEnv('SCHEDULED_TASKS_ALLOWED_ROOMS', TEST_ROOM_KEY);
+      const ctx = createMockCtx();
+      const result = await tool.execute(
+        { action: 'schedule_task', time: 'tomorrow at 7am', instruction: 'summarise overnight deploys', recurrence: 'daily' },
+        ctx,
+      );
+      expect(result).toContain('Scheduled task set');
+      const rows = await db.select().from(reminders).where(eq(reminders.roomKey, TEST_ROOM_KEY));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.message).toBe('/task summarise overnight deploys');
+      expect(rows[0]?.recurrence).toBe('daily');
+    });
+
+    test('room outside the allowlist is refused and stores nothing', async () => {
+      setEnv('SCHEDULED_TASKS_ENABLED', 'true');
+      setEnv('SCHEDULED_TASKS_ALLOWED_ROOMS', 'room:whatsapp:someone-else');
+      const ctx = createMockCtx();
+      const result = await tool.execute(
+        { action: 'schedule_task', time: 'in 1 hour', instruction: 'do a thing' },
+        ctx,
+      );
+      expect(result).toContain('not enabled for this room');
+      const rows = await db.select().from(reminders).where(eq(reminders.roomKey, TEST_ROOM_KEY));
+      expect(rows).toHaveLength(0);
+    });
+
+    test('disabled scheduling refuses even an allowlisted room', async () => {
+      setEnv('SCHEDULED_TASKS_ENABLED', 'false');
+      setEnv('SCHEDULED_TASKS_ALLOWED_ROOMS', TEST_ROOM_KEY);
+      const ctx = createMockCtx();
+      const result = await tool.execute(
+        { action: 'schedule_task', time: 'in 1 hour', instruction: 'do a thing' },
+        ctx,
+      );
+      expect(result).toContain('not enabled for this room');
+    });
+  });
 });
