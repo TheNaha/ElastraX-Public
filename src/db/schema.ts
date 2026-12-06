@@ -515,4 +515,36 @@ export const dbSchemaMeta = sqliteTable('db_schema_meta', {
   singletonCheck: check('db_schema_meta_singleton_check', sql`${table.id} = 1`),
 }));
 
+/**
+ * V9.1: Calendar / to-do entries scoped to a room. `due_at` null = undated
+ * to-do; `done_at` null = open. Room identity follows the room_media
+ * precedent: plain `room_key` text, no FK.
+ */
+export const calendarItems = sqliteTable('calendar_items', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  roomKey: text('room_key').notNull(),
+  platform: text('platform').notNull(),
+  title: text('title').notNull(),
+  notes: text('notes'),
+  dueAt: integer('due_at', { mode: 'timestamp' }),
+  doneAt: integer('done_at', { mode: 'timestamp' }),
+  createdBy: text('created_by').notNull(),
+  created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+}, (table) => ({
+  roomKeyDueIdx: index('calendar_items_room_key_due_idx').on(table.roomKey, table.dueAt, table.doneAt),
+}));
+
+/**
+ * V9.1: Per-room webhook message template. One template per room key;
+ * `{{field}}` placeholders are substituted from the raw webhook payload at
+ * dispatch. Null template = the room has no custom template (adapter text).
+ */
+export const webhookTemplates = sqliteTable('webhook_templates', {
+  roomKey: text('room_key').primaryKey(),
+  template: text('template').notNull(),
+  created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+});
+
 
