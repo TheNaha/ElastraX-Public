@@ -1,6 +1,7 @@
 import { handleIncomingMessage } from '../agent';
 import { MessageContext } from '../core/MessageContext';
-import { BotProvider } from '../providers/BotProvider';
+import { BotProvider, isPairingProvider } from '../providers/BotProvider';
+import { registerPairingProvider } from '../providers/pairingRegistry';
 import { DiscordProvider } from '../providers/discord';
 import { TelegramProvider } from '../providers/telegram';
 import { createAdminHandler } from '../admin/routes';
@@ -664,6 +665,7 @@ export class AppRuntime {
       this.scheduler.unregisterSender?.(provider.name);
       this.digestService.unregisterSender?.(provider.name);
     }
+    registerPairingProvider(null);
     await this.runTeardownStep('webhook server', () => this.webhookServer.stop());
     await this.runTeardownStep('health monitor', () => this.healthMon.stop());
     await this.runTeardownStep('message queue', () => (
@@ -847,6 +849,7 @@ export class AppRuntime {
     if (unregister) this.unregisterSenderHooks.push(unregister);
     this.scheduler.registerSender(provider.name, send);
     this.digestService.registerSender(provider.name, send);
+    if (isPairingProvider(provider)) registerPairingProvider(provider);
     this.senderPlatforms.add(provider.name);
   }
 
