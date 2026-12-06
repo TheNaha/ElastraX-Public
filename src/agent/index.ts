@@ -1672,6 +1672,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         isDone = true;
       }
     }
+    // The loop is done (or aborted into the fallback below): clear the
+    // typing indicator so WhatsApp does not keep showing "typing…" after
+    // the answer lands. Discord/Telegram expire it themselves.
+    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
 
     if (turnAborted) {
       // Nothing was answered, so there is no turn to save. Throwing leaves the
@@ -1776,6 +1780,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // Shutdown cancelled this turn. It is not an error, and it is not an
       // answer either: rethrow so the caller leaves the inbox row retryable.
       log.info({ chatId, platform }, '[Agent] Turn aborted before it produced an answer');
+      await ctx.stopTyping?.().catch(() => undefined);
       throw error;
     }
     log.error(error, 'Error handling message');
@@ -1788,6 +1793,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       return;
     }
     await ctx.react?.('❌').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed')); // show error
+    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
     await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), 'agent:fatal');
   }
 }

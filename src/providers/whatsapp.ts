@@ -960,6 +960,10 @@ export class WhatsAppProvider implements BotProvider {
         if (!this.isCurrent(socket, generation)) return;
         await socket.sendPresenceUpdate('composing', jid).catch(() => undefined);
       },
+      stopTyping: async () => {
+        if (!this.isCurrent(socket, generation)) return;
+        await socket.sendPresenceUpdate('paused', jid).catch(() => undefined);
+      },
 
       sendMessage: async (text: string, options?: ReplyOptions) => {
         assertSocket();
