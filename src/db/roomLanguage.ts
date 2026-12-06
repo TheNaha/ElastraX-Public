@@ -42,3 +42,32 @@ export function getRoomLanguage(roomKey: string): string | null {
   }
   return null;
 }
+
+/**
+ * Pin a room's language. Accepts canonical `roomKey` (preferred) or a raw
+ * room id. Returns false when no room row matched either form.
+ */
+export function setRoomLanguage(roomKey: string, language: string): boolean {
+  const normalized = language.trim().toLowerCase();
+  if (!normalized) return false;
+  const remote = remoteRoomIdFromKey(roomKey);
+  try {
+    const byKey = db.update(chatRooms)
+      .set({ language: normalized })
+      .where(eq(chatRooms.roomKey, roomKey))
+      .returning({ id: chatRooms.id })
+      .all();
+    if (byKey.length > 0) return true;
+    for (const candidate of remote ? [remote] : [roomKey]) {
+      const byId = db.update(chatRooms)
+        .set({ language: normalized })
+        .where(eq(chatRooms.id, candidate))
+        .returning({ id: chatRooms.id })
+        .all();
+      if (byId.length > 0) return true;
+    }
+  } catch (error) {
+    logger.warn({ err: error, roomKey }, '[roomLanguage] Room language update failed');
+  }
+  return false;
+}

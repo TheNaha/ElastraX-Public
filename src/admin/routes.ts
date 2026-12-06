@@ -40,6 +40,8 @@ import {
   actionRetentionReport,
   actionRetryOutbox,
   type ActionResult,
+  actionSetRoomLanguage,
+  actionSetRoomWebhookTemplate,
 } from './data';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
@@ -319,6 +321,14 @@ const ADMIN_ACTIONS: Record<string, (params: Record<string, unknown>, url: URL) 
       typeof params.documentId === 'string' ? params.documentId : undefined,
     ),
   'api/action/retention-report': () => actionRetentionReport(),
+  'api/action/set-room-language': params => actionSetRoomLanguage(
+    String(params.roomKey ?? ''),
+    String(params.language ?? ''),
+  ),
+  'api/action/set-room-webhook-template': params => actionSetRoomWebhookTemplate(
+    String(params.roomKey ?? ''),
+    typeof params.template === 'string' ? params.template : null,
+  ),
 };
 
 async function handleAction(req: Request, path: string, url: URL): Promise<Response> {
@@ -603,8 +613,13 @@ const VIEWS = {
         stat('Key coverage', d.keyStats && d.keyStats.coverageIsComplete === false ? 'incomplete' : 'complete',
           d.keyStats ? num(d.keyStats.roomKeys) + ' registered' : ''),
         stat('With knowledge', num(d.rooms.filter(r => r.knowledgeDocuments > 0).length), 'rooms indexed')),
-      card('Rooms', table(['Room', 'Platform', 'Key', 'Documents', 'Reminders', 'Created'],
-        d.rooms.map(r => [r.label, r.platform || '—', r.roomKey || '—', num(r.knowledgeDocuments), num(r.reminders), r.createdAt ? r.createdAt.slice(0, 19).replace('T', ' ') : '—']))),
+      card('Rooms', table(['Room', 'Platform', 'Key', 'Documents', 'Reminders', 'Language', 'Webhook template', 'Created', 'Actions'],
+        d.rooms.map(r => [r.label, r.platform || '—', r.roomKey || '—', num(r.knowledgeDocuments), num(r.reminders), r.language || '—', r.hasWebhookTemplate ? 'yes' : '—', r.createdAt ? r.createdAt.slice(0, 19).replace('T', ' ') : '—',
+          r.roomKey ? el('div', {},
+            el('button', { class: 'secondary', onclick: act('api/action/set-room-language', { roomKey: r.roomKey, language: r.language === 'id' ? 'en' : 'id' }, 'Toggle room language to ' + (r.language === 'id' ? 'en' : 'id') + '?') }, 'Toggle lang'),
+            r.hasWebhookTemplate
+              ? el('button', { class: 'secondary', onclick: act('api/action/set-room-webhook-template', { roomKey: r.roomKey, template: null }, 'Clear webhook template?') }, 'Clear template')
+              : '—') : '—']))),
     ];
   },
 
