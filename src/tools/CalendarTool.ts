@@ -13,11 +13,9 @@ import { db } from '../db';
 import { calendarItems } from '../db/schema';
 import { eq, and, isNull, asc } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
-import { logger } from '../utils/logger';
 import { parseRelativeTime } from './ReminderTool';
 import { clampTextEnd } from '../utils/textUtils';
 
-const log = logger.child({ module: 'CalendarTool' });
 const MAX_TITLE_LENGTH = 200;
 const MAX_NOTES_LENGTH = 1_000;
 const LIST_LIMIT = 100;

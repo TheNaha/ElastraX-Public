@@ -336,14 +336,12 @@ export const translations: Record<Locale, Record<string, string>> = {
     'calendar.usage': 'Usage: `/calendar add <title> [due date]` · `/calendar list (all)` · `/calendar done <n>` · `/calendar reopen <n>` · `/calendar remove <n>`',
 
     // WhatsApp pairing
-    'pair.qr_help': '📷 Scan this QR with WhatsApp → Linked devices to link the bot:\n{code}',
     'pair.code': '🔢 Pairing code: *{code}*\nOn the phone: WhatsApp → Linked devices → Link with phone number, then enter this code.',
     'pair.instructions': 'Instructions: {text}',
     'pair.not_whatsapp': '❌ Pairing is only available on WhatsApp.',
     'pair.already_connected': '✅ WhatsApp is already connected — no pairing needed.',
     'pair.failed': '❌ Pairing failed: {msg}',
     'pair.socket_unavailable': '❌ WhatsApp socket is not available right now.',
-    'pair.qr_unavailable': '❌ No fresh QR yet — the bot may already be linked, or WhatsApp is still connecting. Try again shortly.',
 
     // Whois
     'whois.header': '👤 *{name}*',
@@ -356,7 +354,6 @@ export const translations: Record<Locale, Record<string, string>> = {
     'whois.first_seen': 'First activity: {when}',
     'whois.last_seen': 'Last activity: {when}',
     'whois.no_identity': 'No linked identity recorded for this sender.',
-    'whois.usage': 'Usage: `/whois` (yourself), `/whois <mention or id>`, or reply-quote someone.',
 
     // Vision look
     'look.no_image': '❌ No image to look at — attach an image or reply to one.',
@@ -1154,14 +1151,12 @@ export const translations: Record<Locale, Record<string, string>> = {
     'calendar.usage': 'Penggunaan: `/calendar add <judul> [tanggal]` · `/calendar list (all)` · `/calendar done <n>` · `/calendar reopen <n>` · `/calendar remove <n>`',
 
     // Pemasangan WhatsApp
-    'pair.qr_help': '📷 Pindai QR ini dengan WhatsApp → Perangkat tertaut untuk menautkan bot:\n{code}',
     'pair.code': '🔢 Kode pemasangan: *{code}*\nDi ponsel: WhatsApp → Perangkat tertaut → Tautkan dengan nomor telepon, lalu masukkan kode ini.',
     'pair.instructions': 'Instruksi: {text}',
     'pair.not_whatsapp': '❌ Pemasangan hanya tersedia di WhatsApp.',
     'pair.already_connected': '✅ WhatsApp sudah terhubung — tidak perlu pemasangan.',
     'pair.failed': '❌ Pemasangan gagal: {msg}',
     'pair.socket_unavailable': '❌ Socket WhatsApp tidak tersedia saat ini.',
-    'pair.qr_unavailable': '❌ Belum ada QR baru — bot mungkin sudah tertaut, atau WhatsApp masih menghubungkan. Coba lagi sebentar.',
 
     // Info pengguna
     'whois.header': '👤 *{name}*',
@@ -1174,7 +1169,6 @@ export const translations: Record<Locale, Record<string, string>> = {
     'whois.first_seen': 'Aktivitas pertama: {when}',
     'whois.last_seen': 'Aktivitas terakhir: {when}',
     'whois.no_identity': 'Belum ada identitas tertaut untuk pengirim ini.',
-    'whois.usage': 'Penggunaan: `/whois` (dirimu sendiri), `/whois <mention atau id>`, atau balas pesan seseorang.',
 
     // Lihat gambar
     'look.no_image': '❌ Tidak ada gambar untuk dilihat — lampirkan gambar atau balas salah satunya.',

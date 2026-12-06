@@ -307,6 +307,7 @@ function defaultNoArgAliases(toolName: string): string[] {
     media_library: ['library', 'watching'],
     media_search: ['find', 'search-media'],
     memory: ['mem'],
+    pair: ['qr', 'pairing'],
     role: [],
   };
   return values[toolName] ?? [];
@@ -328,6 +329,11 @@ function commandAction(toolName: string, command: string): string | undefined {
     role: { role: 'check', roles: 'check', permission: 'check', perm: 'check' },
     groupadmin: { mute: 'mute', unmute: 'unmute', grouplink: 'link', kick: 'remove', add: 'add', remove: 'remove', promote: 'promote', demote: 'demote' },
     owner_admin: { leave: 'leave', botleave: 'leave' },
+    // PairTool's aliases are action-shaped: `/qr` means action=qr and
+    // `/pairing` means action=code. Without these rows the required `action`
+    // was missing when no positional token was typed, so both advertised
+    // routes failed with "Invalid usage."
+    pair: { qr: 'qr', pairing: 'code' },
   };
   return actions[toolName]?.[command];
 }
