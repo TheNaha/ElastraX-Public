@@ -43,6 +43,8 @@ export function runRetentionMaintenance(overrides: Partial<RetentionOptions> = {
     sentRemindersDays: envInteger('RETENTION_SENT_REMINDER_DAYS', 90, 7, 3_650),
     terminalDeliveriesDays: envInteger('RETENTION_TERMINAL_DELIVERY_DAYS', 90, 7, 3_650),
     expiredFlowSessionsDays: envInteger('RETENTION_FLOW_SESSION_DAYS', 30, 1, 365),
+    completedCalendarDays: envInteger('RETENTION_CALENDAR_DAYS', 365, 7, 3_650),
+    tokenUsageDays: envInteger('RETENTION_TOKEN_USAGE_DAYS', 365, 7, 3_650),
   }, {
     dryRun,
     batchSize: envInteger('RETENTION_BATCH_SIZE', 500, 1, 10_000),

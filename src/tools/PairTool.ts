@@ -26,6 +26,7 @@ type PairArgs = ToolArgs & {
 };
 
 const QR_SCALE = 12;
+const QR_MAX_AGE_MS = 45_000;
 const QR_QUIET_MODULES = 4;
 
 export class PairTool extends BaseTool<PairArgs> {
@@ -80,6 +81,7 @@ export class PairTool extends BaseTool<PairArgs> {
       }
       const current = provider.getPairingQr();
       if (!current) return t(lang, 'pair.already_connected');
+      if (Date.now() - current.at > QR_MAX_AGE_MS) return t(lang, 'pair.qr_stale');
       const png = await renderQrPng(current.qr);
       await ctx.sendMedia(png, { mimetype: 'image/png', filename: 'whatsapp-pairing-qr.png' });
       return t(lang, 'pair.instructions', {

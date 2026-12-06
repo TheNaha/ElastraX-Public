@@ -42,6 +42,9 @@ import {
   type ActionResult,
   actionSetRoomLanguage,
   actionSetRoomWebhookTemplate,
+  analyticsInventory,
+  previewWebhookTemplate,
+  actionRecoverInbox,
 } from './data';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
@@ -297,6 +300,8 @@ function handleRead(path: string, url: URL): Response {
         return json(feedbackInventory());
       case 'api/config':
         return json(configInventory());
+      case 'api/analytics':
+        return json(analyticsInventory(Number(url.searchParams.get('days') ?? 7)));
       default:
         return json({ error: 'Not Found' }, 404);
     }
@@ -329,6 +334,8 @@ const ADMIN_ACTIONS: Record<string, (params: Record<string, unknown>, url: URL) 
     String(params.roomKey ?? ''),
     typeof params.template === 'string' ? params.template : null,
   ),
+  'api/action/preview-webhook-template': params => previewWebhookTemplate(String(params.template ?? '')),
+  'api/action/recover-inbox': () => actionRecoverInbox(),
 };
 
 async function handleAction(req: Request, path: string, url: URL): Promise<Response> {
@@ -483,6 +490,7 @@ const pct = n => (typeof n === 'number' ? (n * 100).toFixed(1) + '%' : '—');
 // The stranded table lists received + processing + failed; the headline stat
 // used to read only 'received', so a mailbox full of failed rows reported 0.
 const strandedInbox = states => (states.received || 0) + (states.processing || 0) + (states.failed || 0);
+const val = id => { const n = document.getElementById(id); return n && typeof n.value === 'string' ? n.value : ''; };
 
 async function api(path, options) {
   const opts = Object.assign({ credentials: 'same-origin' }, options || {});
@@ -620,6 +628,14 @@ const VIEWS = {
             r.hasWebhookTemplate
               ? el('button', { class: 'secondary', onclick: act('api/action/set-room-webhook-template', { roomKey: r.roomKey, template: null }, 'Clear webhook template?') }, 'Clear template')
               : '—') : '—']))),
+      card('Webhook template',
+        el('p', { class: 'muted' }, 'Set or preview a per-room template. Placeholders look like {{repository.full_name}}; the preview uses a sample payload. Templates render the raw webhook payload.'),
+        el('select', { id: 'wt-room' },
+          d.rooms.filter(r => r.roomKey).map(r => el('option', { value: r.roomKey }, r.label))),
+        el('textarea', { id: 'wt-template', rows: '4', placeholder: '🚀 {{repository.full_name}}: {{commit.message}}' }),
+        el('div', { class: 'row-actions' },
+          el('button', { class: 'secondary', onclick: () => act('api/action/preview-webhook-template', { template: val('wt-template') }) }, 'Preview'),
+          el('button', { class: 'secondary', onclick: () => act('api/action/set-room-webhook-template', { roomKey: val('wt-room'), template: val('wt-template') }, 'Save this webhook template?') }, 'Save template'))),
     ];
   },
 
@@ -629,13 +645,16 @@ const VIEWS = {
     return [
       el('div', { class: 'grid' },
         Object.entries(states).map(([k, v]) => stat(k, num(v), null)),
-        stat('Inbox stranded', num(strandedInbox(d.inbox.byState || {})), 'no recovery scan exists')),
+        stat('Inbox stranded', num(strandedInbox(d.inbox.byState || {})), 'swept hourly; >24h received rows are marked failed')),
       card('Outbox — failed and dead-lettered', table(['ID', 'Platform', 'Room', 'State', 'Tries', 'Error', 'Body', ''],
         d.outbox.rows.map(r => [String(r.id), r.platform || '—', r.chatRoomId, r.state, num(r.attempts),
           r.lastError || '—', r.text || '—',
           el('button', { class: 'secondary', onclick: () => act('api/action/retry-outbox', { id: r.id }, 'Requeue outbox row ' + r.id + '? It will be delivered on the next tick.') }, 'Retry')]))),
       card('Inbox — not completed', table(['ID', 'Room', 'State', 'Tries', 'Error'],
         d.inbox.stranded.map(r => [String(r.id), r.chatRoomId, r.state, num(r.attempts), r.lastError || '—']))),
+      card('Inbox recovery',
+        el('p', { class: 'muted' }, 'The runtime sweeps stranded inbox rows hourly. Received rows older than 24 hours are marked failed, not replayed — the inbox payload is a dedupe record, not the message.'),
+        el('button', { class: 'secondary', onclick: () => act('api/action/recover-inbox', {}, 'Sweep stranded inbox rows now? Received rows older than 24h will be marked failed, not replayed.') }, 'Recover stranded inbound')),
     ];
   },
 
@@ -673,6 +692,19 @@ const VIEWS = {
     ].filter(Boolean);
   },
 
+  async analytics() {
+    const d = await api('api/analytics');
+    return [
+      el('div', { class: 'grid' },
+        stat('Messages', num(d.totals.messages), d.days + ' days'),
+        stat('Active senders', num(d.totals.senders), 'per-room distinct users'),
+        stat('Tokens', num(d.totals.tokens), 'prompt + completion')),
+      card('Per room', table(
+        ['Room', 'Messages', 'Senders', 'Tokens', 'Reminders', 'Open calendar', 'Outbox failures'],
+        d.rooms.map(r => [r.label, num(r.messages), num(r.senders), num(r.tokens), num(r.reminders), num(r.calendarOpen), num(r.outboxFailed)]))),
+    ];
+  },
+
   async config() {
     const d = await api('api/config');
     return [
@@ -687,6 +719,7 @@ const TABS = [
   ['overview', 'Overview'], ['tools', 'Tools'], ['rooms', 'Rooms'],
   ['delivery', 'Delivery'], ['reminders', 'Reminders'],
   ['roomkeys', 'Room keys'], ['feedback', 'Feedback'], ['config', 'Config'],
+  ['analytics', 'Analytics'],
 ];
 
 async function render() {

@@ -528,11 +528,14 @@ export const calendarItems = sqliteTable('calendar_items', {
   notes: text('notes'),
   dueAt: integer('due_at', { mode: 'timestamp' }),
   doneAt: integer('done_at', { mode: 'timestamp' }),
+  /** Set when the scheduler posted the due-date notification (at-most-once marker). */
+  notifiedAt: integer('notified_at', { mode: 'timestamp' }),
   createdBy: text('created_by').notNull(),
   created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 }, (table) => ({
   roomKeyDueIdx: index('calendar_items_room_key_due_idx').on(table.roomKey, table.dueAt, table.doneAt),
+  pendingDueIdx: index('calendar_items_pending_due_idx').on(table.dueAt, table.doneAt, table.notifiedAt),
 }));
 
 /**
@@ -546,5 +549,23 @@ export const webhookTemplates = sqliteTable('webhook_templates', {
   created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 });
+
+/**
+ * Per-room LLM token usage, written from the request's async context so a
+ * chat turn, its summary call, and any tool-issued model call are all
+ * attributed to the room that caused them. Retained by `RETENTION_TOKEN_USAGE_DAYS`.
+ */
+export const tokenUsage = sqliteTable('token_usage', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  roomKey: text('room_key').notNull(),
+  platform: text('platform').notNull(),
+  model: text('model').notNull(),
+  promptTokens: integer('prompt_tokens').notNull(),
+  completionTokens: integer('completion_tokens').notNull(),
+  totalTokens: integer('total_tokens').notNull(),
+  created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
+}, (table) => ({
+  roomCreatedIdx: index('token_usage_room_key_created_at_idx').on(table.roomKey, table.created_at),
+}));
 
 

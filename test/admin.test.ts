@@ -10,7 +10,7 @@
  *
  * A bug in either would expose telemetry or, worse, the few write operations.
  */
-import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, afterAll } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import * as fsModule from 'node:fs';
 import * as pathModule from 'node:path';
@@ -29,7 +29,7 @@ const {
 const adminAuth = await import('../src/admin/auth');
 const adminData = await import('../src/admin/data');
 const { db: adminDb } = await import('../src/db');
-const { messageOutbox: outboxTable, chatRooms: roomsTable, memories: memoriesTable } = await import('../src/db/schema');
+const { messageOutbox: outboxTable, chatRooms: roomsTable, memories: memoriesTable, messages: messagesTable, tokenUsage: tokenUsageTable, messageInbox: inboxTable } = await import('../src/db/schema');
 
 const SECRET = 'test-admin-secret-0123456789';
 const HOST = '127.0.0.1:3500';
@@ -37,7 +37,7 @@ const BASE = `http://${HOST}`;
 
 const READ_ROUTES = [
   'api/overview', 'api/tools', 'api/rooms', 'api/delivery',
-  'api/reminders', 'api/roomkeys', 'api/feedback', 'api/config',
+  'api/reminders', 'api/roomkeys', 'api/feedback', 'api/config', 'api/analytics',
 ];
 
 /** Drive the handler the way WebhookServer does, returning a real Response. */
@@ -690,6 +690,7 @@ describe('admin app bundle', () => {
       'api/tools': { catalogSize: 0, alwaysLoaded: [], plugins: [], tools: [] },
       'api/rooms': { total: 0, keyStats: {}, rooms: [] },
       'api/delivery': { outbox: { byState: {}, rows: [] }, inbox: { byState: {}, stranded: [] } },
+      'api/analytics': { days: 7, totals: { messages: 0, senders: 0, tokens: 0 }, rooms: [] },
       'api/reminders': { pending: 0, rows: [], flows: { total: 0, oldest: null } },
       'api/roomkeys': { total: 0, rows: [] },
       'api/feedback': { positive: 0, negative: 0, ratio: null, entries: [], truncated: false },
@@ -716,7 +717,7 @@ describe('admin app bundle', () => {
     ) as Record<string, () => Promise<unknown[]>>;
 
     const names = Object.keys(views);
-    expect(names.length).toBeGreaterThanOrEqual(8);
+    expect(names.length).toBeGreaterThanOrEqual(9);
     for (const name of names) {
       const nodes = await views[name]!();
       expect(Array.isArray(nodes)).toBe(true);
@@ -727,5 +728,63 @@ describe('admin app bundle', () => {
     // real field reaches the page.
     const nodes = await views.overview!();
     expect(JSON.stringify(nodes)).toContain('"12ms"');
+  });
+});
+
+describe('admin analytics and inbox actions', () => {
+  const roomId = 'admin-analytics-room';
+  const roomKey = `room:whatsapp:${roomId}`;
+
+  afterEach(async () => {
+    await adminDb.delete(messagesTable).where(eq(messagesTable.chatRoomId, roomId));
+    await adminDb.delete(tokenUsageTable).where(eq(tokenUsageTable.roomKey, roomKey));
+    await adminDb.delete(roomsTable).where(eq(roomsTable.id, roomId));
+  });
+
+  test('analyticsInventory aggregates messages, senders, and tokens per room', async () => {
+    const now = new Date();
+    await adminDb.insert(roomsTable).values({ id: roomId, platform: 'whatsapp', roomKey, created_at: now });
+    await adminDb.insert(messagesTable).values([
+      { chatRoomId: roomId, platform: 'whatsapp', roomKey, senderId: 'u1', senderName: 'A', role: 'user', content: 'hi', created_at: now },
+      { chatRoomId: roomId, platform: 'whatsapp', roomKey, senderId: 'u2', senderName: 'B', role: 'user', content: 'yo', created_at: now },
+      { chatRoomId: roomId, platform: 'whatsapp', roomKey, senderId: 'bot', senderName: 'Bot', role: 'assistant', content: 'hello', created_at: now },
+    ]);
+    await adminDb.insert(tokenUsageTable).values({
+      roomKey, platform: 'whatsapp', model: 'm', promptTokens: 10, completionTokens: 5, totalTokens: 15, created_at: now,
+    });
+
+    const result = adminData.analyticsInventory(7);
+    const room = result.rooms.find(row => row.roomKey === roomKey);
+    expect(room?.messages).toBe(2);
+    expect(room?.senders).toBe(2);
+    expect(room?.tokens).toBe(15);
+    expect(result.totals.tokens).toBeGreaterThanOrEqual(15);
+  });
+
+  test('actionRecoverInbox marks stale received rows failed and reports counts', async () => {
+    const old = Date.now() - 48 * 60 * 60 * 1000;
+    await adminDb.insert(inboxTable).values({
+      platform: 'whatsapp',
+      chatRoomId: roomId,
+      eventKey: `admin-test-${old}`,
+      state: 'received',
+      availableAt: old,
+      receivedAt: old,
+      createdAt: old,
+      updatedAt: old,
+    });
+    const result = adminData.actionRecoverInbox();
+    expect(result.ok).toBe(true);
+    expect(result.message).toContain('marked failed');
+    const row = await adminDb.select().from(inboxTable).where(eq(inboxTable.chatRoomId, roomId));
+    expect(row.some(entry => entry.state === 'failed')).toBe(true);
+    await adminDb.delete(inboxTable).where(eq(inboxTable.chatRoomId, roomId));
+  });
+
+  test('previewWebhookTemplate renders placeholders against the sample payload', () => {
+    const result = adminData.previewWebhookTemplate('{{event}} by {{repository.full_name}}');
+    expect(result.ok).toBe(true);
+    expect(result.message).toBe('push by owner/repo');
+    expect(adminData.previewWebhookTemplate('').ok).toBe(false);
   });
 });

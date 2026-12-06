@@ -291,6 +291,18 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
     // the allowlist (or scheduled tasks disabled) hears it now, not at fire
     // time. The instruction rides the normal SET path below.
     if (isScheduleTask) {
+      // Reassemble the leading time expression: the slash parser hands back
+      // time='tomorrow' and instruction='at 9am check the server', so splitting
+      // the concatenation restores the documented
+      // `/remind schedule_task tomorrow at 9am check the server` order.
+      const combined = [time, args.instruction]
+        .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+        .join(' ');
+      const split = splitReminderTimeAndMessage(combined);
+      if (split) {
+        time = split.time;
+        args.instruction = split.message;
+      }
       const policy = readScheduledTaskPolicy();
       const roomKey = roomIdentity.roomKey;
       const allowed = policy.enabled

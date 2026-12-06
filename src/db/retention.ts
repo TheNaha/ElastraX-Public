@@ -6,8 +6,9 @@ export interface RetentionPolicy {
   sentRemindersDays: number;
   terminalDeliveriesDays: number;
   expiredFlowSessionsDays: number;
+  completedCalendarDays: number;
+  tokenUsageDays: number;
 }
-
 export interface RetentionResult {
   rawMessages: number;
   messages: number;
@@ -19,9 +20,11 @@ export interface RetentionResult {
   /** Outbox rows stuck in a non-terminal state past the retention window. */
   outboxStale: number;
   flowSessions: number;
+  calendar: number;
+  webhookTemplates: number;
+  tokenUsage: number;
   dryRun: boolean;
 }
-
 export interface RetentionOptions {
   now?: number;
   dryRun?: boolean;
@@ -35,8 +38,9 @@ const DEFAULT_POLICY: RetentionPolicy = {
   sentRemindersDays: 90,
   terminalDeliveriesDays: 90,
   expiredFlowSessionsDays: 30,
+  completedCalendarDays: 365,
+  tokenUsageDays: 365,
 };
-
 // Whitelist of allowed table names for SQL queries (prevents SQL injection)
 const ALLOWED_TABLES = new Set([
   'messages',
@@ -44,8 +48,10 @@ const ALLOWED_TABLES = new Set([
   'message_inbox',
   'message_outbox',
   'flow_sessions',
+  'calendar_items',
+  'webhook_templates',
+  'token_usage',
 ]);
-
 function dayCount(value: number | undefined, fallback: number): number {
   return value === undefined ? fallback : validateDays(value);
 }
@@ -179,6 +185,8 @@ export function applyRetentionPolicy(
     sentRemindersDays: dayCount(policyInput.sentRemindersDays, DEFAULT_POLICY.sentRemindersDays),
     terminalDeliveriesDays: dayCount(policyInput.terminalDeliveriesDays, DEFAULT_POLICY.terminalDeliveriesDays),
     expiredFlowSessionsDays: dayCount(policyInput.expiredFlowSessionsDays, DEFAULT_POLICY.expiredFlowSessionsDays),
+    completedCalendarDays: dayCount(policyInput.completedCalendarDays, DEFAULT_POLICY.completedCalendarDays),
+    tokenUsageDays: dayCount(policyInput.tokenUsageDays, DEFAULT_POLICY.tokenUsageDays),
   };
   const nowMs = options.now ?? Date.now();
   const dryRun = options.dryRun ?? true;
@@ -251,6 +259,30 @@ export function applyRetentionPolicy(
       'flow_sessions',
       olderThan('updated_at'),
       cutoffParams(nowMs - policy.expiredFlowSessionsDays * dayMs),
+      batchSize,
+      dryRun,
+    ),
+    calendar: deleteBatches(
+      sqlite,
+      'calendar_items',
+      `done_at IS NOT NULL AND ${olderThan('done_at')}`,
+      cutoffParams(nowMs - policy.completedCalendarDays * dayMs),
+      batchSize,
+      dryRun,
+    ),
+    webhookTemplates: deleteBatches(
+      sqlite,
+      'webhook_templates',
+      'room_key NOT IN (SELECT room_key FROM chat_rooms WHERE room_key IS NOT NULL)',
+      [],
+      batchSize,
+      dryRun,
+    ),
+    tokenUsage: deleteBatches(
+      sqlite,
+      'token_usage',
+      olderThan('created_at'),
+      cutoffParams(nowMs - policy.tokenUsageDays * dayMs),
       batchSize,
       dryRun,
     ),

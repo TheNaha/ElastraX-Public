@@ -20,6 +20,12 @@ export type JsonSchemaType = 'object' | 'array' | 'string' | 'number' | 'integer
 export interface ToolParameter {
   type: string | JsonSchemaType[];
   description?: string;
+  /**
+   * Slash parsing only: this string parameter absorbs every remaining
+   * positional token. Ignored by JSON-schema validation and by the LLM
+   * tool-call path (the model always passes explicit fields).
+   */
+  greedy?: boolean;
   enum?: unknown[];
   properties?: Record<string, ToolParameter>;
   required?: string[];

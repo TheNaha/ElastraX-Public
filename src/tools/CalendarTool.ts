@@ -54,7 +54,8 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
             },
             title: {
               type: 'string',
-              description: 'Item title. Required for action=add.',
+              description: 'Item title. Required for action=add. For slash use, everything after "add" becomes the title unless due=/notes= are given.',
+              greedy: true,
             },
             due: {
               type: 'string',

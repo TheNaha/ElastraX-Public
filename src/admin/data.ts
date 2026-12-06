@@ -7,16 +7,19 @@
  * reported through an explicit allowlist of key names.
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'fs';
-import { and, desc, eq, sql, count, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, sql, count, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import {
+  calendarItems,
   chatRooms,
   memories,
   messageInbox,
   messageOutbox,
+  messages,
   reminders,
   roomKeys,
   flowSessions,
+  tokenUsage,
   webhookTemplates,
 } from '../db/schema';
 import { healthMetrics } from '../utils/HealthMetrics';
@@ -28,6 +31,8 @@ import type { ToolDefinition } from '../tools/BaseTool';
 import { removeRoomDocument, listRoomDocuments, documentIdOf, DOCUMENT_CATEGORY } from '../utils/roomKnowledge';
 import { setRoomLanguage } from '../db/roomLanguage';
 import { setWebhookTemplate, deleteWebhookTemplate } from '../db/webhookTemplates';
+import { renderWebhookTemplate, isValidTemplate } from '../webhooks/template';
+import { InboxService } from '../messaging/InboxService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { readBooleanEnv, readStringEnv } from '../config/runtime';
@@ -222,6 +227,113 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
     keyStats = { error: getErrorMessage(error) };
   }
   return { rooms, total, keyStats };
+}
+
+export type AnalyticsRoomRow = {
+  roomKey: string;
+  label: string;
+  platform: string | null;
+  messages: number;
+  senders: number;
+  tokens: number;
+  reminders: number;
+  calendarOpen: number;
+  outboxFailed: number;
+};
+
+/**
+ * Per-room activity for the last `days` days. Token totals only cover what
+ * `token_usage` retained; message totals only cover what message retention
+ * has kept (RETENTION_MESSAGES_DAYS).
+ */
+export function analyticsInventory(days = 7, limit = MAX_TABLE_ROWS): {
+  days: number;
+  since: string;
+  totals: { messages: number; senders: number; tokens: number };
+  rooms: AnalyticsRoomRow[];
+} {
+  const windowDays = Math.max(1, Math.min(90, Math.trunc(Number(days) || 7)));
+  const cutoff = new Date(Date.now() - windowDays * 86_400_000);
+  const roomRows = db.select().from(chatRooms).orderBy(desc(chatRooms.created_at)).limit(limit).all();
+  const scopedKeys = roomRows.map(room => room.roomKey).filter((key): key is string => Boolean(key));
+
+  const messageStats = new Map<string, { messages: number; senders: number }>();
+  const tokenStats = new Map<string, number>();
+  const reminderStats = new Map<string, number>();
+  const calendarStats = new Map<string, number>();
+  const outboxStats = new Map<string, number>();
+
+  if (scopedKeys.length > 0) {
+    for (const row of db.select({
+      roomKey: messages.roomKey,
+      n: count(),
+      senders: sql<number>`count(distinct ${messages.senderId})`,
+    }).from(messages)
+      .where(and(
+        inArray(messages.roomKey, scopedKeys),
+        eq(messages.role, 'user'),
+        gte(messages.created_at, cutoff),
+      ))
+      .groupBy(messages.roomKey)
+      .all()) {
+      if (row.roomKey) messageStats.set(row.roomKey, { messages: row.n, senders: Number(row.senders) });
+    }
+    for (const row of db.select({
+      roomKey: tokenUsage.roomKey,
+      n: sql<number>`sum(${tokenUsage.totalTokens})`,
+    }).from(tokenUsage)
+      .where(and(inArray(tokenUsage.roomKey, scopedKeys), gte(tokenUsage.created_at, cutoff)))
+      .groupBy(tokenUsage.roomKey)
+      .all()) tokenStats.set(row.roomKey, Number(row.n) || 0);
+    for (const row of db.select({ roomKey: reminders.roomKey, n: count() })
+      .from(reminders)
+      .where(and(inArray(reminders.roomKey, scopedKeys), eq(reminders.isSent, false)))
+      .groupBy(reminders.roomKey)
+      .all()) {
+      if (row.roomKey) reminderStats.set(row.roomKey, row.n);
+    }
+    for (const row of db.select({ roomKey: calendarItems.roomKey, n: count() })
+      .from(calendarItems)
+      .where(and(inArray(calendarItems.roomKey, scopedKeys), isNull(calendarItems.doneAt)))
+      .groupBy(calendarItems.roomKey)
+      .all()) calendarStats.set(row.roomKey!, row.n);
+    for (const row of db.select({ roomKey: messageOutbox.roomKey, n: count() })
+      .from(messageOutbox)
+      .where(and(
+        inArray(messageOutbox.roomKey, scopedKeys),
+        inArray(messageOutbox.state, ['failed', 'dead_letter']),
+      ))
+      .groupBy(messageOutbox.roomKey)
+      .all()) outboxStats.set(row.roomKey!, row.n);
+  }
+
+  const rooms: AnalyticsRoomRow[] = roomRows
+    .filter(room => Boolean(room.roomKey))
+    .map(room => {
+      const key = room.roomKey!;
+      const stats = messageStats.get(key);
+      return {
+        roomKey: key,
+        label: clip(key, 80),
+        platform: room.platform ?? null,
+        messages: stats?.messages ?? 0,
+        senders: stats?.senders ?? 0,
+        tokens: tokenStats.get(key) ?? 0,
+        reminders: reminderStats.get(key) ?? 0,
+        calendarOpen: calendarStats.get(key) ?? 0,
+        outboxFailed: outboxStats.get(key) ?? 0,
+      };
+    });
+
+  const totals = rooms.reduce(
+    (acc, room) => ({
+      messages: acc.messages + room.messages,
+      senders: acc.senders + room.senders,
+      tokens: acc.tokens + room.tokens,
+    }),
+    { messages: 0, senders: 0, tokens: 0 },
+  );
+  return { days: windowDays, since: cutoff.toISOString(), totals, rooms };
 }
 
 export type DeliveryRow = {
@@ -453,6 +565,7 @@ const CONFIG_ALLOWLIST = [
   'MEDIA_STORAGE_MAX_FILES', 'MEDIA_STORAGE_MAX_MB', 'RETENTION_DRY_RUN',
   'RETENTION_MESSAGES_DAYS', 'RETENTION_MESSAGE_GRACE_DAYS', 'RETENTION_SENT_REMINDER_DAYS',
   'RETENTION_TERMINAL_DELIVERY_DAYS', 'RETENTION_FLOW_SESSION_DAYS', 'RETENTION_BATCH_SIZE',
+  'RETENTION_CALENDAR_DAYS', 'RETENTION_TOKEN_USAGE_DAYS',
   'ENABLE_GAME_SEARCH', 'ENABLE_SOFTWARE_SEARCH', 'ENABLE_MEDIA_LIBRARY', 'ENABLE_PLUGIN_RELOAD',
   'JELLYFIN_URL', 'JELLYFIN_PUBLIC_MODE', 'JELLYFIN_PUBLIC_LIBRARY', 'MEDIA_PUBLIC_LIBRARY',
   'SEERR_API_URL', 'SEERR_URL', 'TRANSCRIBE_MODE', 'SCHEDULED_TASKS_ENABLED', 'SCHEDULED_TASKS_ALLOWED_ROOMS',
@@ -622,6 +735,37 @@ export async function actionSetRoomWebhookTemplate(roomKey: string, template: st
   if (!setWebhookTemplate(key, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
   log.info({ roomKey: key }, '[Admin] Room webhook template set');
   return { ok: true, message: 'Webhook template saved.', detail: { roomKey: key } };
+}
+
+/** Stand-in payload used by the template editor's preview button. */
+const SAMPLE_WEBHOOK_PAYLOAD = {
+  event: 'push',
+  repository: { full_name: 'owner/repo' },
+  commit: { message: 'Fix the flux capacitor' },
+  sender: { login: 'octocat' },
+};
+
+export function previewWebhookTemplate(template: string): ActionResult {
+  if (!isValidTemplate(template)) {
+    return { ok: false, message: 'Template is empty or exceeds the length limit.' };
+  }
+  const rendered = renderWebhookTemplate(template, SAMPLE_WEBHOOK_PAYLOAD);
+  return { ok: true, message: rendered, detail: { rendered } };
+}
+
+/**
+ * Run the same stranded-inbox sweep the runtime performs hourly. `received`
+ * rows older than 24h are marked failed, not replayed — the inbox payload is a
+ * dedupe record, not the message itself.
+ */
+export function actionRecoverInbox(): ActionResult {
+  const result = InboxService.recoverStranded(24 * 60 * 60 * 1000);
+  log.info(result, '[Admin] Inbox recovery sweep');
+  return {
+    ok: true,
+    message: `Inbox sweep: ${result.processing} processing row(s) requeued, ${result.received} stale received row(s) marked failed.`,
+    detail: result,
+  };
 }
 
 export function actionRetentionReport(): ActionResult {

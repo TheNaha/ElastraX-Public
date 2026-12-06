@@ -94,6 +94,7 @@ const REQUIRED_TABLES = [
   'room_key_conflicts',
   'room_keys',
   'service_bindings',
+  'token_usage',
   'user_identities',
   'user_roles',
   'wa_auth_state',
@@ -166,6 +167,8 @@ export const REQUIRED_INDEXES = [
   'room_media_room_key_created_at_idx',
   'room_media_expires_at_idx',
   'calendar_items_room_key_due_idx',
+  'calendar_items_pending_due_idx',
+  'token_usage_room_key_created_at_idx',
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {

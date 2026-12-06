@@ -49,6 +49,7 @@ export class LookTool extends BaseTool<LookArgs> {
             question: {
               type: 'string',
               description: 'Optional question to answer about the image. Defaults to a general description.',
+              greedy: true,
             },
             attachment_id: {
               type: 'string',

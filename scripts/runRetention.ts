@@ -52,7 +52,7 @@ const [{ runRetentionMaintenance }, { sqlite }, { tableExists }] = await Promise
   import('../src/db/runtime'),
 ]);
 
-for (const table of ['messages', 'message_inbox', 'message_outbox', 'flow_sessions']) {
+for (const table of ['messages', 'message_inbox', 'message_outbox', 'flow_sessions', 'calendar_items', 'webhook_templates', 'token_usage']) {
   if (!tableExists(sqlite, table)) {
     console.error(`Refusing to run retention: ${databasePath} has no "${table}" table (not a migrated bot database?)`);
     process.exit(1);

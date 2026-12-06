@@ -37,6 +37,8 @@ import { logger } from '../utils/logger';
 import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
+import { runWithUsageContext } from '../utils/usageContext';
 import {
   getToolByName,
   getAuthorizedTool,
@@ -679,7 +681,10 @@ async function transcribeVoiceIfAny(ctx: MessageContext): Promise<string | null>
  */
 export async function handleIncomingMessage(ctx: MessageContext): Promise<void> {
   try {
-    await handleMessageInternal(ctx);
+    await runWithUsageContext(
+      { roomKey: ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId), platform: ctx.platform },
+      () => handleMessageInternal(ctx),
+    );
   } catch (error) {
     if (error instanceof TurnAbortedError) {
       // A cancelled turn has no answer and no error to report; the caller must

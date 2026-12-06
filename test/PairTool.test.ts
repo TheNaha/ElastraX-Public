@@ -47,6 +47,17 @@ describe('PairTool', () => {
     expect(sent).toHaveLength(0);
   });
 
+  test('qr action refuses a stale QR', async () => {
+    registerPairingProvider({
+      getPairingQr: () => ({ qr: 'expired-payload', at: Date.now() - 60_000 }),
+      requestPairingCode: async () => 'unused',
+    });
+    const { ctx, sent } = fakeCtx();
+    const result = await new PairTool().execute({ action: 'qr' }, ctx);
+    expect(result).toContain('expired');
+    expect(sent).toHaveLength(0);
+  });
+
   test('code action returns the pairing code', async () => {
     registerPairingProvider(fakePairingProvider(null));
     const { ctx } = fakeCtx();

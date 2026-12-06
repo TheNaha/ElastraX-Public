@@ -76,7 +76,9 @@ export class WhoisTool extends BaseTool<WhoisArgs> {
       lines.push(t(lang, 'whois.aliases', { aliases: allJids.join(', ') }));
     }
 
-    const roles = await AuthService.resolveRoles(jid, ctx.chatId, false, ctx.senderPn, platform).catch(() => []);
+    // Owner detection must use the *target's* id. Passing the caller's phone
+    // (`ctx.senderPn`) made the target inherit the caller's owner role.
+    const roles = await AuthService.resolveRoles(jid, ctx.chatId, false, undefined, platform).catch(() => []);
     if (roles.length > 0) lines.push(t(lang, 'whois.roles', { roles: roles.join(', ') }));
 
     // Bindings are stored under the exact user id the caller linked with;

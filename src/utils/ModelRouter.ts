@@ -6,6 +6,7 @@ import type { AIStreamChunk, ChatCompletionEnvelope } from '../ai/types';
 import type { ToolDefinition } from '../tools/BaseTool';
 import type { ChatCompletionMessage, ModelTier } from '../types/ai';
 import { healthMetrics } from './HealthMetrics';
+import { recordRoomTokenUsage } from '../db/tokenUsage';
 import { toError } from './errorUtils';
 import { stripPartialThinkTags } from './textUtils';
 import { getAIRequestConfig, getProviderCooldownMs, readBooleanEnv } from '../config/runtime';
@@ -454,6 +455,12 @@ export class ModelRouter {
             envelope.usage.completion_tokens,
             envelope.usage.total_tokens,
           );
+          recordRoomTokenUsage(
+            envelope.model,
+            envelope.usage.prompt_tokens,
+            envelope.usage.completion_tokens,
+            envelope.usage.total_tokens,
+          );
         }
         if (!hasUsefulResponse(envelope.message)) {
           throw new AIProtocolError('empty_response', `Provider "${provider.name}" returned no useful content.`);
@@ -529,6 +536,12 @@ export class ModelRouter {
       const recordUsage = (): void => {
         if (usageRecorded || !latestUsage) return;
         healthMetrics.recordTokenUsage(
+          usageModel,
+          latestUsage.prompt_tokens,
+          latestUsage.completion_tokens,
+          latestUsage.total_tokens,
+        );
+        recordRoomTokenUsage(
           usageModel,
           latestUsage.prompt_tokens,
           latestUsage.completion_tokens,

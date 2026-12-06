@@ -154,7 +154,8 @@ const ACTION_ARGUMENTS: Record<string, Record<string, readonly string[]>> = {
   memory: { consent: ['scope'], revoke: [], store: ['content', 'scope', 'consent'], retrieve: ['scope'], forget: ['id'] },
   groupadmin: { add: ['user'], remove: ['user'], kick: ['user'], mute: [], unmute: [], promote: ['user'], demote: ['user'] },
   owner_admin: { broadcast: ['message'], leave: [], system_info: [], pinout: [] },
-  reminder: { list: [], cancel: ['number'] },
+  reminder: { set: ['time', 'message'], schedule_task: ['time', 'instruction'], list: [], cancel: ['number'] },
+  calendar: { add: ['title', 'due', 'notes'], done: ['n'], reopen: ['n'], remove: ['n'], list: ['scope'] },
   role: {
     check: ['user'],
     list: ['scope'],
@@ -225,6 +226,11 @@ function parseActionSpecific(
     if (index >= positional.length) continue;
     const remaining = fields.slice(fieldIndex + 1).length;
     const parameter = properties[field];
+    if (parameter?.greedy === true) {
+      result[field] = positional.slice(index).join(' ');
+      index = positional.length;
+      continue;
+    }
     const trailingField = ['query', 'message', 'content', 'watermark_text', 'text'].includes(field);
     if (parameter?.type === 'string' && (fieldIndex === fields.length - 1 || remaining === 0 || trailingField)) {
       result[field] = positional.slice(index).join(' ');
@@ -545,6 +551,11 @@ export class ParameterValidator {
       // Skip, do not break: a later field may still be filled from its own
       // `field=value` override after the positional cursor is exhausted.
       if (index >= positional.length) continue;
+      if (property?.greedy === true) {
+        result[key] = positional.slice(index).join(' ');
+        index = positional.length;
+        continue;
+      }
       const remainingRequired = keys.slice(keyIndex + 1).filter((next) => def.required?.includes(next)).length;
       const isFinal = keyIndex === keys.length - 1;
       const laterKeys = keys.slice(keyIndex + 1);

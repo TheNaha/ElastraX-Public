@@ -98,4 +98,20 @@ describe('WhoisTool', () => {
     expect(result).toContain('Platform: whatsapp');
     expect(result).not.toContain('Messages in this room');
   });
+
+  test('the caller owner phone does not leak onto the target', async () => {
+    const previous = process.env.BOT_OWNER_JID;
+    process.env.BOT_OWNER_JID = '628111';
+    try {
+      const ctx = createMockCtx({
+        senderId: '628999@s.whatsapp.net',
+        senderPn: '628111',
+      } as Partial<MessageContext>);
+      const result = await tool.execute({}, ctx);
+      expect(result).not.toContain('owner');
+    } finally {
+      if (previous === undefined) delete process.env.BOT_OWNER_JID;
+      else process.env.BOT_OWNER_JID = previous;
+    }
+  });
 });

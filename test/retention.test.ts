@@ -432,3 +432,52 @@ describe('retention index usage', () => {
     expect(details).not.toContain('SCAN messages');
   });
 });
+
+describe('retention for calendar, templates, and tokens', () => {
+  test('deletes only completed calendar items past the window', () => {
+    sqlite.exec(
+      `INSERT INTO calendar_items (room_key, platform, title, done_at, created_by, created_at, updated_at) VALUES
+       ('room:whatsapp:room-1', 'whatsapp', 'old done', ${oldTimestamp(400)}, 'u', ${oldTimestamp(500)}, ${oldTimestamp(400)}),
+       ('room:whatsapp:room-1', 'whatsapp', 'recent done', ${oldTimestamp(100)}, 'u', ${oldTimestamp(200)}, ${oldTimestamp(100)}),
+       ('room:whatsapp:room-1', 'whatsapp', 'still open', NULL, 'u', ${oldTimestamp(500)}, ${oldTimestamp(500)})`,
+    );
+
+    const result = applyRetentionPolicy(sqlite, {}, { now: NOW, dryRun: false });
+    expect(result.calendar).toBe(1);
+    const titles = sqlite
+      .query<{ title: string }, []>('SELECT title FROM calendar_items ORDER BY title')
+      .all()
+      .map(row => row.title);
+    expect(titles).toEqual(['recent done', 'still open']);
+  });
+
+  test('deletes templates whose room no longer exists and keeps live ones', () => {
+    sqlite.exec("UPDATE chat_rooms SET room_key = 'room:whatsapp:room-1' WHERE id = 'room-1'");
+    sqlite.exec(
+      `INSERT INTO webhook_templates (room_key, template, created_at, updated_at) VALUES
+       ('room:whatsapp:room-1', 'live', ${NOW}, ${NOW}),
+       ('room:whatsapp:gone', 'orphan', ${NOW}, ${NOW})`,
+    );
+
+    const result = applyRetentionPolicy(sqlite, {}, { now: NOW, dryRun: false });
+    expect(result.webhookTemplates).toBe(1);
+    const keys = sqlite
+      .query<{ room_key: string }, []>('SELECT room_key FROM webhook_templates')
+      .all()
+      .map(row => row.room_key);
+    expect(keys).toEqual(['room:whatsapp:room-1']);
+  });
+
+  test('deletes token usage rows past the window', () => {
+    sqlite.exec(
+      `INSERT INTO token_usage (room_key, platform, model, prompt_tokens, completion_tokens, total_tokens, created_at) VALUES
+       ('room:whatsapp:room-1', 'whatsapp', 'm', 1, 1, 2, ${oldTimestamp(400)}),
+       ('room:whatsapp:room-1', 'whatsapp', 'm', 1, 1, 2, ${oldTimestamp(10)})`,
+    );
+
+    const result = applyRetentionPolicy(sqlite, {}, { now: NOW, dryRun: false });
+    expect(result.tokenUsage).toBe(1);
+    const remaining = sqlite.query<{ n: number }, []>('SELECT count(*) AS n FROM token_usage').get();
+    expect(Number(remaining?.n)).toBe(1);
+  });
+});

@@ -1,6 +1,6 @@
 import { db } from '../db';
-import { reminders } from '../db/schema';
-import { asc, eq, lte, and, or, isNull } from 'drizzle-orm';
+import { calendarItems, reminders } from '../db/schema';
+import { asc, eq, lte, and, or, isNull, isNotNull } from 'drizzle-orm';
 import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t, normalizeLocale } from './i18n';
@@ -39,6 +39,10 @@ const MAX_CATCHUP_STEPS = 400;
 const MIN_INTERVAL_MS = 60_000;
 const MAX_INTERVAL_MS = 5 * 365 * 86_400_000;
 const MAX_BATCH_SIZE = 50;
+/** Calendar notifications examined per tick. */
+const CALENDAR_BATCH_SIZE = 50;
+/** Failed calendar sends before the item is left permanently notified. */
+const CALENDAR_MAX_ATTEMPTS = 5;
 /** A reminder that cannot be routed is retired after this many failed attempts. */
 const MAX_DELIVERY_ATTEMPTS = 5;
 /**
@@ -58,6 +62,8 @@ const MAX_DEFER_ATTEMPTS = 24;
 const retryAttempts = new Map<number, number>();
 /** Deferral attempts (could not even attempt delivery), keyed by reminder id. */
 const deferAttempts = new Map<number, number>();
+/** Calendar notification attempts that failed (in-memory, keyed by item id). */
+const calendarAttempts = new Map<number, number>();
 
 /** Clear every in-memory counter for a reminder. */
 function clearAttempts(id: number): void {
@@ -359,7 +365,10 @@ export class Scheduler {
 
   private static runOnce(): void {
     if (this.processing || this.inflight) return;
-    this.inflight = this.processReminders()
+    this.inflight = (async () => {
+      await this.processReminders();
+      await this.processCalendarDue();
+    })()
       .catch(logReminderProcessingError)
       .finally(() => { this.inflight = null; });
   }
@@ -552,6 +561,72 @@ export class Scheduler {
       }
     } finally {
       this.processing = false;
+    }
+  }
+
+  /**
+   * Post a one-shot notification when a calendar item's due date passes.
+   *
+   * Delivery is direct, like reminders: the CAS on `notified_at` makes the
+   * notification at-most-once, and a failed send is retried on the next tick
+   * until {@link CALENDAR_MAX_ATTEMPTS}; after that the marker stays set so a
+   * permanently unreachable room cannot spin forever.
+   */
+  private static async processCalendarDue(): Promise<void> {
+    if (this.stopped) return;
+    const now = new Date();
+    const due = db.select()
+      .from(calendarItems)
+      .where(and(
+        isNotNull(calendarItems.dueAt),
+        lte(calendarItems.dueAt, now),
+        isNull(calendarItems.doneAt),
+        isNull(calendarItems.notifiedAt),
+      ))
+      .limit(CALENDAR_BATCH_SIZE)
+      .all();
+
+    for (const item of due) {
+      if (this.stopped) break;
+      const claim = db.update(calendarItems)
+        .set({ notifiedAt: new Date() })
+        .where(and(
+          eq(calendarItems.id, item.id),
+          isNull(calendarItems.doneAt),
+          isNull(calendarItems.notifiedAt),
+        ))
+        .run() as unknown as { changes: number };
+      if (claim.changes === 0) continue;
+
+      try {
+        const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
+        const sender = this.senders.get(platform);
+        const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
+        if (!sender || remoteRoomId === null) {
+          throw new Error(!sender
+            ? `No sender registered for platform "${item.platform}"`
+            : `Calendar item ${item.id} has an unroutable room key "${item.roomKey}"`);
+        }
+        const message = t(normalizeLocale(getRoomLanguage(item.roomKey)), 'calendar.due_notice', {
+          title: item.title,
+        });
+        await withCancellableTimeout(
+          signal => sender(remoteRoomId, message, signal),
+          SEND_TIMEOUT_MS,
+          'calendar notification',
+        );
+        calendarAttempts.delete(item.id);
+      } catch (error) {
+        const attempts = (calendarAttempts.get(item.id) ?? 0) + 1;
+        calendarAttempts.set(item.id, attempts);
+        logger.error({ err: error, id: item.id, attempt: attempts }, 'Calendar notification failed');
+        if (attempts < CALENDAR_MAX_ATTEMPTS) {
+          db.update(calendarItems)
+            .set({ notifiedAt: null })
+            .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
+            .run();
+        }
+      }
     }
   }
 
