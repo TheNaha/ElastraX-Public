@@ -38,6 +38,9 @@ import {
 import { adaptJellyfin, adaptSeerr, buildWebhookMessage } from './adapters';
 import { resolveSubscriptionDestination, resolveWebhookDestinations } from './rooms';
 import { pickWebhookText } from './utils';
+import { renderWebhookTemplate } from './template';
+import { getWebhookTemplate } from '../db/webhookTemplates';
+import { clampTextEnd } from '../utils/textUtils';
 import { isLoopbackHost } from '../utils/netAddress';
 
 const log = logger.child({ module: 'WebhookServer' });
@@ -311,11 +314,14 @@ export class WebhookServer {
     }
 
     const results = await Promise.allSettled(
-      job.destinations.map(destination => this.send(
-        destination.chatRoomId,
-        pickWebhookText(job, destination.language),
-        destination.platform,
-      )),
+      job.destinations.map(destination => {
+        const roomKey = destination.roomKey ?? '';
+        const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
+        const text = template && job.payload
+          ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
+          : pickWebhookText(job, destination.language);
+        return this.send(destination.chatRoomId, text, destination.platform);
+      }),
     );
     const failed = results.flatMap((result, index) => {
       if (result.status !== 'rejected') return [];
@@ -512,6 +518,7 @@ export class WebhookServer {
       source,
       text,
       textVariants,
+      payload: body,
       destinations: targets,
       receivedAt: new Date(this.now()).toISOString(),
     }, replay);
@@ -559,6 +566,7 @@ export class WebhookServer {
         en: this.redactSecret(truncateText(formatted, config.maxTextLength), config.sharedSecret),
         id: this.redactSecret(truncateText(formattedId, config.maxTextLength), config.sharedSecret),
       },
+      payload: body,
       destinations: await resolveWebhookDestinations(roomIds, requestedPlatform),
       receivedAt: new Date(this.now()).toISOString(),
     }, replay);

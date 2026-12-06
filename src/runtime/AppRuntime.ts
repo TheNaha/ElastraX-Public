@@ -41,11 +41,16 @@ import type {
   WebhookReadinessCheck,
 } from '../webhooks/types';
 import { pickWebhookText } from '../webhooks/utils';
+import { renderWebhookTemplate } from '../webhooks/template';
+import { getWebhookTemplate } from '../db/webhookTemplates';
+import { clampTextEnd } from '../utils/textUtils';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { withCancellableTimeout } from '../utils/withTimeout.js';
 import { nowISO } from '../utils/date.js';
 import { hashCompositeKey } from '../utils/compositeKey';
 import { randomUUID } from 'node:crypto';
+/** Cap for template-rendered webhook text; mirrors the webhook parser's upper bound. */
+const WEBHOOK_TEMPLATE_MAX_TEXT = 20_000;
 
 type SenderFn = (chatId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -801,12 +806,17 @@ export class AppRuntime {
     const deliveryIds: string[] = [];
     for (const { destination, platform, roomKey } of resolved) {
       // Each destination gets its own rendering: one webhook fans out to rooms
-      // that may be set to different languages.
+      // that may be set to different languages. A room template (if stored)
+      // wins over the adapter text for that room only.
       const language = destination.language ?? getRoomLanguage(roomKey);
+      const template = job.payload ? getWebhookTemplate(roomKey) : null;
+      const text = template && job.payload
+        ? clampTextEnd(renderWebhookTemplate(template, job.payload), WEBHOOK_TEMPLATE_MAX_TEXT)
+        : pickWebhookText(job, language);
       deliveryIds.push(OutboxService.enqueueText(
         platform,
         destination.chatRoomId,
-        pickWebhookText(job, language),
+        text,
         ['webhook', job.route, job.source ?? '', eventKey, destination.platform ?? '', destination.chatRoomId, roomKey],
         { roomKey },
       ));

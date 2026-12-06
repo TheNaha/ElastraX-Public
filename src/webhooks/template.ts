@@ -1,0 +1,53 @@
+/**
+ * @file src/webhooks/template.ts
+ * @description Per-room webhook message templates.
+ *
+ * A room may store one template (`webhook_templates`, migration 0028) with
+ * `{{field}}` placeholders substituted from the raw webhook payload at
+ * dispatch. Field paths walk nested objects/arrays (`{{alert.name}}`,
+ * `{{items.0.title}}`); anything unresolvable renders as an empty string
+ * rather than throwing, because a customer-facing webhook must never fail
+ * delivery over a template typo. Substitution is single-pass (values are
+ * never re-scanned for placeholders) and the rendered text is clamped to
+ * the webhook text cap by the caller.
+ */
+import type { WebhookBody } from './types';
+
+const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_.]+)\s*\}\}/g;
+const MAX_TEMPLATE_LENGTH = 4_000;
+
+export function isValidTemplate(template: unknown): template is string {
+  return typeof template === 'string' && template.trim().length > 0 && template.length <= MAX_TEMPLATE_LENGTH;
+}
+
+export function renderWebhookTemplate(template: string, payload: WebhookBody): string {
+  return template.replace(PLACEHOLDER, (_match, path: string) => stringifyField(lookupPath(payload, path)));
+}
+
+function lookupPath(payload: WebhookBody, path: string): unknown {
+  let current: unknown = payload;
+  for (const segment of path.split('.')) {
+    if (current === null || current === undefined) return undefined;
+    if (Array.isArray(current)) {
+      const index = Number(segment);
+      if (!Number.isSafeInteger(index) || index < 0) return undefined;
+      current = current[index];
+    } else if (typeof current === 'object') {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+function stringifyField(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return '';
+  }
+}
