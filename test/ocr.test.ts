@@ -16,6 +16,7 @@ let lastArgs: unknown[] = [];
 
 mock.module('../src/utils/ModelRouter', () => ({
   getModelRouter: () => ({
+    getProviders: () => [],
     chatCompletion: async (...args: unknown[]) => {
       lastArgs = args;
       if (nextError) throw nextError;

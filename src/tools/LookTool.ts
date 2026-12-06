@@ -63,14 +63,17 @@ export class LookTool extends BaseTool<LookArgs> {
 
   async execute(args: LookArgs, ctx: MessageContext, signal?: AbortSignal): Promise<string> {
     const lang = normalizeLocale(ctx.language);
-    const router = getModelRouter();
-    const provider = router.getProviders().find(p => p.supportsImage);
-    if (!provider) return t(lang, 'look.not_supported');
     const attachmentId = typeof args.attachment_id === 'string' ? args.attachment_id : undefined;
 
+    // Resolve the image before touching the router: the no-image and
+    // oversized refusals must not depend on provider/model state.
     const { buffer, mimeType } = await resolveImage(ctx, attachmentId);
     if (!buffer || buffer.byteLength === 0) return t(lang, 'look.no_image');
     if (buffer.byteLength > MAX_IMAGE_BYTES) return t(lang, 'look.failed', { msg: 'image too large' });
+
+    const router = getModelRouter();
+    const provider = router.getProviders().find(p => p.supportsImage);
+    if (!provider) return t(lang, 'look.not_supported');
 
     const question = clampTextEnd(String(args.question ?? '').trim(), 500) || DEFAULT_PROMPT;
     const messages: AIChatMessage[] = [{
