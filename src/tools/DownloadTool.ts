@@ -7,7 +7,7 @@ import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
-import { getErrorMessage } from '../utils/errorUtils';
+import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { createJobDir } from '../utils/mediaShared';
 import { getDownloadMaxMb, getYtDlpPath } from '../config/runtime';
 import { AuthService } from '../utils/AuthService';
@@ -430,7 +430,7 @@ export class DownloadTool extends BaseTool<DownloadArgs> {
     try {
       await downloadToolDeps.validateUrl(url);
     } catch (error) {
-      return t(language, 'download.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(language, 'download.error', { msg: safeErrorMessage(error, 200) });
     }
     if (!ctx.sendMedia) return t(language, 'download.not_supported');
     /** Kept outside the try so a size failure can name the limit it hit. */
@@ -470,10 +470,10 @@ export class DownloadTool extends BaseTool<DownloadArgs> {
       if (errorMessage.includes('not found') || errorMessage.includes('YTDLP_PATH')) return t(language, 'download.ytdlp_missing');
       if (errorMessage.includes('error while loading shared libraries')) {
         return t(language, 'download.ytdlp_broken', {
-          msg: errorMessage.slice(0, 200),
+          msg: safeErrorMessage(errorMessage, 200),
         });
       }
-      return t(language, 'download.error', { msg: errorMessage.slice(0, 200) });
+      return t(language, 'download.error', { msg: safeErrorMessage(errorMessage, 200) });
     }
   }
 }

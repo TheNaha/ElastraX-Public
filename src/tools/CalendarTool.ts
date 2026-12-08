@@ -15,6 +15,7 @@ import { eq, and, isNull, asc } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { parseRelativeTime } from './ReminderTool';
 import { clampTextEnd } from '../utils/textUtils';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_NOTES_LENGTH = 1_000;
@@ -82,7 +83,7 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
 
   async execute(args: CalendarArgs, ctx: MessageContext): Promise<string> {
     const lang = normalizeLocale(ctx.language);
-    const roomKey = ctx.roomKey ?? `room:${ctx.platform}:${ctx.chatId}`;
+    const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId);
     const action = String(args.action ?? 'list');
 
     if (action === 'list') {
@@ -147,6 +148,8 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
 
 function parseItemNumber(value: string | number | undefined): number | null {
   const raw = String(value ?? '').replace(/^#/, '').trim();
+  // Strict digits only: `Number('1e3')` would silently resolve item 1000.
+  if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }

@@ -3,7 +3,7 @@ import { MessageContext } from '../core/MessageContext';
 import { FlowHandler, type FlowProcessor } from '../core/FlowHandler';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
-import { getErrorMessage } from '../utils/errorUtils';
+import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { readFile, stat, rm } from 'fs/promises';
 import { existsSync } from 'fs';
 import { resolveTargetMedia } from '../utils/mediaResolve';
@@ -339,7 +339,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'add_watermark': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          const requested = String(args.watermark_text || 'WATERMARK').slice(0, 200);
+          const requested = clampTextEnd(String(args.watermark_text || 'WATERMARK'), 200);
           await ctx.react?.('⏳');
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -407,7 +407,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       }
     } catch (error: unknown) {
       log.error({ err: error, action, chatId: ctx.chatId }, 'PDF operation failed');
-      return t(lang, 'pdf.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
     }
   }
 
@@ -459,7 +459,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       }
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'raster compress failed');
-      return t(lang, 'pdf.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
     }
   }
 
@@ -514,7 +514,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       if (msg.includes('PROCESS_OUTPUT_LIMIT')) {
         return t(lang, 'pdf.gs_output_limit');
       }
-      return t(lang, 'pdf.gs_failed', { msg: msg.slice(0, 200) });
+      return t(lang, 'pdf.gs_failed', { msg: safeErrorMessage(msg, 200) });
     }
   }
 
@@ -543,7 +543,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       }
     } catch (error: unknown) {
       log.warn({ err: error, chatId: ctx.chatId }, 'PDF OCR failed');
-      return t(lang, 'pdf.ocr_failed', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'pdf.ocr_failed', { msg: safeErrorMessage(error, 200) });
     }
   }
 
@@ -613,7 +613,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       return t(lang, 'pdf.merge_done', { pages: String(merged.getPageCount()) });
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'PDF merge failed');
-      return t(lang, 'pdf.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
     }
   }
 
@@ -670,7 +670,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
       return t(lang, 'pdf.img_to_pdf_done', { pages: String(filePaths.length) });
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'img_to_pdf failed');
-      return t(lang, 'pdf.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
     }
   }
 }
