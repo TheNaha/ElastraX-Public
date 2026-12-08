@@ -606,6 +606,9 @@ export class Scheduler {
         isNull(calendarItems.doneAt),
         isNull(calendarItems.notifiedAt),
       ))
+      // Oldest-due first: without an order, a backlog larger than the batch
+      // starves later items arbitrarily on every tick.
+      .orderBy(asc(calendarItems.dueAt), asc(calendarItems.id))
       .limit(CALENDAR_BATCH_SIZE)
       .all();
 
@@ -621,15 +624,28 @@ export class Scheduler {
         .run() as unknown as { changes: number };
       if (claim.changes === 0) continue;
 
+      const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
+      const sender = this.senders.get(platform);
+      const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
+      if (!sender || remoteRoomId === null) {
+        // Config-shaped failures are not attempts: a provider that has not
+        // registered yet (mid-boot) or a room key that cannot be routed must
+        // not burn the retry budget and swallow the ping permanently. Clear
+        // the claim so the next tick retries — once the sender registers,
+        // delivery proceeds. The in-memory counter is untouched.
+        logger.warn(
+          { id: item.id, platform: item.platform },
+          !sender
+            ? 'Calendar notification deferred: no sender registered for platform'
+            : 'Calendar notification deferred: unroutable room key',
+        );
+        db.update(calendarItems)
+          .set({ notifiedAt: null })
+          .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
+          .run();
+        continue;
+      }
       try {
-        const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
-        const sender = this.senders.get(platform);
-        const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
-        if (!sender || remoteRoomId === null) {
-          throw new Error(!sender
-            ? `No sender registered for platform "${item.platform}"`
-            : `Calendar item ${item.id} has an unroutable room key "${item.roomKey}"`);
-        }
         const message = t(normalizeLocale(getRoomLanguage(item.roomKey)), 'calendar.due_notice', {
           title: item.title,
         });
@@ -648,6 +664,11 @@ export class Scheduler {
             .set({ notifiedAt: null })
             .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
             .run();
+        } else {
+          // Budget spent: the marker stays set (at-most-once) and the
+          // counter entry is dropped so it cannot leak for items that are
+          // later deleted or done.
+          calendarAttempts.delete(item.id);
         }
       }
     }

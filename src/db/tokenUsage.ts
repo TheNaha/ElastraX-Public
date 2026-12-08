@@ -8,7 +8,7 @@
  * must never fail the turn that produced it.
  */
 import { db } from './index';
-import { tokenUsage } from './schema';
+import { appKv, tokenUsage } from './schema';
 import { getUsageContext } from '../utils/usageContext';
 import { logger } from '../utils/logger';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
@@ -79,4 +79,40 @@ export function usagePercent(roomKey: string, now: Date = new Date()): number {
   if (budget <= 0) return 0;
   const used = sumRoomTokens(roomKey, utcDayStart(now));
   return Math.floor((used / budget) * 100);
+}
+
+/**
+ * Budget-warning bands, in percent. A room warns once when it crosses 80%
+ * and again when it crosses 100% within the same UTC day — never per turn.
+ * The highest band already warned is persisted in `app_kv` per room+day, so
+ * the guard survives restarts and multi-process rooms share one warning.
+ */
+export const BUDGET_WARNING_BANDS = [80, 100] as const;
+export type BudgetWarningBand = (typeof BUDGET_WARNING_BANDS)[number];
+
+/**
+ * Claim the warning for `band` (the highest band ≤ `percent`) for today, if
+ * it has not been claimed yet. Returns the band to warn about, or null when
+ * the room was already warned at this level today. Crossing straight past
+ * 100% claims (and warns with) the 100 band only.
+ */
+export function claimBudgetWarning(roomKey: string, percent: number, now: Date = new Date()): BudgetWarningBand | null {
+  const due = BUDGET_WARNING_BANDS.filter(band => percent >= band).pop();
+  if (!due) return null;
+  const day = now.toISOString().slice(0, 10);
+  const key = `budget-warned:${roomKey}:${day}`;
+  try {
+    const prior = db.select({ value: appKv.value }).from(appKv).where(eq(appKv.id, key)).all()[0]?.value ?? '0';
+    if (Number(prior) >= due) return null;
+    db.insert(appKv)
+      .values({ id: key, value: String(due), updated_at: now })
+      .onConflictDoUpdate({ target: appKv.id, set: { value: String(due), updated_at: now } })
+      .run();
+    return due;
+  } catch (error) {
+    // Telemetry-adjacent: a failed claim must never fail the turn. Warn once
+    // (returning the band) rather than spamming on every following message.
+    logger.warn({ err: error, roomKey }, '[TokenUsage] Budget-warning claim failed');
+    return due;
+  }
 }

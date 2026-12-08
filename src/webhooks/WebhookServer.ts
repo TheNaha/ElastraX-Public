@@ -43,6 +43,7 @@ import { getWebhookTemplate } from '../db/webhookTemplates';
 import { matchWebhookRule, runWebhookAgentRule } from './agentRules';
 import type { WebhookRule } from '../db/webhookRules';
 import { getRoomLanguage } from '../db/roomLanguage';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { Scheduler } from '../utils/Scheduler';
 import { clampTextEnd } from '../utils/textUtils';
 import { isLoopbackHost } from '../utils/netAddress';
@@ -297,11 +298,22 @@ export class WebhookServer {
     // far longer than the sender's enqueue timeout, and a retried request would
     // then run the agent a second time.
     const { ruleTargets, remaining } = this.splitRuleDestinations(job);
-    for (const target of ruleTargets) {
-      void this.runRuleOrDeliver(job, target);
+    // Fire the agent turns without awaiting them (the HTTP response must
+    // never wait on a model turn), but do *not* complete the replay
+    // reservation until every run has settled: completing it up front would
+    // answer a sender retry with `duplicate` even if the process died
+    // mid-turn and the event was never delivered. The reservation expires on
+    // its own TTL if the process never settles the runs.
+    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target));
+    if (ruleRuns.length > 0 && remaining.length === 0) {
+      // Rules-only delivery: the replay completes when the last run settles
+      // (see the comment above), not here.
+      void Promise.allSettled(ruleRuns).then(
+        () => this.completeReplay(replay),
+        () => this.completeReplay(replay),
+      );
     }
     if (remaining.length === 0) {
-      this.completeReplay(replay);
       return jsonResponse({ ok: true, status: 'queued', rules: ruleTargets.length }, 202);
     }
     const delivery: WebhookDeliveryJob = remaining.length === job.destinations.length
@@ -335,11 +347,17 @@ export class WebhookServer {
 
     const results = await Promise.allSettled(
       delivery.destinations.map(destination => {
-        const roomKey = destination.roomKey ?? '';
+        // Mirror the queued path's fallbacks (`AppRuntime.enqueueWebhook`):
+        // derive the canonical key when resolution left it unset, and read
+        // the room language at dispatch when the destination did not carry
+        // one — otherwise templates and language pins silently vanish here.
+        const roomKey = destination.roomKey?.trim()
+          || (destination.platform ? resolveCanonicalRoomKey(destination.platform, destination.chatRoomId) : '');
+        const language = destination.language ?? (roomKey ? getRoomLanguage(roomKey) : null);
         const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
         const text = template && job.payload
           ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-          : pickWebhookText(job, destination.language);
+          : pickWebhookText(job, language);
         return this.send(destination.chatRoomId, text, destination.platform);
       }),
     );
@@ -426,6 +444,26 @@ export class WebhookServer {
     });
     if (ran) return;
     try {
+      // The fallback must take the same durability path as every other
+      // webhook delivery when an enqueuer is configured (outbox, retry,
+      // dead-letter visibility) — a bare direct send would vanish on the
+      // first transient failure while sibling destinations are queued. The
+      // enqueuer re-renders template/text for this single destination
+      // exactly as it does for the remaining ones, so hand it the original
+      // job narrowed to this destination.
+      if (this.enqueuer) {
+        const fallbackJob: WebhookDeliveryJob = { ...job, destinations: [target.destination] };
+        const enqueuer = this.enqueuer;
+        const result = await withCancellableTimeout(
+          signal => enqueuer(fallbackJob, signal),
+          this.requireConfig().enqueueTimeoutMs,
+          'webhook:enqueue-fallback',
+        );
+        if (!result.accepted && !result.duplicate) {
+          throw new Error('Webhook fallback enqueue was not accepted');
+        }
+        return;
+      }
       const template = job.payload ? getWebhookTemplate(target.roomKey) : null;
       const text = template && job.payload
         ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)

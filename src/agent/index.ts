@@ -39,7 +39,7 @@ import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { runWithUsageContext } from '../utils/usageContext';
-import { getRoomDailyBudget, sumRoomTokens, usagePercent, utcDayStart } from '../db/tokenUsage';
+import { claimBudgetWarning, getRoomDailyBudget, sumRoomTokens, usagePercent, utcDayStart } from '../db/tokenUsage';
 import {
   getToolByName,
   getAuthorizedTool,
@@ -518,11 +518,27 @@ async function executeRequestedToolCalls(
       const worker = async (): Promise<void> => {
         while (nextParallel < executableReadyItems.length) {
           const item = executableReadyItems[nextParallel++]!;
-          options.turnBudget.beginParallelCall();
+          // The budget claim sits *inside* the try, mirroring
+          // `TurnBudget.runToolCalls`: if it ever threw (cap reached), the
+          // outcome promise must still be registered or the narrator loop
+          // below dereferences `undefined`.
           try {
+            options.turnBudget.beginParallelCall();
             const outcomePromise = executeOne(item, undefined);
             outcomePromises.set(item, outcomePromise);
             await outcomePromise;
+          } catch (error) {
+            // Only a failure *before* execution began (the budget claim) has
+            // no outcome promise yet. A failure from `executeOne` itself is
+            // already recorded in its promise — rethrow it so the narrator
+            // observes the same non-budget failure sequential execution
+            // would, instead of silently converting it to a result string.
+            if (outcomePromises.has(item)) throw error;
+            outcomePromises.set(item, Promise.resolve({
+              content: `Error executing tool ${item.toolName}: ${safeErrorMessage(error, 2000)}`,
+              resultTier: undefined,
+              stepFailed: true,
+            }));
           } finally {
             options.turnBudget.endParallelCall();
           }
@@ -1085,17 +1101,21 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
        return;
     }
 
-    // Soft daily budget: warn the room at 80%, never refuse the turn. This
-    // sits after the `shouldTriggerAI` return so passive group chatter the bot
-    // was never addressed in can never produce an unsolicited warning reply.
+    // Soft daily budget: warn the room once per band per UTC day (80%, then
+    // 100%), never refuse the turn. This sits after the `shouldTriggerAI`
+    // return so passive group chatter the bot was never addressed in can
+    // never produce an unsolicited warning reply.
     try {
       const budget = getRoomDailyBudget();
       if (budget > 0) {
         const percent = usagePercent(roomIdentity.roomKey);
         if (percent >= 80) {
-          const used = sumRoomTokens(roomIdentity.roomKey, utcDayStart());
-          const values = { percent: String(percent), used: String(used), budget: String(budget) };
-          await ctx.reply(percent >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+          const band = claimBudgetWarning(roomIdentity.roomKey, percent);
+          if (band !== null) {
+            const used = sumRoomTokens(roomIdentity.roomKey, utcDayStart());
+            const values = { percent: String(percent), used: String(used), budget: String(budget) };
+            await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+          }
         }
       }
     } catch (error) {

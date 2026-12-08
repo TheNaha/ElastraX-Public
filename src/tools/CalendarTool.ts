@@ -154,6 +154,11 @@ function parseItemNumber(value: string | number | undefined): number | null {
 function parseIsoDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T09:00:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (Number.isNaN(date.getTime())) return null;
+  // The relative parser rejects past times; the ISO fallback must too, or a
+  // `2020-01-01` due date fires its notice on the next Scheduler tick.
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  return date.getTime() < startOfToday.getTime() ? null : date;
 }
 

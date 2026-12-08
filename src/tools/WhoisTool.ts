@@ -12,10 +12,11 @@ import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { db } from '../db';
 import { messages } from '../db/schema';
-import { eq, and, inArray, sql } from 'drizzle-orm';
+import { eq, and, or, inArray, sql } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { resolveTargetUser } from '../utils/resolveTargetUser';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { IdentityService } from '../utils/IdentityService';
 import { AuthService } from '../utils/AuthService';
 import { ServiceBindingService } from '../utils/ServiceBindingService';
@@ -91,20 +92,25 @@ export class WhoisTool extends BaseTool<WhoisArgs> {
     if (bindings.length > 0) lines.push(t(lang, 'whois.bindings', { bindings: [...new Set(bindings)].join(', ') }));
 
     // Activity in this room: count + first/last timestamps over all alias ids.
-    const roomKey = ctx.roomKey ?? `room:${platform}:${ctx.chatId}`;
+    // History rows carry both `chat_room_id` (the room row id — canonical key
+    // for current rooms, raw remote id for legacy ones) and `room_key`, so
+    // match either, exactly as ChatSearchTool does.
+    const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(platform, ctx.chatId);
     const activity = (await db.select({
       count: sql<number>`count(*)`,
       firstAt: sql<number | null>`min(${messages.created_at})`,
       lastAt: sql<number | null>`max(${messages.created_at})`,
     }).from(messages)
       .where(and(
-        eq(messages.chatRoomId, roomKey),
+        or(eq(messages.roomKey, roomKey), eq(messages.chatRoomId, roomKey)),
         inArray(messages.senderId, allJids),
       )))[0];
     if (activity && Number(activity.count) > 0) {
       lines.push(t(lang, 'whois.messages', { count: String(activity.count) }));
-      if (activity.firstAt) lines.push(t(lang, 'whois.first_seen', { when: new Date(activity.firstAt).toISOString().slice(0, 10) }));
-      if (activity.lastAt) lines.push(t(lang, 'whois.last_seen', { when: new Date(activity.lastAt).toISOString().slice(0, 10) }));
+      // `created_at` is a unix-seconds integer column; min/max over it returns
+      // raw seconds, so scale to ms before constructing the Date.
+      if (activity.firstAt) lines.push(t(lang, 'whois.first_seen', { when: new Date(activity.firstAt * 1000).toISOString().slice(0, 10) }));
+      if (activity.lastAt) lines.push(t(lang, 'whois.last_seen', { when: new Date(activity.lastAt * 1000).toISOString().slice(0, 10) }));
     }
 
     log.debug({ jid, platform }, 'Whois executed');

@@ -11,6 +11,9 @@ import { MessageContext } from '../core/MessageContext';
 import { sqlite } from '../db';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { t, normalizeLocale } from '../utils/i18n';
+import { logger } from '../utils/logger';
+
+const log = logger.child({ module: 'ChatSearchTool' });
 
 type ChatSearchArgs = ToolArgs & {
   query?: string;
@@ -120,9 +123,11 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
     }
     params.push(limit);
 
-    const rows = sqlite
-      .query<SearchRow, Array<string | number>>(
-        `SELECT m.id, m.content, m.sender_name, m.created_at
+    let rows: SearchRow[];
+    try {
+      rows = sqlite
+        .query<SearchRow, Array<string | number>>(
+          `SELECT m.id, m.content, m.sender_name, m.created_at
          FROM message_search
          JOIN messages m ON m.id = message_search.rowid
          WHERE message_search MATCH ?
@@ -130,8 +135,14 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
            ${filters.join('\n           ')}
          ORDER BY m.created_at DESC
          LIMIT ?`,
-      )
-      .all(...params);
+        )
+        .all(...params);
+    } catch (error) {
+      // Missing FTS table (migration 0030 not applied yet) reads as "no
+      // results" rather than a thrown tool error.
+      log.warn({ err: error }, 'Chat search query failed; returning no results');
+      return t(lang, 'chat_search.empty', { query: rawQuery });
+    }
 
     if (rows.length === 0) return t(lang, 'chat_search.empty', { query: rawQuery });
 

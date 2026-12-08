@@ -9,6 +9,7 @@
  */
 import { sqlite } from './index';
 import { MEMORY_DOCUMENT_CATEGORY } from '../core/constants';
+import { logger } from '../utils/logger';
 export type MemorySearchHit = { id: string; content: string };
 
 /** Quote every term so FTS5 operators typed by a user cannot become syntax. */
@@ -34,9 +35,10 @@ export function searchMemories(
   if (!match) return [];
   const owners = legacyRoomId && legacyRoomId !== ownerId ? [ownerId, legacyRoomId] : [ownerId];
   const placeholders = owners.map(() => '?').join(', ');
-  return sqlite
-    .query<MemorySearchHit, [string, ...string[], number]>(
-      `SELECT m.id AS id, m.content AS content
+  try {
+    return sqlite
+      .query<MemorySearchHit, [string, ...string[], number]>(
+        `SELECT m.id AS id, m.content AS content
        FROM memory_search
        JOIN memories m ON m.rowid = memory_search.rowid
        WHERE memory_search MATCH ?
@@ -44,6 +46,12 @@ export function searchMemories(
          AND (m.category IS NULL OR m.category <> ?)
        ORDER BY bm25(memory_search)
        LIMIT ?`,
-    )
-    .all(match, ...owners, MEMORY_DOCUMENT_CATEGORY, limit);
+      )
+      .all(match, ...owners, MEMORY_DOCUMENT_CATEGORY, limit);
+  } catch (error) {
+    // A missing FTS table (migration 0032 not yet applied) degrades to "no
+    // hits" instead of failing the caller's turn.
+    logger.warn({ err: error }, '[MemorySearch] Query failed; returning no hits');
+    return [];
+  }
 }
