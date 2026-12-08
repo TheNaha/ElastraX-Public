@@ -126,5 +126,10 @@ async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise
     return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
   }
   const bytes = await loadMediaBytes(media).catch(() => null);
+  // `stat` can fail transiently; the size gate then moves after the read
+  // (the execute() check remains the final guard either way).
+  if (bytes && bytes.byteLength > MAX_IMAGE_BYTES) {
+    return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
+  }
   return { buffer: bytes, mimeType: media.mime || 'image/jpeg' };
 }

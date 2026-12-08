@@ -110,9 +110,10 @@ export function claimBudgetWarning(roomKey: string, percent: number, now: Date =
       .run();
     return due;
   } catch (error) {
-    // Telemetry-adjacent: a failed claim must never fail the turn. Warn once
-    // (returning the band) rather than spamming on every following message.
+    // Telemetry-adjacent: a failed claim must never fail the turn. Returning
+    // null skips this warning — repeating it on every following turn while
+    // the DB is broken would be worse than missing a soft budget notice.
     logger.warn({ err: error, roomKey }, '[TokenUsage] Budget-warning claim failed');
-    return due;
+    return null;
   }
 }

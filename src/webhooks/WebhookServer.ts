@@ -88,6 +88,14 @@ type ReplayContext = {
   key: string | null;
   eventId: string | null;
   reservation: 'reserved' | 'duplicate' | 'in_flight' | 'capacity' | null;
+  /**
+   * Set by `dispatch` when settlement (complete/release) has been deferred
+   * until in-flight webhook-rule runs settle. The outer error handler checks
+   * this and leaves the reservation to the deferred continuation, so a
+   * sender retry cannot free the key (and launch a second agent turn) while
+   * the first run is still going.
+   */
+  settlementDeferred?: boolean;
 };
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -322,19 +330,25 @@ export class WebhookServer {
     // Mixed delivery (rules + remaining): the replay still waits for the
     // rule runs to settle — completing it at enqueue time would answer a
     // sender retry with `duplicate` for destinations whose agent turn may
-    // not have delivered yet. The all-failed release below stays immediate:
-    // nothing was delivered, so a retry must be free to re-attempt (rule
-    // re-runs on such a retry are a pre-existing hazard, unchanged here).
-    const completeReplayDeferred = (): void => {
+    // not have delivered yet. The same deferral applies to *release* on the
+    // failure paths below: releasing while a rule run is in flight would let
+    // the sender's legitimate retry re-reserve the key and launch a second
+    // agent turn for the same event.
+    const deferReplaySettlement = (mode: 'complete' | 'release'): void => {
       if (ruleRuns.length > 0) {
-        void Promise.allSettled(ruleRuns).then(
-          () => this.completeReplay(replay),
-          () => this.completeReplay(replay),
-        );
-      } else {
+        replay.settlementDeferred = true;
+        const settle = (): void => {
+          if (mode === 'complete') this.completeReplay(replay);
+          else this.releaseReplay(replay);
+        };
+        void Promise.allSettled(ruleRuns).then(settle, settle);
+      } else if (mode === 'complete') {
         this.completeReplay(replay);
+      } else {
+        this.releaseReplay(replay);
       }
     };
+    const completeReplayDeferred = (): void => deferReplaySettlement('complete');
     if (remaining.length === 0) {
       return jsonResponse({ ok: true, status: 'queued', rules: ruleTargets.length }, 202);
     }
@@ -352,9 +366,14 @@ export class WebhookServer {
         );
       } catch (error) {
         log.error({ err: error }, 'Webhook enqueue failed');
+        // Defer the release until rule runs settle (the outer handler sees
+        // `settlementDeferred` and skips its own release): freeing the key
+        // now would let the sender's 503-retry launch a second agent turn.
+        deferReplaySettlement('release');
         throw new WebhookRequestError(503, 'Webhook enqueue failed', { cause: error });
       }
       if (!result.accepted && !result.duplicate) {
+        deferReplaySettlement('release');
         throw new WebhookRequestError(503, 'Webhook delivery was not accepted');
       }
       completeReplayDeferred();
@@ -409,7 +428,7 @@ export class WebhookServer {
     // 5xx. Only a delivery where nothing was sent is retryable, so the key is
     // released and the answer is a 5xx in that one case.
     if (delivery.destinations.length > 0 && failed.length === delivery.destinations.length) {
-      this.releaseReplay(replay);
+      deferReplaySettlement('release');
       return jsonResponse({ ok: false, delivered: 0, failed }, 502);
     }
     if (failed.length > 0) {
@@ -489,7 +508,7 @@ export class WebhookServer {
       const template = job.payload ? getWebhookTemplate(target.roomKey) : null;
       const text = template && job.payload
         ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-        : pickWebhookText(job, target.destination.language);
+        : pickWebhookText(job, target.destination.language ?? getRoomLanguage(target.roomKey));
       await this.send(target.destination.chatRoomId, text, target.destination.platform);
     } catch (error) {
       log.error(
@@ -892,7 +911,10 @@ export class WebhookServer {
       }
       return await this.handleGenericWebhook(route, req, url, body, source, replay);
     } catch (error) {
-      this.releaseReplay(replay);
+      // When dispatch deferred settlement to in-flight rule runs, the
+      // deferred continuation owns the release — releasing here would free
+      // the key for a retry that launches a second agent turn.
+      if (!replay.settlementDeferred) this.releaseReplay(replay);
       throw error;
     }
   }

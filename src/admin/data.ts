@@ -770,15 +770,19 @@ export async function actionSetRoomWebhookTemplate(roomKey: string, template: st
   // Refuse templates for rooms that do not exist: an orphaned row would sit
   // unread until retention prunes it, and the operator would believe the
   // template is live when no room will ever render it. Accept either the
-  // canonical key or a legacy raw room id, mirroring `setRoomLanguage`.
-  const room = db.select({ id: chatRooms.id })
+  // canonical key or a legacy raw room id, mirroring `setRoomLanguage` — but
+  // store under the room's *canonical* key: dispatch looks templates up by
+  // canonical key only, so a legacy-id key would save successfully yet
+  // never render.
+  const room = db.select({ id: chatRooms.id, roomKey: chatRooms.roomKey })
     .from(chatRooms)
     .where(or(eq(chatRooms.roomKey, key), eq(chatRooms.id, key)))
     .all()[0];
   if (!room) return { ok: false, message: `No room matched ${key}.` };
-  if (!setWebhookTemplate(key, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
-  log.info({ roomKey: key }, '[Admin] Room webhook template set');
-  return { ok: true, message: 'Webhook template saved.', detail: { roomKey: key } };
+  const canonicalKey = room.roomKey?.trim() ? room.roomKey : key;
+  if (!setWebhookTemplate(canonicalKey, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
+  log.info({ roomKey: canonicalKey }, '[Admin] Room webhook template set');
+  return { ok: true, message: 'Webhook template saved.', detail: { roomKey: canonicalKey } };
 }
 
 /**

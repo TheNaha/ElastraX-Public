@@ -55,4 +55,30 @@ describe('LookTool', () => {
     const result = await tool.execute({}, ctx);
     expect(result).toContain('No image');
   });
+
+  test('refuses an oversize image before reading it (stat gate)', async () => {
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    const bigPath = '/tmp/look-oversize-test.bin';
+    writeFileSync(bigPath, Buffer.alloc(8 * 1024 * 1024 + 1, 1));
+    try {
+      const ctx = fakeCtx({ mediaPath: bigPath, mimeType: 'image/png' });
+      const result = await tool.execute({}, ctx);
+      expect(result).toContain('image too large');
+    } finally {
+      unlinkSync(bigPath);
+    }
+  });
+
+  test('refuses a non-image attachment (PDF mime gate)', async () => {
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    const pdfPath = '/tmp/look-pdf-test.pdf';
+    writeFileSync(pdfPath, Buffer.from('%PDF-1.4 fake'));
+    try {
+      const ctx = fakeCtx({ mediaPath: pdfPath, mimeType: 'application/pdf' });
+      const result = await tool.execute({}, ctx);
+      expect(result).toContain('No image');
+    } finally {
+      unlinkSync(pdfPath);
+    }
+  });
 });
