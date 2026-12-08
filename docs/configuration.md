@@ -317,7 +317,7 @@ When `EMBEDDING_API_URL` and `EMBEDDING_MODEL` are both set, memories are embedd
 
 | Variable | Type | Default | Purpose |
 |---|---|---|---|
-| `EMBEDDING_API_URL` | URL | *(unset)* | OpenAI-compatible embeddings base. Accepts `…/v1/embeddings`, `…/v1`, or a bare host. |
+| `EMBEDDING_API_URL` | URL | *(unset)* | OpenAI-compatible embeddings base. Accepts `…/v1/embeddings`, `…/v1`, or a bare host — validated like the other credential-bearing endpoints: https unless loopback/private (or `ALLOW_INSECURE_HTTP_ENDPOINTS=true`), and no embedded credentials. |
 | `EMBEDDING_API_KEY` | string | *(unset)* | Bearer token for the embeddings endpoint. Unset sends no `Authorization` header. |
 | `EMBEDDING_MODEL` | string | *(unset)* | Embedding model name. Required with `EMBEDDING_API_URL`. |
 | `EMBEDDING_TIMEOUT_MS` | integer | `8000` | Per-request timeout; non-positive or malformed falls back to 8,000. |
@@ -335,7 +335,7 @@ After changing the embedding model, re-embed stored rows with `bun run db:embed`
 |---|---|---|---|
 | `TTS_PROVIDER` | string | `openai` | `openai` (any OpenAI-compatible server) or `elevenlabs`. Any other value resolves to `openai`. |
 | `TTS_API_KEY` | string | *(unset)* | API key. With no key the tool is not registered at all. |
-| `TTS_BASE_URL` | URL | `https://api.openai.com` | Provider base URL. ElevenLabs defaults to `https://api.elevenlabs.io`. |
+| `TTS_BASE_URL` | URL | `https://api.openai.com` | Provider base URL. ElevenLabs defaults to `https://api.elevenlabs.io`. Validated like the other credential-bearing endpoints: https unless loopback/private (or `ALLOW_INSECURE_HTTP_ENDPOINTS=true`), and no embedded credentials. |
 | `TTS_MODEL` | string | `tts-1` | Model id. ElevenLabs defaults to `eleven_multilingual_v2`. |
 | `TTS_VOICE` | string | `alloy` | Voice id. Required for ElevenLabs (there is no meaningful default, so an unset voice disables the tool). |
 | `TTS_MAX_CHARS` | integer | `2000` | Input character cap. Range 1–20,000. |

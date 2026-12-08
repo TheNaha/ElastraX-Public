@@ -305,14 +305,36 @@ export class WebhookServer {
     // mid-turn and the event was never delivered. The reservation expires on
     // its own TTL if the process never settles the runs.
     const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target));
-    if (ruleRuns.length > 0 && remaining.length === 0) {
-      // Rules-only delivery: the replay completes when the last run settles
-      // (see the comment above), not here.
-      void Promise.allSettled(ruleRuns).then(
-        () => this.completeReplay(replay),
-        () => this.completeReplay(replay),
-      );
+    if (remaining.length === 0) {
+      if (ruleRuns.length > 0) {
+        // Rules-only delivery: the replay completes when the last run
+        // settles (see the comment above), not here.
+        void Promise.allSettled(ruleRuns).then(
+          () => this.completeReplay(replay),
+          () => this.completeReplay(replay),
+        );
+      } else {
+        // Nothing to deliver and nothing running: complete now rather than
+        // leaving the reservation to expire by TTL.
+        this.completeReplay(replay);
+      }
     }
+    // Mixed delivery (rules + remaining): the replay still waits for the
+    // rule runs to settle — completing it at enqueue time would answer a
+    // sender retry with `duplicate` for destinations whose agent turn may
+    // not have delivered yet. The all-failed release below stays immediate:
+    // nothing was delivered, so a retry must be free to re-attempt (rule
+    // re-runs on such a retry are a pre-existing hazard, unchanged here).
+    const completeReplayDeferred = (): void => {
+      if (ruleRuns.length > 0) {
+        void Promise.allSettled(ruleRuns).then(
+          () => this.completeReplay(replay),
+          () => this.completeReplay(replay),
+        );
+      } else {
+        this.completeReplay(replay);
+      }
+    };
     if (remaining.length === 0) {
       return jsonResponse({ ok: true, status: 'queued', rules: ruleTargets.length }, 202);
     }
@@ -335,7 +357,7 @@ export class WebhookServer {
       if (!result.accepted && !result.duplicate) {
         throw new WebhookRequestError(503, 'Webhook delivery was not accepted');
       }
-      this.completeReplay(replay);
+      completeReplayDeferred();
       return jsonResponse({
         ok: true,
         status: result.duplicate ? 'duplicate' : 'queued',
@@ -391,11 +413,11 @@ export class WebhookServer {
       return jsonResponse({ ok: false, delivered: 0, failed }, 502);
     }
     if (failed.length > 0) {
-      this.completeReplay(replay);
+      completeReplayDeferred();
       return jsonResponse({ ok: false, delivered, failed }, 207);
     }
 
-    this.completeReplay(replay);
+    completeReplayDeferred();
     return jsonResponse({ ok: true, delivered });
   }
 
