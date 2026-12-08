@@ -80,6 +80,23 @@ describe('CalendarTool', () => {
     expect(rows).toHaveLength(0);
   });
 
+  test('add with a past ISO due date is refused (parity with the relative parser)', async () => {
+    const result = await tool.execute({ action: 'add', title: 'Old', due: '2020-01-01' }, createMockCtx());
+    expect(result).toContain('Could not understand');
+    const rows = await db.select().from(calendarItems).where(eq(calendarItems.roomKey, TEST_ROOM_KEY));
+    expect(rows).toHaveLength(0);
+  });
+
+  test('item numbers must be plain digits (1e3 is not item 1000)', async () => {
+    const added = await tool.execute({ action: 'add', title: 'Numbered' }, createMockCtx());
+    const id = /#(\d+)/.exec(added)?.[1];
+    expect(id).toBeDefined();
+    const result = await tool.execute({ action: 'done', n: '1e3' }, createMockCtx());
+    expect(result).toContain('Usage');
+    const rows = await db.select().from(calendarItems).where(eq(calendarItems.roomKey, TEST_ROOM_KEY));
+    expect(rows[0]?.doneAt).toBeNull();
+  });
+
   test('missing item reports not found', async () => {
     const result = await tool.execute({ action: 'done', n: '999999' }, createMockCtx());
     expect(result).toContain('No open item');

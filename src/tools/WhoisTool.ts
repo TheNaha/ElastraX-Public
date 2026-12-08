@@ -92,9 +92,10 @@ export class WhoisTool extends BaseTool<WhoisArgs> {
     if (bindings.length > 0) lines.push(t(lang, 'whois.bindings', { bindings: [...new Set(bindings)].join(', ') }));
 
     // Activity in this room: count + first/last timestamps over all alias ids.
-    // History rows carry both `chat_room_id` (the room row id — canonical key
-    // for current rooms, raw remote id for legacy ones) and `room_key`, so
-    // match either, exactly as ChatSearchTool does.
+    // History rows carry `room_key` (canonical) and `chat_room_id` (the room
+    // row id — canonical key for current rooms, raw remote id for legacy
+    // ones), so match the canonical key against the former and the raw chat
+    // id against the latter, exactly as ChatSearchTool does.
     const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(platform, ctx.chatId);
     const activity = (await db.select({
       count: sql<number>`count(*)`,
@@ -102,7 +103,11 @@ export class WhoisTool extends BaseTool<WhoisArgs> {
       lastAt: sql<number | null>`max(${messages.created_at})`,
     }).from(messages)
       .where(and(
-        or(eq(messages.roomKey, roomKey), eq(messages.chatRoomId, roomKey)),
+        or(
+          eq(messages.roomKey, roomKey),
+          eq(messages.chatRoomId, roomKey),
+          eq(messages.chatRoomId, ctx.chatId),
+        ),
         inArray(messages.senderId, allJids),
       )))[0];
     if (activity && Number(activity.count) > 0) {
