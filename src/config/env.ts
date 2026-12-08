@@ -301,6 +301,11 @@ export function validateEnv(env: Env = process.env): void {
   }
 
   validateUrl(env.TRANSCRIBE_ENDPOINT, 'TRANSCRIBE_ENDPOINT', errors, { allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings });
+  // Embeddings and TTS carry API keys in headers exactly like the AI base URLs
+  // and transcription above, so they get the same https-unless-private policy
+  // instead of the raw read EmbeddingService/tts did previously.
+  validateUrl(env.EMBEDDING_API_URL, 'EMBEDDING_API_URL', errors, { allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings });
+  validateUrl(env.TTS_BASE_URL, 'TTS_BASE_URL', errors, { allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings });
   validateUrl(env.SEARXNG_URL, 'SEARXNG_URL', errors, { allowPlainHttp: true });
   validateUrl(env.SEERR_API_URL, 'SEERR_API_URL', errors, { allowPlainHttp: true });
   validateUrl(env.JELLYFIN_API_URL, 'JELLYFIN_API_URL', errors, { allowPlainHttp: true });
@@ -326,8 +331,8 @@ export function validateEnv(env: Env = process.env): void {
 
   if (allowInsecureHttp) {
     logger.warn(
-      'ALLOW_INSECURE_HTTP_ENDPOINTS is set: plain http:// is accepted for AI provider base URLs and '
-      + 'TRANSCRIBE_ENDPOINT, so those API keys are sent in cleartext. Keep those hosts on a trusted private network.',
+      'ALLOW_INSECURE_HTTP_ENDPOINTS is set: plain http:// is accepted for AI provider base URLs, '
+      + 'TRANSCRIBE_ENDPOINT, EMBEDDING_API_URL and TTS_BASE_URL, so those API keys are sent in cleartext. Keep those hosts on a trusted private network.',
     );
   }
 }

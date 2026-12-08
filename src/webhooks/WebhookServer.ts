@@ -43,6 +43,7 @@ import { getWebhookTemplate } from '../db/webhookTemplates';
 import { matchWebhookRule, runWebhookAgentRule } from './agentRules';
 import type { WebhookRule } from '../db/webhookRules';
 import { getRoomLanguage } from '../db/roomLanguage';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { Scheduler } from '../utils/Scheduler';
 import { clampTextEnd } from '../utils/textUtils';
 import { isLoopbackHost } from '../utils/netAddress';
@@ -87,6 +88,14 @@ type ReplayContext = {
   key: string | null;
   eventId: string | null;
   reservation: 'reserved' | 'duplicate' | 'in_flight' | 'capacity' | null;
+  /**
+   * Set by `dispatch` when settlement (complete/release) has been deferred
+   * until in-flight webhook-rule runs settle. The outer error handler checks
+   * this and leaves the reservation to the deferred continuation, so a
+   * sender retry cannot free the key (and launch a second agent turn) while
+   * the first run is still going.
+   */
+  settlementDeferred?: boolean;
 };
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -297,11 +306,50 @@ export class WebhookServer {
     // far longer than the sender's enqueue timeout, and a retried request would
     // then run the agent a second time.
     const { ruleTargets, remaining } = this.splitRuleDestinations(job);
-    for (const target of ruleTargets) {
-      void this.runRuleOrDeliver(job, target);
-    }
+    // Fire the agent turns without awaiting them (the HTTP response must
+    // never wait on a model turn), but do *not* complete the replay
+    // reservation until every run has settled: completing it up front would
+    // answer a sender retry with `duplicate` even if the process died
+    // mid-turn and the event was never delivered. The reservation expires on
+    // its own TTL if the process never settles the runs.
+    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target));
     if (remaining.length === 0) {
-      this.completeReplay(replay);
+      if (ruleRuns.length > 0) {
+        // Rules-only delivery: the replay completes when the last run
+        // settles (see the comment above), not here.
+        void Promise.allSettled(ruleRuns).then(
+          () => this.completeReplay(replay),
+          () => this.completeReplay(replay),
+        );
+      } else {
+        // Nothing to deliver and nothing running: complete now rather than
+        // leaving the reservation to expire by TTL.
+        this.completeReplay(replay);
+      }
+    }
+    // Mixed delivery (rules + remaining): the replay still waits for the
+    // rule runs to settle — completing it at enqueue time would answer a
+    // sender retry with `duplicate` for destinations whose agent turn may
+    // not have delivered yet. The same deferral applies to *release* on the
+    // failure paths below: releasing while a rule run is in flight would let
+    // the sender's legitimate retry re-reserve the key and launch a second
+    // agent turn for the same event.
+    const deferReplaySettlement = (mode: 'complete' | 'release'): void => {
+      if (ruleRuns.length > 0) {
+        replay.settlementDeferred = true;
+        const settle = (): void => {
+          if (mode === 'complete') this.completeReplay(replay);
+          else this.releaseReplay(replay);
+        };
+        void Promise.allSettled(ruleRuns).then(settle, settle);
+      } else if (mode === 'complete') {
+        this.completeReplay(replay);
+      } else {
+        this.releaseReplay(replay);
+      }
+    };
+    const completeReplayDeferred = (): void => deferReplaySettlement('complete');
+    if (remaining.length === 0) {
       return jsonResponse({ ok: true, status: 'queued', rules: ruleTargets.length }, 202);
     }
     const delivery: WebhookDeliveryJob = remaining.length === job.destinations.length
@@ -318,12 +366,17 @@ export class WebhookServer {
         );
       } catch (error) {
         log.error({ err: error }, 'Webhook enqueue failed');
+        // Defer the release until rule runs settle (the outer handler sees
+        // `settlementDeferred` and skips its own release): freeing the key
+        // now would let the sender's 503-retry launch a second agent turn.
+        deferReplaySettlement('release');
         throw new WebhookRequestError(503, 'Webhook enqueue failed', { cause: error });
       }
       if (!result.accepted && !result.duplicate) {
+        deferReplaySettlement('release');
         throw new WebhookRequestError(503, 'Webhook delivery was not accepted');
       }
-      this.completeReplay(replay);
+      completeReplayDeferred();
       return jsonResponse({
         ok: true,
         status: result.duplicate ? 'duplicate' : 'queued',
@@ -335,11 +388,17 @@ export class WebhookServer {
 
     const results = await Promise.allSettled(
       delivery.destinations.map(destination => {
-        const roomKey = destination.roomKey ?? '';
+        // Mirror the queued path's fallbacks (`AppRuntime.enqueueWebhook`):
+        // derive the canonical key when resolution left it unset, and read
+        // the room language at dispatch when the destination did not carry
+        // one — otherwise templates and language pins silently vanish here.
+        const roomKey = destination.roomKey?.trim()
+          || (destination.platform ? resolveCanonicalRoomKey(destination.platform, destination.chatRoomId) : '');
+        const language = destination.language ?? (roomKey ? getRoomLanguage(roomKey) : null);
         const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
         const text = template && job.payload
           ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-          : pickWebhookText(job, destination.language);
+          : pickWebhookText(job, language);
         return this.send(destination.chatRoomId, text, destination.platform);
       }),
     );
@@ -369,15 +428,15 @@ export class WebhookServer {
     // 5xx. Only a delivery where nothing was sent is retryable, so the key is
     // released and the answer is a 5xx in that one case.
     if (delivery.destinations.length > 0 && failed.length === delivery.destinations.length) {
-      this.releaseReplay(replay);
+      deferReplaySettlement('release');
       return jsonResponse({ ok: false, delivered: 0, failed }, 502);
     }
     if (failed.length > 0) {
-      this.completeReplay(replay);
+      completeReplayDeferred();
       return jsonResponse({ ok: false, delivered, failed }, 207);
     }
 
-    this.completeReplay(replay);
+    completeReplayDeferred();
     return jsonResponse({ ok: true, delivered });
   }
 
@@ -426,10 +485,30 @@ export class WebhookServer {
     });
     if (ran) return;
     try {
+      // The fallback must take the same durability path as every other
+      // webhook delivery when an enqueuer is configured (outbox, retry,
+      // dead-letter visibility) — a bare direct send would vanish on the
+      // first transient failure while sibling destinations are queued. The
+      // enqueuer re-renders template/text for this single destination
+      // exactly as it does for the remaining ones, so hand it the original
+      // job narrowed to this destination.
+      if (this.enqueuer) {
+        const fallbackJob: WebhookDeliveryJob = { ...job, destinations: [target.destination] };
+        const enqueuer = this.enqueuer;
+        const result = await withCancellableTimeout(
+          signal => enqueuer(fallbackJob, signal),
+          this.requireConfig().enqueueTimeoutMs,
+          'webhook:enqueue-fallback',
+        );
+        if (!result.accepted && !result.duplicate) {
+          throw new Error('Webhook fallback enqueue was not accepted');
+        }
+        return;
+      }
       const template = job.payload ? getWebhookTemplate(target.roomKey) : null;
       const text = template && job.payload
         ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-        : pickWebhookText(job, target.destination.language);
+        : pickWebhookText(job, target.destination.language ?? getRoomLanguage(target.roomKey));
       await this.send(target.destination.chatRoomId, text, target.destination.platform);
     } catch (error) {
       log.error(
@@ -832,7 +911,10 @@ export class WebhookServer {
       }
       return await this.handleGenericWebhook(route, req, url, body, source, replay);
     } catch (error) {
-      this.releaseReplay(replay);
+      // When dispatch deferred settlement to in-flight rule runs, the
+      // deferred continuation owns the release — releasing here would free
+      // the key for a retry that launches a second agent turn.
+      if (!replay.settlementDeferred) this.releaseReplay(replay);
       throw error;
     }
   }

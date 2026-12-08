@@ -61,6 +61,21 @@ export class AINoChoiceError extends AIProtocolError {
   }
 }
 
+/**
+ * No configured provider satisfies a caller's hard capability requirement
+ * (e.g. an image-capable provider for `/look`), so the request was never
+ * attempted. Distinct from {@link AllProvidersOpenError}: that means capable
+ * providers exist but every circuit is open; this means none is capable.
+ */
+export class NoCandidateProvidersError extends Error {
+  readonly code = 'no_candidate_providers';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'NoCandidateProvidersError';
+  }
+}
+
 export class AllProvidersOpenError extends Error {
   readonly code = 'all_providers_open';
   readonly providerKeys: string[];

@@ -1,5 +1,5 @@
 import { describe, expect, test, mock, beforeEach, afterEach } from 'bun:test';
-import { db } from '../src/db';
+import { db, sqlite } from '../src/db';
 import { messages, chatRooms } from '../src/db/schema';
 import { eq } from 'drizzle-orm';
 import { WhoisTool } from '../src/tools/WhoisTool';
@@ -97,6 +97,40 @@ describe('WhoisTool', () => {
     const result = await tool.execute({}, createMockCtx({ senderId: '628777@s.whatsapp.net' }));
     expect(result).toContain('Platform: whatsapp');
     expect(result).not.toContain('Messages in this room');
+  });
+
+  test('legacy rows (raw chat_room_id, null room_key) are found and dates render in the right year', async () => {
+    // Pre-canonical-key rows: chat_room_id holds the raw remote id and
+    // room_key is NULL. The old query matched only chat_room_id = roomKey
+    // (missing these) and treated unix-seconds as ms (rendering 1970).
+    // A distinct raw id is required: the 0022 after-insert trigger derives
+    // the canonical key from a legacy room row, and the unique index forbids
+    // a second row for the same derived key.
+    const legacyRoomId = 'legacy-room-9';
+    const when = new Date('2026-06-15T10:00:00Z');
+    sqlite.run(
+      "INSERT INTO chat_rooms (id, platform, language, room_key, created_at) VALUES (?, 'whatsapp', 'en', NULL, ?)",
+      [legacyRoomId, Math.floor(Date.now() / 1000)],
+    );
+    await db.insert(messages).values({
+      chatRoomId: legacyRoomId,
+      platform: 'whatsapp',
+      senderId: '628111@s.whatsapp.net',
+      senderName: 'Alice',
+      role: 'user',
+      content: 'legacy hi',
+      created_at: when,
+    });
+    try {
+      const ctx = createMockCtx({ chatId: legacyRoomId, roomKey: undefined });
+      const result = await tool.execute({}, ctx);
+      expect(result).toContain('Messages in this room: 1');
+      expect(result).toContain('First activity: 2026-06-15');
+      expect(result).not.toContain('1970');
+    } finally {
+      await db.delete(messages).where(eq(messages.chatRoomId, legacyRoomId));
+      await db.delete(chatRooms).where(eq(chatRooms.id, legacyRoomId));
+    }
   });
 
   test('the caller owner phone does not leak onto the target', async () => {

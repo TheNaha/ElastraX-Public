@@ -19,6 +19,7 @@ import {
   webhookRuleInventory,
 } from '../src/admin/data';
 import { WebhookServer } from '../src/webhooks/WebhookServer';
+import { parseWebhookConfig } from '../src/webhooks/config';
 import { setWebhookTemplate } from '../src/db/webhookTemplates';
 import type { WebhookDeliveryJob, WebhookDestination } from '../src/webhooks/types';
 
@@ -236,6 +237,27 @@ describe('dispatch partitioning', () => {
     const { ruleTargets, remaining } = helpers.splitRuleDestinations(job({ event: 'push' }));
     expect(ruleTargets).toHaveLength(0);
     expect(remaining).toHaveLength(1);
+  });
+
+  test('a failed run falls back through the enqueuer when one is configured', async () => {
+    createWebhookRule({ roomKey: ROOM_KEY, source: 'github', instruction: 'Summarize' });
+    Scheduler.registerTaskRunner(async () => { throw new Error('provider down'); });
+    const server = new WebhookServer();
+    // The fallback reads `enqueueTimeoutMs` via requireConfig(); production
+    // sets this in start(), which the test does not run.
+    (server as unknown as { config: unknown }).config = parseWebhookConfig(process.env, Date.now());
+    const enqueued: unknown[] = [];
+    server.registerEnqueuer(async (job) => {
+      enqueued.push(job);
+      return { accepted: true, deliveryId: 'd1', acceptedAt: new Date().toISOString() };
+    });
+    const { ruleTargets } = (server as unknown as PartitionHelpers).splitRuleDestinations(job({ repository: { full_name: 'o/r' } }));
+    expect(ruleTargets).toHaveLength(1);
+    await (server as unknown as PartitionHelpers).runRuleOrDeliver(job({ repository: { full_name: 'o/r' } }), ruleTargets[0]!);
+    expect(enqueued).toHaveLength(1);
+    const fallbackJob = enqueued[0] as WebhookDeliveryJob;
+    expect(fallbackJob.destinations).toHaveLength(1);
+    expect(fallbackJob.destinations[0]?.chatRoomId).toBe(ROOM_ID);
   });
 
   test('a failed run falls back to sending the template text', async () => {

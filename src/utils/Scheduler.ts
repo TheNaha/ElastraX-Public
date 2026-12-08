@@ -64,6 +64,15 @@ const retryAttempts = new Map<number, number>();
 const deferAttempts = new Map<number, number>();
 /** Calendar notification attempts that failed (in-memory, keyed by item id). */
 const calendarAttempts = new Map<number, number>();
+/**
+ * Calendar deferrals (no sender / unroutable key) before the item is left
+ * permanently notified. Sized generously — a provider can be down for hours
+ * at a 30 s tick — but bounded, so a permanently unroutable item settles
+ * instead of occupying the oldest-first batch every tick forever.
+ */
+const CALENDAR_MAX_DEFERRALS = 720; // ~6h at a 30s tick
+/** Calendar deferrals (could not attempt), keyed by item id. */
+const calendarDeferrals = new Map<number, number>();
 
 /** Clear every in-memory counter for a reminder. */
 function clearAttempts(id: number): void {
@@ -267,6 +276,8 @@ export class Scheduler {
   private static timer: ReturnType<typeof setInterval> | null = null;
   private static processing = false;
   private static stopped = false;
+  /** True once a calendar deferral warning has been logged this tick. */
+  private static calendarDeferWarned = false;
   /**
    * The in-flight `processReminders()` run, if any.
    *
@@ -597,6 +608,20 @@ export class Scheduler {
    */
   private static async processCalendarDue(): Promise<void> {
     if (this.stopped) return;
+    this.calendarDeferWarned = false;
+    // Prune counters for items completed/deleted out-of-band: they are never
+    // selected again, so without this the maps grow without bound.
+    if (calendarAttempts.size > 0 || calendarDeferrals.size > 0) {
+      const live = new Set(
+        db.select({ id: calendarItems.id })
+          .from(calendarItems)
+          .where(and(isNull(calendarItems.doneAt), isNull(calendarItems.notifiedAt)))
+          .all()
+          .map(row => row.id),
+      );
+      for (const id of [...calendarAttempts.keys()]) if (!live.has(id)) calendarAttempts.delete(id);
+      for (const id of [...calendarDeferrals.keys()]) if (!live.has(id)) calendarDeferrals.delete(id);
+    }
     const now = new Date();
     const due = db.select()
       .from(calendarItems)
@@ -606,6 +631,9 @@ export class Scheduler {
         isNull(calendarItems.doneAt),
         isNull(calendarItems.notifiedAt),
       ))
+      // Oldest-due first: without an order, a backlog larger than the batch
+      // starves later items arbitrarily on every tick.
+      .orderBy(asc(calendarItems.dueAt), asc(calendarItems.id))
       .limit(CALENDAR_BATCH_SIZE)
       .all();
 
@@ -621,15 +649,45 @@ export class Scheduler {
         .run() as unknown as { changes: number };
       if (claim.changes === 0) continue;
 
-      try {
-        const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
-        const sender = this.senders.get(platform);
-        const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
-        if (!sender || remoteRoomId === null) {
-          throw new Error(!sender
-            ? `No sender registered for platform "${item.platform}"`
-            : `Calendar item ${item.id} has an unroutable room key "${item.roomKey}"`);
+      const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
+      const sender = this.senders.get(platform);
+      const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
+      if (!sender || remoteRoomId === null) {
+        // Config-shaped failures are not send attempts: a provider that has
+        // not registered yet (mid-boot) must not burn the retry budget and
+        // swallow the ping. Clear the claim so the next tick retries — once
+        // the sender registers, delivery proceeds. But the deferral count is
+        // capped: a permanently unroutable item would otherwise occupy its
+        // oldest-first batch slot every tick forever and starve later items,
+        // so after the cap the claim stays set (at-most-once). The warning is
+        // emitted once per tick at most, not once per item.
+        const deferrals = (calendarDeferrals.get(item.id) ?? 0) + 1;
+        calendarDeferrals.set(item.id, deferrals);
+        if (!this.calendarDeferWarned) {
+          this.calendarDeferWarned = true;
+          logger.warn(
+            { id: item.id, platform: item.platform, deferrals },
+            !sender
+              ? 'Calendar notification deferred: no sender registered for platform'
+              : 'Calendar notification deferred: unroutable room key',
+          );
         }
+        if (deferrals < CALENDAR_MAX_DEFERRALS) {
+          db.update(calendarItems)
+            .set({ notifiedAt: null })
+            .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
+            .run();
+        } else {
+          calendarDeferrals.delete(item.id);
+          logger.error(
+            { id: item.id, platform: item.platform, deferrals },
+            'Calendar notification permanently deferred (unroutable); leaving item marked notified',
+          );
+        }
+        continue;
+      }
+      calendarDeferrals.delete(item.id);
+      try {
         const message = t(normalizeLocale(getRoomLanguage(item.roomKey)), 'calendar.due_notice', {
           title: item.title,
         });
@@ -648,6 +706,11 @@ export class Scheduler {
             .set({ notifiedAt: null })
             .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
             .run();
+        } else {
+          // Budget spent: the marker stays set (at-most-once) and the
+          // counter entry is dropped so it cannot leak for items that are
+          // later deleted or done.
+          calendarAttempts.delete(item.id);
         }
       }
     }

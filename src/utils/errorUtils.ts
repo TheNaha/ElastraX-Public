@@ -1,3 +1,5 @@
+import { clampTextEnd } from './textUtils';
+
 /**
  * Replace control characters (and DEL) in `text` with `replacement`.
  * Prevents terminal control-sequence injection and log-injection via strings
@@ -19,7 +21,9 @@ export function stripControlChars(text: string, replacement = ' '): string {
  * non-printable bytes from provider APIs.
  */
 export function sanitizeErrorMessage(text: string, maxLength = 500): string {
-  return stripControlChars(text, ' ').slice(0, maxLength);
+  // `clampTextEnd`, not `.slice`: a plain slice can split a surrogate pair at
+  // the cut and leave a lone surrogate (rendered as U+FFFD) at the end.
+  return clampTextEnd(stripControlChars(text, ' '), maxLength);
 }
 
 /**

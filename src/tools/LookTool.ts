@@ -15,8 +15,10 @@ import { logger } from '../utils/logger';
 import { getModelRouter } from '../utils/ModelRouter';
 import { assistantMessageText, clampTextEnd } from '../utils/textUtils';
 import { getErrorMessage } from '../utils/errorUtils';
+import { stat } from 'node:fs/promises';
 import { abortable } from '../utils/withTimeout';
 import { loadMediaBytes, resolveTargetMedia } from '../utils/mediaResolve';
+import { NoCandidateProvidersError } from '../ai/errors';
 import type { AIChatMessage } from '../ai/client';
 
 const log = logger.child({ module: 'LookTool' });
@@ -68,13 +70,11 @@ export class LookTool extends BaseTool<LookArgs> {
 
     // Resolve the image before touching the router: the no-image and
     // oversized refusals must not depend on provider/model state.
-    const { buffer, mimeType } = await resolveImage(ctx, attachmentId);
+    const { buffer, mimeType, tooLarge } = await resolveImage(ctx, attachmentId);
+    if (tooLarge) return t(lang, 'look.failed', { msg: 'image too large' });
     if (!buffer || buffer.byteLength === 0) return t(lang, 'look.no_image');
-    if (buffer.byteLength > MAX_IMAGE_BYTES) return t(lang, 'look.failed', { msg: 'image too large' });
 
     const router = getModelRouter();
-    const provider = router.getProviders().find(p => p.supportsImage);
-    if (!provider) return t(lang, 'look.not_supported');
 
     const question = clampTextEnd(String(args.question ?? '').trim(), 500) || DEFAULT_PROMPT;
     const messages: AIChatMessage[] = [{
@@ -86,22 +86,50 @@ export class LookTool extends BaseTool<LookArgs> {
     }];
 
     try {
-      const request = router.chatCompletion(messages, undefined, 0, MAX_OUTPUT_TOKENS);
+      // Hard-narrow to image-capable providers: without the filter, router
+      // failover could serve a text-only provider, which strips the image to
+      // placeholder text — the model would then describe that placeholder
+      // instead of failing honestly.
+      const request = router.chatCompletion(messages, undefined, 0, MAX_OUTPUT_TOKENS, undefined, {
+        providerFilter: provider => provider.supportsImage,
+      });
       const response = signal ? await abortable(request, signal) : await request;
       const text = assistantMessageText(response);
       if (!text) return t(lang, 'look.failed', { msg: 'empty response' });
       log.debug({ bytes: buffer.byteLength, mimeType }, 'Look completed');
       return t(lang, 'look.result', { text });
     } catch (error) {
+      if (error instanceof NoCandidateProvidersError) return t(lang, 'look.not_supported');
       log.warn({ err: error }, 'Look failed');
       return t(lang, 'look.failed', { msg: getErrorMessage(error) });
     }
   }
 }
 
-async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise<{ buffer: Buffer | null; mimeType: string }> {
+async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise<{ buffer: Buffer | null; mimeType: string; tooLarge?: boolean }> {
   const media = await resolveTargetMedia(ctx, { attachmentId }).catch(() => null);
-  if (!media?.path) return { buffer: null, mimeType: 'image/jpeg' };
+  if (!media || (!media.path && !media.buffer)) return { buffer: null, mimeType: 'image/jpeg' };
+  // Refuse non-images and oversize files *before* buffering them: reading a
+  // 500 MB attachment into memory just to reject it (or sending a PDF to the
+  // vision model as an image data URI) are both worse than the refusal.
+  const mimeType = (media.mime || '').toLowerCase();
+  if (mimeType && !mimeType.startsWith('image/')) return { buffer: null, mimeType };
+  if (media.buffer) {
+    return media.buffer.byteLength > MAX_IMAGE_BYTES
+      ? { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true }
+      : { buffer: media.buffer, mimeType: media.mime || 'image/jpeg' };
+  }
+  const size = await stat(media.path!)
+    .then(s => s.size)
+    .catch(() => null);
+  if (size !== null && size > MAX_IMAGE_BYTES) {
+    return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
+  }
   const bytes = await loadMediaBytes(media).catch(() => null);
+  // `stat` can fail transiently; the size gate then moves after the read
+  // (the execute() check remains the final guard either way).
+  if (bytes && bytes.byteLength > MAX_IMAGE_BYTES) {
+    return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
+  }
   return { buffer: bytes, mimeType: media.mime || 'image/jpeg' };
 }

@@ -1,7 +1,7 @@
 import { logger } from './logger';
 import { AIClient } from '../ai/client';
 import type { AIChatMessage, AIContentPart } from '../ai/client';
-import { AIHttpError, AIProtocolError, AllProvidersOpenError } from '../ai/errors';
+import { AIHttpError, AIProtocolError, AllProvidersOpenError, NoCandidateProvidersError } from '../ai/errors';
 import type { AIStreamChunk, ChatCompletionEnvelope } from '../ai/types';
 import type { ToolDefinition } from '../tools/BaseTool';
 import type { ChatCompletionMessage, ModelTier } from '../types/ai';
@@ -47,6 +47,19 @@ export interface ProviderCircuitSnapshot {
 export interface ModelRouterOptions {
   now?: () => number;
   random?: () => number;
+}
+
+/**
+ * Per-call routing constraints for the non-streaming completion path.
+ *
+ * `providerFilter` is a hard requirement: only providers it accepts are
+ * attempted (circuit state still applies within that subset). Callers whose
+ * payload only works when a capability survives sanitization — `/look`'s
+ * image part — must use it; without it, failover may land on a provider that
+ * strips the part to placeholder text and reports that as success.
+ */
+export interface ChatCompletionOptions {
+  providerFilter?: (provider: ProviderConfig) => boolean;
 }
 
 interface CircuitEntry {
@@ -305,13 +318,24 @@ export class ModelRouter {
     return !(error instanceof AIHttpError) || error.providerFault;
   }
 
-  private getCandidateProviders(tier?: ModelTier): ResolvedProvider[] {
+  private getCandidateProviders(
+    tier?: ModelTier,
+    providerFilter?: (provider: ProviderConfig) => boolean,
+  ): ResolvedProvider[] {
     const orderedProviders = this.getProvidersByTier(tier);
+    // A hard capability filter narrows the candidate set before circuit
+    // filtering: if nothing satisfies it, the call must fail as "no candidate
+    // can serve this" rather than silently serving on a provider that will
+    // strip the capability-bearing payload to placeholder text.
+    const capable = providerFilter ? orderedProviders.filter(provider => providerFilter(provider)) : orderedProviders;
+    if (capable.length === 0) {
+      throw new NoCandidateProvidersError('No configured AI provider satisfies the required capability.');
+    }
     const now = this.now();
     const available: ResolvedProvider[] = [];
     const skipped: string[] = [];
 
-    for (const provider of orderedProviders) {
+    for (const provider of capable) {
       const circuit = this.getCircuit(provider.key);
       if (circuit.state === 'open' && now < circuit.openUntil) {
         skipped.push(`${provider.name}(open)`);
@@ -325,7 +349,7 @@ export class ModelRouter {
     }
 
     if (available.length === 0) {
-      throw new AllProvidersOpenError(orderedProviders.map(provider => provider.key));
+      throw new AllProvidersOpenError(capable.map(provider => provider.key));
     }
     if (skipped.length > 0) logger.debug({ skipped }, '[ModelRouter] Skipping unavailable provider circuits');
     return available;
@@ -430,11 +454,12 @@ export class ModelRouter {
     temperature: number = 0.7,
     maxTokens?: number,
     tier?: ModelTier,
+    options?: ChatCompletionOptions,
   ): Promise<ChatCompletionEnvelope> {
     let lastError: Error | null = null;
     let attempted = false;
     const verbose = readBooleanEnv(process.env.AI_VERBOSE_LOGS, false);
-    const orderedProviders = this.getCandidateProviders(tier);
+    const orderedProviders = this.getCandidateProviders(tier, options?.providerFilter);
 
     for (const provider of orderedProviders) {
       if (!this.acquireProvider(provider)) {
@@ -518,8 +543,9 @@ export class ModelRouter {
     temperature: number = 0.7,
     maxTokens?: number,
     tier?: ModelTier,
+    options?: ChatCompletionOptions,
   ): Promise<ChatCompletionMessage> {
-    const envelope = await this.chatCompletionEnvelope(messages, tools, temperature, maxTokens, tier);
+    const envelope = await this.chatCompletionEnvelope(messages, tools, temperature, maxTokens, tier, options);
     return envelope.message;
   }
 

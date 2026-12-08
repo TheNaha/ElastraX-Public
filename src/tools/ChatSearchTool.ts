@@ -9,8 +9,13 @@
 import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { sqlite } from '../db';
+import { memoryMatchExpression } from '../db/memorySearch';
+import { clampTextEnd } from '../utils/textUtils';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { t, normalizeLocale } from '../utils/i18n';
+import { logger } from '../utils/logger';
+
+const log = logger.child({ module: 'ChatSearchTool' });
 
 type ChatSearchArgs = ToolArgs & {
   query?: string;
@@ -91,12 +96,10 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
 
     const limit = Math.min(MAX_LIMIT, Math.max(1, Number(args.limit) || DEFAULT_LIMIT));
     const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId);
-    // Every term is quoted so FTS5 operators typed by a user cannot turn into a
-    // syntax error; joining with a space means implicit AND.
-    const match = rawQuery
-      .split(/\s+/)
-      .map(term => `"${term.replace(/"/g, '""')}"`)
-      .join(' ');
+    // Shared with memory search: every term quoted so FTS5 operators typed by
+    // a user cannot turn into a syntax error; space-joined means implicit AND.
+    const match = memoryMatchExpression(rawQuery);
+    if (!match) return t(lang, 'chat_search.empty_query');
 
     // Optional narrowing filters. Every value is bound; only the clause text is
     // assembled, and only from constants, so nothing user-supplied is interpolated.
@@ -120,9 +123,11 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
     }
     params.push(limit);
 
-    const rows = sqlite
-      .query<SearchRow, Array<string | number>>(
-        `SELECT m.id, m.content, m.sender_name, m.created_at
+    let rows: SearchRow[];
+    try {
+      rows = sqlite
+        .query<SearchRow, Array<string | number>>(
+          `SELECT m.id, m.content, m.sender_name, m.created_at
          FROM message_search
          JOIN messages m ON m.id = message_search.rowid
          WHERE message_search MATCH ?
@@ -130,14 +135,20 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
            ${filters.join('\n           ')}
          ORDER BY m.created_at DESC
          LIMIT ?`,
-      )
-      .all(...params);
+        )
+        .all(...params);
+    } catch (error) {
+      // Missing FTS table (migration 0030 not applied yet) reads as "no
+      // results" rather than a thrown tool error.
+      log.warn({ err: error }, 'Chat search query failed; returning no results');
+      return t(lang, 'chat_search.empty', { query: rawQuery });
+    }
 
     if (rows.length === 0) return t(lang, 'chat_search.empty', { query: rawQuery });
 
     const items = rows.map(row => {
       const text = row.content.replace(/\s+/g, ' ').trim();
-      const snippet = text.length > MAX_SNIPPET_CHARS ? `${text.slice(0, MAX_SNIPPET_CHARS - 1)}…` : text;
+      const snippet = text.length > MAX_SNIPPET_CHARS ? `${clampTextEnd(text, MAX_SNIPPET_CHARS - 1)}…` : text;
       const date = new Date(Number(row.created_at) * 1000).toISOString().slice(0, 16).replace('T', ' ');
       return t(lang, 'chat_search.item', { date, sender: row.sender_name || '—', text: snippet });
     });

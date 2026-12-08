@@ -15,6 +15,7 @@ import { eq, and, isNull, asc } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { parseRelativeTime } from './ReminderTool';
 import { clampTextEnd } from '../utils/textUtils';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 
 const MAX_TITLE_LENGTH = 200;
 const MAX_NOTES_LENGTH = 1_000;
@@ -82,7 +83,7 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
 
   async execute(args: CalendarArgs, ctx: MessageContext): Promise<string> {
     const lang = normalizeLocale(ctx.language);
-    const roomKey = ctx.roomKey ?? `room:${ctx.platform}:${ctx.chatId}`;
+    const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId);
     const action = String(args.action ?? 'list');
 
     if (action === 'list') {
@@ -147,6 +148,8 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
 
 function parseItemNumber(value: string | number | undefined): number | null {
   const raw = String(value ?? '').replace(/^#/, '').trim();
+  // Strict digits only: `Number('1e3')` would silently resolve item 1000.
+  if (!/^\d+$/.test(raw)) return null;
   const n = Number(raw);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
@@ -154,6 +157,11 @@ function parseItemNumber(value: string | number | undefined): number | null {
 function parseIsoDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T09:00:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (Number.isNaN(date.getTime())) return null;
+  // The relative parser rejects past times; the ISO fallback must too, or a
+  // `2020-01-01` due date fires its notice on the next Scheduler tick.
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  return date.getTime() < startOfToday.getTime() ? null : date;
 }
 

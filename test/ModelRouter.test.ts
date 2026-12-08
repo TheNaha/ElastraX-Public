@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
-import { AllProvidersOpenError, AIHttpError } from '../src/ai/errors';
+import { AllProvidersOpenError, AIHttpError, NoCandidateProvidersError } from '../src/ai/errors';
 import {
   adaptChatRequest,
   ModelRouter,
@@ -99,6 +99,46 @@ describe('ModelRouter', () => {
       .mockResolvedValue(envelope(''));
     await expect(router.chatCompletion([{ role: 'user', content: 'hi' }])).rejects.toThrow();
     clientSpy.mockRestore();
+  });
+
+  test('providerFilter narrows candidates to capable providers only', async () => {
+    configureTwoProviders();
+    process.env.AI_PRIMARY_SUPPORTS_IMAGE = 'false';
+    const router = new ModelRouter();
+    const providers = providersOf(router);
+    const primarySpy = spyOn(providers[0]!.client, 'chatCompletionEnvelope')
+      .mockResolvedValue(envelope('primary text answer'));
+    const fallbackSpy = spyOn(providers[1]!.client, 'chatCompletionEnvelope')
+      .mockResolvedValue(envelope('fallback image answer'));
+
+    const result = await router.chatCompletion(
+      [{ role: 'user', content: 'hi' }],
+      undefined,
+      0,
+      undefined,
+      undefined,
+      { providerFilter: provider => provider.supportsImage },
+    );
+    expect(result.content).toBe('fallback image answer');
+    expect(primarySpy).not.toHaveBeenCalled();
+    expect(fallbackSpy).toHaveBeenCalledTimes(1);
+    primarySpy.mockRestore();
+    fallbackSpy.mockRestore();
+  });
+
+  test('providerFilter matching nothing rejects with NoCandidateProvidersError', async () => {
+    configureTwoProviders();
+    process.env.AI_PRIMARY_SUPPORTS_IMAGE = 'false';
+    process.env.AI_FALLBACK_SUPPORTS_IMAGE = 'false';
+    const router = new ModelRouter();
+    await expect(router.chatCompletion(
+      [{ role: 'user', content: 'hi' }],
+      undefined,
+      0,
+      undefined,
+      undefined,
+      { providerFilter: provider => provider.supportsImage },
+    )).rejects.toBeInstanceOf(NoCandidateProvidersError);
   });
 
   test('keeps a provider closed below the five-failure threshold', async () => {

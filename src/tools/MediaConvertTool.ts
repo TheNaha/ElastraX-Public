@@ -23,7 +23,7 @@ import { MessageContext } from '../core/MessageContext';
 import { FFmpegConverter } from '../utils/FFmpegConverter';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
-import { getErrorMessage } from '../utils/errorUtils';
+import { safeErrorMessage } from '../utils/errorUtils';
 import { resolveTargetMedia, loadMediaBytes } from '../utils/mediaResolve';
 import { EXT_MIME, extensionFor } from '../utils/mimeTypes';
 import path from 'node:path';
@@ -281,7 +281,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
       return t(lang, 'convert.success');
     } catch (error: unknown) {
       log.error({ err: error, targetFmt, chatId: ctx.chatId }, 'Media conversion failed');
-      return t(lang, 'convert.error', { msg: getErrorMessage(error).slice(0, 200) });
+      return t(lang, 'convert.error', { msg: safeErrorMessage(error, 200) });
     }
   }
 }

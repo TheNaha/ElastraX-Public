@@ -22,6 +22,7 @@ import { listEnabledRules, parseRuleFilter, type WebhookRule } from '../db/webho
 import { Scheduler } from '../utils/Scheduler';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
+import { clampTextEnd } from '../utils/textUtils';
 
 const log = logger.child({ module: 'WebhookRules' });
 const MAX_PAYLOAD_CHARS = 8_000;
@@ -39,7 +40,7 @@ export type WebhookRuleRequest = {
 
 function serializePayload(payload: WebhookBody): string {
   try {
-    return (JSON.stringify(payload) ?? '').slice(0, MAX_PAYLOAD_CHARS);
+    return clampTextEnd(JSON.stringify(payload) ?? '', MAX_PAYLOAD_CHARS);
   } catch {
     return '';
   }

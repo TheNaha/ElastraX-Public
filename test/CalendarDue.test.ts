@@ -91,6 +91,27 @@ describe('Scheduler calendar due notifications', () => {
     }
   });
 
+  test('with no sender registered the item is deferred, not burned, and delivers once one appears', async () => {
+    await seedRoom('en');
+    const id = await seedItem({ title: 'Deferred' });
+    // No sender for whatsapp registered: the claim must be cleared so a
+    // later sweep (once the provider registers) can still deliver.
+    await (Scheduler as unknown as CalendarSweep).processCalendarDue();
+    const afterDefer = (await db.select().from(calendarItems).where(eq(calendarItems.id, id)))[0];
+    expect(afterDefer?.notifiedAt ?? null).toBeNull();
+
+    const sent: string[] = [];
+    Scheduler.registerSender('whatsapp', async (_room, text) => { sent.push(text); });
+    try {
+      await (Scheduler as unknown as CalendarSweep).processCalendarDue();
+      expect(sent).toHaveLength(1);
+      const afterSend = (await db.select().from(calendarItems).where(eq(calendarItems.id, id)))[0];
+      expect(afterSend?.notifiedAt).toBeInstanceOf(Date);
+    } finally {
+      Scheduler.unregisterSender('whatsapp');
+    }
+  });
+
   test('a failed send is retried on the next sweep', async () => {
     await seedRoom('en');
     const id = await seedItem({ title: 'Retry me' });

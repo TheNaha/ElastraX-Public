@@ -110,6 +110,33 @@ describe("Config Validation", () => {
     expect(mockLoggerError).toHaveBeenCalledWith("AI_API_KEY is required for non-loopback single-provider endpoints");
   });
 
+  test("rejects a plain-http public EMBEDDING_API_URL (key would travel in cleartext)", () => {
+    expect(() => validateEnv({
+      ...baseValidEnv,
+      EMBEDDING_API_URL: "http://api.example.com/v1",
+    })).toThrow("Environment validation failed");
+    expect(mockLoggerError).toHaveBeenCalledWith(
+      "EMBEDDING_API_URL must use https unless it points to a loopback or private-network address "
+      + "(set ALLOW_INSECURE_HTTP_ENDPOINTS=true to allow any plain-http host)",
+    );
+  });
+
+  test("rejects a credential-bearing TTS_BASE_URL", () => {
+    expect(() => validateEnv({
+      ...baseValidEnv,
+      TTS_BASE_URL: "https://user:pass@tts.example.com/v1",
+    })).toThrow("Environment validation failed");
+    expect(mockLoggerError).toHaveBeenCalledWith("TTS_BASE_URL must not contain credentials");
+  });
+
+  test("accepts https embedding/TTS endpoints and loopback http", () => {
+    expect(() => validateEnv({
+      ...baseValidEnv,
+      EMBEDDING_API_URL: "https://embed.example.com/v1",
+      TTS_BASE_URL: "http://127.0.0.1:8000/v1",
+    })).not.toThrow();
+  });
+
   test("should throw if AI_API_BASE_URL embeds credentials", () => {
     const invalidEnv = {
       ...baseValidEnv,

@@ -7,7 +7,7 @@
  * reported through an explicit allowlist of key names.
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'fs';
-import { and, desc, eq, gte, isNull, sql, count, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, or, sql, count, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import {
   calendarItems,
@@ -431,9 +431,12 @@ export function inboxInventory(limit = 100): { byState: Record<string, number>; 
   const byState: Record<string, number> = {};
   for (const entry of byStateRows) byState[entry.state] = entry.n;
 
-  // Rows that no longer have a lease but are not finished are stranded: the
-  // recovery scan that would re-select them does not exist, so they need to be
-  // visible rather than silently accumulating.
+  // Rows that no longer have a lease but are not finished are stranded. The
+  // runtime sweeps them hourly (InboxService.recoverStranded): `processing`
+  // rows with an expired lease return to `received`, and `received` rows older
+  // than the cutoff are marked `failed`, not replayed (the payload is a dedupe
+  // record, not the message). They stay listed here so the operator can see
+  // how many the sweep has not yet reached.
   const rows = db.select().from(messageInbox)
     .where(sql`${messageInbox.state} IN ('received', 'processing', 'failed')`)
     .orderBy(desc(messageInbox.createdAt))
@@ -764,9 +767,22 @@ export async function actionSetRoomWebhookTemplate(roomKey: string, template: st
     log.info({ roomKey: key, removed }, '[Admin] Room webhook template cleared');
     return { ok: true, message: removed ? 'Webhook template cleared.' : 'No webhook template was set.', detail: { roomKey: key, removed } };
   }
-  if (!setWebhookTemplate(key, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
-  log.info({ roomKey: key }, '[Admin] Room webhook template set');
-  return { ok: true, message: 'Webhook template saved.', detail: { roomKey: key } };
+  // Refuse templates for rooms that do not exist: an orphaned row would sit
+  // unread until retention prunes it, and the operator would believe the
+  // template is live when no room will ever render it. Accept either the
+  // canonical key or a legacy raw room id, mirroring `setRoomLanguage` — but
+  // store under the room's *canonical* key: dispatch looks templates up by
+  // canonical key only, so a legacy-id key would save successfully yet
+  // never render.
+  const room = db.select({ id: chatRooms.id, roomKey: chatRooms.roomKey })
+    .from(chatRooms)
+    .where(or(eq(chatRooms.roomKey, key), eq(chatRooms.id, key)))
+    .all()[0];
+  if (!room) return { ok: false, message: `No room matched ${key}.` };
+  const canonicalKey = room.roomKey?.trim() ? room.roomKey : key;
+  if (!setWebhookTemplate(canonicalKey, template)) return { ok: false, message: 'Template is empty or exceeds the length limit.' };
+  log.info({ roomKey: canonicalKey }, '[Admin] Room webhook template set');
+  return { ok: true, message: 'Webhook template saved.', detail: { roomKey: canonicalKey } };
 }
 
 /**

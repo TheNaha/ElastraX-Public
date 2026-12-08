@@ -60,7 +60,7 @@ Global (single-provider or no-prefix) equivalents: `AI_TIER`, `AI_SUPPORTS_IMAGE
 | `AI_VERBOSE_LOGS` | boolean | `false` | no | Print raw AI prompts/responses to terminal. |
 | `AI_MAX_TOOL_ITERATIONS` | integer | `8` | no | Max LLM loop iterations per AI turn (each iteration may emit tool calls). Range 1–20. |
 | `AI_MAX_TOOL_CALLS` | integer | `8` | no | Hard cap on tool calls inside one turn. `TurnBudget` clamps any value above **8**; the env var can only lower it. |
-| `AI_MAX_PARALLEL_TOOLS` | integer | `4` | no | Cap on concurrent tool calls **when a caller executes them through `TurnBudget.runToolCalls`**. `TurnBudget` clamps any value above **4**, so the env var can only lower it. The current agent loop executes tool calls sequentially and never calls `runToolCalls`, so today the value has no effect on the LLM path (flagged: audit-2026-12-04, NEW-1). |
+| `AI_MAX_PARALLEL_TOOLS` | integer | `4` | no | Cap on concurrent tool executions in a parallel read-only batch (the agent loop runs batches of `read`-mutability tool calls concurrently; mutating calls always stay sequential). `TurnBudget` clamps any value above its absolute cap, so the env var can only lower it. `TurnBudget.runToolCalls` itself is test-only surface; the cap is enforced by the agent loop's own pool. |
 | `AI_MAX_TOOL_RESULT_BYTES` | integer | `1048576` (1 MB) | no | Largest single tool result, in bytes. Range 1,024–10,485,760. |
 | `AI_MAX_TOOL_RESULT_BYTES_TOTAL` | integer | `4194304` (4 MB) | no | Largest sum of tool results in one turn. Range 1,024–41,943,040. |
 | `AI_OPERATIONAL_CONTEXT_LIMIT` | integer | `1000` | no | Cap used for operational/tool context trimming. Range 1–10,000. |
@@ -317,7 +317,7 @@ When `EMBEDDING_API_URL` and `EMBEDDING_MODEL` are both set, memories are embedd
 
 | Variable | Type | Default | Purpose |
 |---|---|---|---|
-| `EMBEDDING_API_URL` | URL | *(unset)* | OpenAI-compatible embeddings base. Accepts `…/v1/embeddings`, `…/v1`, or a bare host. |
+| `EMBEDDING_API_URL` | URL | *(unset)* | OpenAI-compatible embeddings base. Accepts `…/v1/embeddings`, `…/v1`, or a bare host — validated like the other credential-bearing endpoints: https unless loopback/private (or `ALLOW_INSECURE_HTTP_ENDPOINTS=true`), and no embedded credentials. |
 | `EMBEDDING_API_KEY` | string | *(unset)* | Bearer token for the embeddings endpoint. Unset sends no `Authorization` header. |
 | `EMBEDDING_MODEL` | string | *(unset)* | Embedding model name. Required with `EMBEDDING_API_URL`. |
 | `EMBEDDING_TIMEOUT_MS` | integer | `8000` | Per-request timeout; non-positive or malformed falls back to 8,000. |
@@ -335,7 +335,7 @@ After changing the embedding model, re-embed stored rows with `bun run db:embed`
 |---|---|---|---|
 | `TTS_PROVIDER` | string | `openai` | `openai` (any OpenAI-compatible server) or `elevenlabs`. Any other value resolves to `openai`. |
 | `TTS_API_KEY` | string | *(unset)* | API key. With no key the tool is not registered at all. |
-| `TTS_BASE_URL` | URL | `https://api.openai.com` | Provider base URL. ElevenLabs defaults to `https://api.elevenlabs.io`. |
+| `TTS_BASE_URL` | URL | `https://api.openai.com` | Provider base URL. ElevenLabs defaults to `https://api.elevenlabs.io`. Validated like the other credential-bearing endpoints: https unless loopback/private (or `ALLOW_INSECURE_HTTP_ENDPOINTS=true`), and no embedded credentials. |
 | `TTS_MODEL` | string | `tts-1` | Model id. ElevenLabs defaults to `eleven_multilingual_v2`. |
 | `TTS_VOICE` | string | `alloy` | Voice id. Required for ElevenLabs (there is no meaningful default, so an unset voice disables the tool). |
 | `TTS_MAX_CHARS` | integer | `2000` | Input character cap. Range 1–20,000. |
