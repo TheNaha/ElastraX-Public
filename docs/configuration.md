@@ -210,8 +210,8 @@ Each media route fails closed with HTTP 503 until its own 24+ byte secret is set
 
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
-| `DIGEST_ENABLED` | boolean | `false` | no | Nightly per-room conversation summaries. |
-| `DIGEST_MEDIA_ENABLED` | boolean | `false` | no | Weekly Jellyfin "new media" rollup. |
+| `DIGEST_ENABLED` | boolean | `false` | no | Nightly per-room conversation summaries. Must be exactly `true` or `false` (exact-match reader; other values fail startup). |
+| `DIGEST_MEDIA_ENABLED` | boolean | `false` | no | Weekly Jellyfin "new media" rollup. Must be exactly `true` or `false` (exact-match reader; other values fail startup). |
 | `DIGEST_HOUR_UTC` | integer | `8` | no | Hour of day (UTC) when digest jobs fire. Range 0–23. |
 | `DIGEST_ROOMS` | string | *(empty)* | no | Comma-separated room ids for daily digests. Empty = none. |
 | `DIGEST_LOOKBACK_HOURS` | integer | `24` | no | How far back the nightly summary looks. Range 1–720. |
@@ -322,7 +322,7 @@ When `EMBEDDING_API_URL` and `EMBEDDING_MODEL` are both set, memories are embedd
 | `EMBEDDING_API_URL` | URL | *(unset)* | OpenAI-compatible embeddings base. Accepts `…/v1/embeddings`, `…/v1`, or a bare host — validated like the other credential-bearing endpoints: https unless loopback/private (or `ALLOW_INSECURE_HTTP_ENDPOINTS=true`), and no embedded credentials. |
 | `EMBEDDING_API_KEY` | string | *(unset)* | Bearer token for the embeddings endpoint. Unset sends no `Authorization` header. |
 | `EMBEDDING_MODEL` | string | *(unset)* | Embedding model name. Required with `EMBEDDING_API_URL`. |
-| `EMBEDDING_TIMEOUT_MS` | integer | `8000` | Per-request timeout; non-positive or malformed falls back to 8,000. |
+| `EMBEDDING_TIMEOUT_MS` | integer | `8000` | Per-request timeout. The reader is `parseInt` + `> 0` (accepts trailing junk like `8000ms`), so `validateEnv` only rejects values the reader would ignore (0/negative/non-numeric) at startup; see "Tolerant readers" below. |
 | `EMBEDDING_DIMENSION` | integer | auto-detected | Expected vector size. Omit to detect from the first response; set it when a model's size must be pinned. |
 | `EMBEDDING_CANDIDATES` | integer | `400` | Recent memories scanned for injection and dedupe. Cap 10,000. |
 | `EMBEDDING_DEDUPE_THRESHOLD` | float | `0.93` | Cosine similarity at which a new memory counts as a duplicate. Cap 1. |
@@ -361,6 +361,7 @@ After changing the embedding model, re-embed stored rows with `bun run db:embed`
 
 ## How defaults are enforced
 
-- `validateEnv` (`src/config/env.ts`) throws at startup if any required var is missing or malformed: bad booleans, non-integer bounds, weak `WEBHOOK_SECRET`/`SEERR_WEBHOOK_SECRET`/`JELLYFIN_WEBHOOK_SECRET` values (< 24 bytes), non-RFC3339 compatibility deadlines, unsafe hosts (plain-http URLs outside the loopback/self-hosted exceptions above), and credentials in URLs. `METRICS_AUTH_TOKEN` is deliberately exempt from that hard check (see below).
-- `readIntegerEnv` / `readFloatEnv` / `readBooleanEnv` (`src/config/runtime.ts`) fall back to the documented default with a warning when a value is malformed (except in test, where no warning is logged).
+- `validateEnv` (`src/config/env.ts`) throws at startup if any required var is missing or malformed: bad booleans, non-integer bounds, weak `WEBHOOK_SECRET`/`SEERR_WEBHOOK_SECRET`/`JELLYFIN_WEBHOOK_SECRET` values (< 24 bytes), non-RFC3339 compatibility deadlines, unsafe hosts (plain-http URLs outside the loopback/self-hosted exceptions above), and credentials in URLs. `METRICS_AUTH_TOKEN` is deliberately exempt from that hard check (see below). Since pass 23 the validator also hard-fails on malformed or out-of-range values for the integer/boolean knob family the runtime readers consume with a warn-and-fallback policy (`AI_MAX_TOOL_CALLS`, `AI_MAX_PARALLEL_TOOLS`, `MESSAGE_QUEUE_*`, `STREAMING_EDIT_INTERVAL_*`, `DIGEST_*`, `SCHEDULED_TASKS_*`, `KB_OCR_*`, `TTS_*`, `ROOM_DAILY_TOKEN_BUDGET`, `RETENTION_*`, `ELASTRAX_DB_BUSY_TIMEOUT_MS`, and friends) — ranges mirror each reader exactly, aggregated into one startup error. A typo in any of these now refuses to boot instead of silently deploying with the default.
+- `readIntegerEnv` / `readFloatEnv` / `readBooleanEnv` (`src/config/runtime.ts`) remain the runtime backstop: they fall back to the documented default with a warn-once warning when a value is malformed (except in test, where no warning is logged). For validator-covered keys that path is now unreachable at startup — a bad value fails `validateEnv` first. The fallback still governs keys the validator deliberately mirrors tolerantly (below) and any reader `validateEnv` does not cover.
+- **Tolerant readers** (excluded from the strict validator batch because their readers accept wider syntax by design; only a value the reader would *ignore* fails startup): `MEDIA_STORAGE_MAX_FILES` (`Number` + safe-integer — accepts `1e3`), `MEDIA_STORAGE_MAX_MB` (fractional MB), `FEEDBACK_MAX_PER_DAY` (fractions floor; `0` floors to 1), `EMBEDDING_TIMEOUT_MS` (`parseInt` + `> 0` — accepts trailing junk like `8000ms`; only 0/negative/non-numeric fails), and `ADMIN_COOKIE_INSECURE` (accepts `1|true|yes|on`, not validated at all). `DIGEST_ENABLED`/`DIGEST_MEDIA_ENABLED` are the opposite case: their reader is an exact `=== 'true'` comparison, so the validator requires exactly `true`/`false` — `TRUE`, ` true `, or `1` fail startup rather than reading as disabled.
 - `readSecret` / `readOptionalSharedSecret` (`src/webhooks/config.ts`) enforce the 24-byte minimum and reject whitespace-padded secrets; a too-short `METRICS_AUTH_TOKEN` disables `/metrics` and `/admin` rather than aborting boot.

@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `bf2df12` (merge of `maintenance/pass-22`; pass 22 P1/P2 batches + verifier/reviewer fixes on top of the 2026-12-06 feature bundle — migrations 0028–0032, seven new tools, parallel read-only tool batches, per-room token budgets, webhook templates/rules, memory keyword search, room-config editor, circuit reset; `sticker` mutability override and `parseRoomConfigValue` sharing landed in pass 22. Re-recorded 2026-12-09 during the docs audit: §1–§4 spot-verified against the tree (chat_search/usage/look/calendar/whois/pair tool rows, `processCalendarDue`, token-budget warning bands, webhook-rule split at dispatch); §§5–8 not re-verified this pass)
-**Date:** 2026-12-09 (re-recorded; map originally 2026-12-06)
+**Recorded Commit:** `a5594fd` (merge of `maintenance/pass-23`; `validateEnv` startup validation for the warn-and-fallback knob family (CB-1), `PDF_RASTER_MAX_PAGES` restored as a lowering-only knob, calendar deferrals stay retryable past 720 with keyset paging past unroutable items (C1), webhook-rule fallback completes replay only after an accepted enqueue (C2), `/look` magic-byte sniffing for missing/generic mimes (C4), 8-term cap on keyword-recall MATCH (C5), `/calendar list` 100-item truncation suffix (C3). Re-recorded 2026-12-10 during the docs audit: pass-23 deltas verified in code; §§1–4 not fully re-verified this pass)
+**Date:** 2026-12-10 (re-recorded; map originally 2026-12-06)
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step) · **Release:** `8.0.1` / tag `v8.0.1` (`package.json`, `src/config/version.ts`)
 
 > How to use this map: §3 is the translation table — vague user words ("the sidebar", "that button", "it feels slow") → screen/command → code chain. §4 traces the flows, §7 maps symptoms to suspects. Verify in code before trusting any of it.
