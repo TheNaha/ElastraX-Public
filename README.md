@@ -111,7 +111,7 @@ Exact routes, limits, replay behavior, and the optional durable-outbox `202` con
 
 - `GET /health` and `GET /live` return minimal process liveness (`{"status":"ok","version":"8.0.1","releaseTag":"v8.0.1"}`). Both return the same payload; neither runs readiness checks.
 - `GET /ready` runs registered readiness checks (database, message queue, providers) and returns `200 {"status":"ready","version":"8.0.1","releaseTag":"v8.0.1"}` when all pass, or `503 {"status":"not_ready",…}` otherwise.
-- `GET /metrics` is hidden unless `METRICS_AUTH_TOKEN` is configured and protected with a Bearer token.
+- `GET /metrics` is hidden unless `METRICS_AUTH_TOKEN` is configured; send it as `Authorization: Bearer <token>` or `X-Metrics-Token`.
 - `/admin` is a read-mostly operator dashboard on the same port. It needs `METRICS_AUTH_TOKEN` (24+ bytes) and answers `404` on every path without it. A reverse proxy must forward `/admin` as well as `/webhook` — see [docs/deployment.md](docs/deployment.md).
 - Native startup binds loopback by default. Never publish the webhook port directly to the Internet.
 - Unknown paths return `404`; wrong methods and non-JSON webhook posts fail explicitly.

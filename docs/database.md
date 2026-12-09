@@ -63,9 +63,26 @@ pass, so a file is removed by the registry's own expiry rather than by the
 message-retention knobs. Deletes are idempotent; a file that is already gone is
 ignored.
 
+## Feature-bundle tables (migrations 0028–0032)
+
+Five migrations from the 2026-12-06 feature bundle (plus pass 21/22 hardening)
+add six tables and one column. All are in `REQUIRED_TABLES`
+(`src/db/migrations.ts`); the two FTS5 tables are created by migration SQL
+only and have no Drizzle handle in `schema.ts`.
+
+| Migration | Table(s) | Purpose |
+|---|---|---|
+| `0028_feature_bundle_tables` | `calendar_items` | Per-room calendar/to-do entries (`due_at` null = undated, `done_at` null = open). Rows are addressed by stable id; see [Tools §Calendar](./tools.md). |
+| `0028_feature_bundle_tables` | `webhook_templates` | One optional `{{field}}` message template per room key, rendered at webhook dispatch instead of the adapter text. Orphan rows (room gone) are swept by retention. |
+| `0029_calendar_notifications_and_tokens` | `calendar_items.notified_at` | At-most-once marker the scheduler sets (CAS) when it posts a due-date notification. |
+| `0029_calendar_notifications_and_tokens` | `token_usage` | Per-room LLM token usage (prompt/completion/total + model), attributed via `usageContext` (`src/db/tokenUsage.ts`). Backs `/usage`, the soft daily budget, and the dashboard Analytics tab. |
+| `0030_message_search` | `message_search` (FTS5) | Keyword index over `messages.content`, kept in sync by triggers. Backs the `chat_search` tool; room-scoped through `room_key` with legacy `chat_room_id` fallback. |
+| `0031_webhook_rules` | `webhook_rules` | Per-room webhook → agent rules: a matching inbound webhook runs a read-only agent turn instead of posting template text (see [API §Webhook agent rules](./api.md#webhook-agent-rules)). |
+| `0032_memory_search` | `memory_search` (FTS5) | Keyword index over `memories.content`, trigger-synced. Backs `/memory search` and per-turn recall augmentation; room-knowledge rows (`category='document'`) are excluded by the query, not the index. |
+
 ## Retention
 
-`src/db/retention.ts` deletes terminal and stale inbox/outbox rows, sent one-off reminders, flow sessions, and old messages according to the `RETENTION_*` knobs. Independently of those knobs, it clears `messages.raw_message`, `media_path`, and `mime_type` for rows older than 7 days. It defaults to dry-run. `scripts/runRetention.ts` exposes `--apply`. Retention runs on startup and every 24 h via AppRuntime (only when a durable messaging store is present), and overlaps with the hourly outbox prune; deletes are idempotent. The exported `applyRetentionPolicy` validates its own day counts and throws a `TypeError` for a non-finite or negative value, because the CLI and tests call it directly while only the env path was validated: `NaN` would bind as NULL and delete nothing while logging success, and a negative value would put the cutoff in the future and delete everything.
+`src/db/retention.ts` deletes terminal and stale inbox/outbox rows, sent one-off reminders, flow sessions, old messages, completed calendar items, and old token-usage rows according to the `RETENTION_*` knobs, and sweeps orphaned `webhook_templates` (template rows whose room no longer exists) with no day knob. Independently of those knobs, it clears `messages.raw_message`, `media_path`, and `mime_type` for rows older than 7 days. It defaults to dry-run. `scripts/runRetention.ts` exposes `--apply`. Retention runs on startup and every 24 h via AppRuntime (only when a durable messaging store is present), and overlaps with the hourly outbox prune; deletes are idempotent. The exported `applyRetentionPolicy` validates its own day counts and throws a `TypeError` for a non-finite or negative value, because the CLI and tests call it directly while only the env path was validated: `NaN` would bind as NULL and delete nothing while logging success, and a negative value would put the cutoff in the future and delete everything.
 
 Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 100000000000 THEN ts ELSE ts * 1000 END`), because rows written before the unit clean-up are still stored in seconds. A cutoff wrapped in that expression cannot be range-seeked, so each predicate also carries the plain `column < ?` comparison the normalised form implies in both units (seconds are always below a millisecond cutoff), and the cutoff is bound twice. Together with migration `0026_retention_indexes` (`messages(created_at)`, `reminders(created_at)`, both in `REQUIRED_INDEXES`) this turns a full scan into an index range seek for `messages`, `raw_message`, `reminders` and `flow_sessions`. `message_inbox`/`message_outbox` still evaluate their cutoff as a filter rather than a range seek, because `COALESCE(completed_at|sent_at, updated_at)` spans two columns; changing that would change which timestamp decides expiry.
 
@@ -77,7 +94,11 @@ Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 10000000
 | `RETENTION_TERMINAL_DELIVERY_DAYS` | `90` | Terminal **and stale** inbox/outbox row retention. |
 | `RETENTION_SENT_REMINDER_DAYS` | `90` | Sent reminder retention. |
 | `RETENTION_FLOW_SESSION_DAYS` | `30` | Flow session retention. |
+| `RETENTION_CALENDAR_DAYS` | `365` | Completed calendar-item retention (range 7–3,650). |
+| `RETENTION_TOKEN_USAGE_DAYS` | `365` | Per-room token-usage retention (range 7–3,650). |
 | `RETENTION_BATCH_SIZE` | `500` | Deletion batch size. |
+
+`webhook_templates` orphan rows are deleted by the same pass with no age knob: a template whose room key matches no `chat_rooms` row is removed regardless of age.
 
 ## Backups and restore
 
