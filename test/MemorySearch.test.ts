@@ -38,6 +38,17 @@ describe('memory FTS index', () => {
     expect(memoryMatchExpression('   ')).toBe('');
   });
 
+  test('maxTerms keeps the last N terms (recall cap, pass-23 C5)', () => {
+    // The per-turn recall passes the whole user message; the cap bounds
+    // the AND-scan and keeps the most recent (most topical) terms.
+    const expr = memoryMatchExpression('one two three four five six seven eight nine ten', 8);
+    expect(expr).toBe('"three" "four" "five" "six" "seven" "eight" "nine" "ten"');
+    // Uncapped (explicit /memory search) stays exact.
+    expect(memoryMatchExpression('one two three')).toBe('"one" "two" "three"');
+    // Under the cap: unchanged.
+    expect(memoryMatchExpression('one two', 8)).toBe('"one" "two"');
+  });
+
   test('the rowid join works for TEXT primary keys', () => {
     const hits = searchMemories(OWNER, null, 'coffee', 10);
     expect(hits.map(hit => hit.id)).toEqual(['m1']);

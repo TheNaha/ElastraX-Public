@@ -112,6 +112,34 @@ describe('Scheduler calendar due notifications', () => {
     }
   });
 
+  test('an item deferred past the cap stays retryable instead of being marked notified forever', async () => {
+    // Regression (pass-23 C1): after CALENDAR_MAX_DEFERRALS (720) deferrals
+    // the claim used to stay set permanently — a provider outage longer
+    // than ~6h silently swallowed the ping. The item must remain
+    // retryable (notifiedAt cleared) and deliver once a sender appears.
+    await seedRoom('en');
+    const id = await seedItem({ title: 'Long outage ping' });
+    // Drive deferrals past the cap with no sender registered. Each sweep
+    // defers once; 725 sweeps is cheap (one row) and exercises the reset.
+    for (let i = 0; i < 725; i++) {
+      await (Scheduler as unknown as CalendarSweep).processCalendarDue();
+    }
+    const afterCap = (await db.select().from(calendarItems).where(eq(calendarItems.id, id)))[0];
+    expect(afterCap?.notifiedAt ?? null).toBeNull();
+
+    const sent: string[] = [];
+    Scheduler.registerSender('whatsapp', async (_room, text) => { sent.push(text); });
+    try {
+      await (Scheduler as unknown as CalendarSweep).processCalendarDue();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('Long outage ping');
+      const afterSend = (await db.select().from(calendarItems).where(eq(calendarItems.id, id)))[0];
+      expect(afterSend?.notifiedAt).toBeInstanceOf(Date);
+    } finally {
+      Scheduler.unregisterSender('whatsapp');
+    }
+  });
+
   test('a failed send is retried on the next sweep', async () => {
     await seedRoom('en');
     const id = await seedItem({ title: 'Retry me' });

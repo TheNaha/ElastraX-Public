@@ -312,7 +312,12 @@ export class WebhookServer {
     // answer a sender retry with `duplicate` even if the process died
     // mid-turn and the event was never delivered. The reservation expires on
     // its own TTL if the process never settles the runs.
-    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target));
+    // The fallback completes the replay before it enqueues (see
+    // `runRuleOrDeliver`): once the durable outbox row exists, the event
+    // is delivered-or-dead-lettered visibly, and a sender retry must be
+    // answered `duplicate` from that point — never re-run the agent turn.
+    const completeReplayNow = (): void => this.completeReplay(replay);
+    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target, completeReplayNow));
     if (remaining.length === 0) {
       if (ruleRuns.length > 0) {
         // Rules-only delivery: the replay completes when the last run
@@ -473,6 +478,18 @@ export class WebhookServer {
   private async runRuleOrDeliver(
     job: WebhookDeliveryJob,
     target: { destination: WebhookDestination; platform: string; roomKey: string; rule: WebhookRule },
+    /**
+     * Completes the event's replay reservation. Called by the fallback
+     * *before* the outbox enqueue: once the durable row exists the event
+     * is accounted for (delivered, retried, or dead-lettered), so a sender
+     * retry must get `duplicate` rather than re-running the agent turn.
+     * Completing after the enqueue would leave a window where the retry
+     * reserves fresh, launches a second turn, and only then hits the
+     * outbox's idempotency guard. Idempotent (`complete` no-ops when the
+     * key is no longer pending), so the dispatch-level settle-all
+     * completion that also fires is harmless.
+     */
+    completeReplay?: () => void,
   ): Promise<void> {
     const ran = await runWebhookAgentRule({
       roomKey: target.roomKey,
@@ -493,6 +510,11 @@ export class WebhookServer {
       // exactly as it does for the remaining ones, so hand it the original
       // job narrowed to this destination.
       if (this.enqueuer) {
+        // Settle the replay before the outbox row exists (see the
+        // parameter doc): the row's idempotency key is the event's only
+        // remaining guard, and it must be the one answering retries from
+        // here on — never a second agent turn.
+        completeReplay?.();
         const fallbackJob: WebhookDeliveryJob = { ...job, destinations: [target.destination] };
         const enqueuer = this.enqueuer;
         const result = await withCancellableTimeout(

@@ -43,6 +43,12 @@ const MAX_BATCH_SIZE = 50;
 const CALENDAR_BATCH_SIZE = 50;
 /** Failed calendar sends before the item is left permanently notified. */
 const CALENDAR_MAX_ATTEMPTS = 5;
+/**
+ * Deferral-warning repeats are throttled to this many ticks (30 s each →
+ * one line per ~30 min per permanently unroutable item) once the item has
+ * passed {@link CALENDAR_MAX_DEFERRALS} and is being kept retryable.
+ */
+const CALENDAR_DEFER_WARN_EVERY_TICKS = 60;
 /** A reminder that cannot be routed is retired after this many failed attempts. */
 const MAX_DELIVERY_ATTEMPTS = 5;
 /**
@@ -62,6 +68,8 @@ const MAX_DEFER_ATTEMPTS = 24;
 const retryAttempts = new Map<number, number>();
 /** Deferral attempts (could not even attempt delivery), keyed by reminder id. */
 const deferAttempts = new Map<number, number>();
+/** Once the reminder maps grow past this, `processReminders` sweeps them. */
+const REMINDER_ATTEMPT_SWEEP_THRESHOLD = 1_000;
 /** Calendar notification attempts that failed (in-memory, keyed by item id). */
 const calendarAttempts = new Map<number, number>();
 /**
@@ -407,10 +415,34 @@ export class Scheduler {
       .finally(() => { this.inflight = null; });
   }
 
+  /**
+   * Drop retry/defer counters for reminders that no longer exist (deleted
+   * out-of-band, restored backup, …). Terminal paths already clear their
+   * own entries (`retireClaim`, success, `forgetReminder`), so what
+   * remains is genuinely orphaned; sweeping only past a threshold keeps
+   * the steady state off the hot path. Mirrors the calendar-map prune
+   * in {@link processCalendarDue}.
+   */
+  private static sweepOrphanedAttemptCounters(): void {
+    if (retryAttempts.size < REMINDER_ATTEMPT_SWEEP_THRESHOLD && deferAttempts.size < REMINDER_ATTEMPT_SWEEP_THRESHOLD) return;
+    const live = new Set(
+      db.select({ id: reminders.id })
+        .from(reminders)
+        .where(eq(reminders.isSent, false))
+        .all()
+        .map(row => row.id),
+    );
+    let dropped = 0;
+    for (const id of [...retryAttempts.keys()]) if (!live.has(id)) { retryAttempts.delete(id); dropped++; }
+    for (const id of [...deferAttempts.keys()]) if (!live.has(id)) { deferAttempts.delete(id); dropped++; }
+    if (dropped > 0) logger.info({ dropped }, 'Pruned orphaned reminder attempt counters');
+  }
+
   private static async processReminders(): Promise<void> {
     if (this.processing || this.stopped) return;
     this.processing = true;
     try {
+      this.sweepOrphanedAttemptCounters();
       const now = new Date();
       const staleClaimCutoff = new Date(now.getTime() - this.staleClaimMs());
       const due = collectRows(
@@ -672,16 +704,24 @@ export class Scheduler {
               : 'Calendar notification deferred: unroutable room key',
           );
         }
-        if (deferrals < CALENDAR_MAX_DEFERRALS) {
-          db.update(calendarItems)
-            .set({ notifiedAt: null })
-            .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
-            .run();
-        } else {
-          calendarDeferrals.delete(item.id);
+        db.update(calendarItems)
+          .set({ notifiedAt: null })
+          .where(and(eq(calendarItems.id, item.id), isNull(calendarItems.doneAt)))
+          .run();
+        // Past the deferral cap the item stays retryable instead of being
+        // marked notified forever: a provider outage longer than the cap
+        // (~6 h) must not silently swallow a room's calendar ping — the
+        // room gets no trace that anything was due. At the cap (and every
+        // `CALENDAR_DEFER_WARN_EVERY_TICKS` deferrals thereafter) an error
+        // is logged and the counter resets to the cap, so the arithmetic
+        // stays bounded (~twice an hour for a permanently unroutable item
+        // instead of one line per tick).
+        if (deferrals >= CALENDAR_MAX_DEFERRALS
+          && (deferrals - CALENDAR_MAX_DEFERRALS) % CALENDAR_DEFER_WARN_EVERY_TICKS === 0) {
+          calendarDeferrals.set(item.id, CALENDAR_MAX_DEFERRALS);
           logger.error(
             { id: item.id, platform: item.platform, deferrals },
-            'Calendar notification permanently deferred (unroutable); leaving item marked notified',
+            'Calendar notification still unroutable (no sender / bad room key); keeping it retryable',
           );
         }
         continue;
@@ -770,6 +810,22 @@ export class Scheduler {
     if (attempt >= MAX_DEFER_ATTEMPTS && !reminder.recurrence) {
       this.retireClaim(id);
       logger.error({ id, reason, attempt }, 'Reminder undeliverable after repeated attempts; retired');
+      return;
+    }
+    // A recurring reminder on an unregistered platform must not pin an
+    // ever-growing counter and log a fresh line every backoff cycle for
+    // the life of the process. Past the cap, keep retrying at the capped
+    // backoff; at the cap (and every `MAX_DEFER_ATTEMPTS` further
+    // deferrals) log an error and reset the counter to the cap, so the
+    // arithmetic stays bounded and the log rate collapses. The reset
+    // must key off the *next* count reaching a multiple of the cap —
+    // resetting every tick past the cap would make the multiples
+    // unreachable and silence the error entirely.
+    if (attempt >= MAX_DEFER_ATTEMPTS && attempt % MAX_DEFER_ATTEMPTS === 0) {
+      deferAttempts.set(id, MAX_DEFER_ATTEMPTS);
+      const backoffMs = exponentialBackoff(MAX_DEFER_ATTEMPTS, { baseMs: 30_000, maxExponent: 7 });
+      this.releaseClaim(id, new Date(Date.now() + backoffMs), { preserveSchedule: Boolean(reminder.recurrence) });
+      logger.error({ id, reason, attempt, retryInMs: backoffMs }, 'Reminder still undeliverable (recurring); keeping it retryable');
       return;
     }
     deferAttempts.set(id, attempt);

@@ -1,5 +1,6 @@
 import { logger } from './logger';
 import { safeErrorMessage, sanitizeErrorMessage } from './errorUtils';
+import { clampTextEnd } from './textUtils';
 import { readResponseBytesBounded, ResponseBodyTooLargeError } from './httpBody';
 
 export interface HttpRequestOptions {
@@ -274,8 +275,9 @@ function sanitizeResponseText(text: string): string {
   // Preserve the original trim-before-truncate order: control characters are
   // replaced first, then surrounding whitespace is removed, then the result is
   // capped. Passing text.length keeps sanitizeErrorMessage from truncating
-  // before the trim can see the full string.
-  return sanitizeErrorMessage(text, text.length).trim().slice(0, 200);
+  // before the trim can see the full string. `clampTextEnd` (not `.slice`)
+  // so the cap cannot split a surrogate pair at the cut.
+  return clampTextEnd(sanitizeErrorMessage(text, text.length).trim(), 200);
 }
 
 function normalizePositiveInteger(value: number, fallback: number): number {

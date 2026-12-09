@@ -69,6 +69,23 @@ describe('LookTool', () => {
     }
   });
 
+  test('refuses when the carrier recorded no mime (pass-23 C4)', async () => {
+    // `mediaResolve` returns `''` when the provider recorded no mime;
+    // that is not evidence of an image, so the tool must refuse with
+    // the no-image message instead of sending `data:;base64,…` bytes
+    // to the vision provider.
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    const path = '/tmp/look-nomime-test.bin';
+    writeFileSync(path, Buffer.from('%PDF-1.4 fake'));
+    try {
+      const ctx = fakeCtx({ mediaPath: path, mimeType: undefined, messageType: 'documentMessage' });
+      const result = await tool.execute({}, ctx);
+      expect(result).toContain('No image');
+    } finally {
+      unlinkSync(path);
+    }
+  });
+
   test('refuses a non-image attachment (PDF mime gate)', async () => {
     const { writeFileSync, unlinkSync } = await import('node:fs');
     const pdfPath = '/tmp/look-pdf-test.pdf';

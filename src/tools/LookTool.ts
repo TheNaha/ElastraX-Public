@@ -113,7 +113,12 @@ async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise
   // 500 MB attachment into memory just to reject it (or sending a PDF to the
   // vision model as an image data URI) are both worse than the refusal.
   const mimeType = (media.mime || '').toLowerCase();
-  if (mimeType && !mimeType.startsWith('image/')) return { buffer: null, mimeType };
+  // An empty carrier mime is not evidence of an image: `mediaResolve`
+  // returns `''` whenever the provider recorded none, and wrapping
+  // arbitrary bytes as `data:;base64,…` hand the vision provider a
+  // payload it rejects with a generic error instead of the honest
+  // no-image refusal. Refuse anything that is not positively an image.
+  if (!mimeType.startsWith('image/')) return { buffer: null, mimeType };
   if (media.buffer) {
     return media.buffer.byteLength > MAX_IMAGE_BYTES
       ? { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true }
