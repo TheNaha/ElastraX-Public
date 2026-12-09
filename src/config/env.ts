@@ -259,6 +259,67 @@ export function validateEnv(env: Env = process.env): void {
 
   validateInteger(env.TOOL_MUTATION_COST_LIMIT, 'TOOL_MUTATION_COST_LIMIT', errors, { min: 1, max: 1000 });
 
+  // The next block mirrors, key for key, the ranges enforced by the
+  // `readIntegerEnv` call sites (warn-once + fallback) and the manual
+  // parsers in the feature modules. Validating here turns a silently
+  // ignored typo into one aggregated startup error, exactly as the
+  // webhook block above does for `parseWebhookConfig`. Ranges must be
+  // kept in step with the readers: `src/config/runtime.ts`
+  // (`getAIRequestConfig`, `getStreamingConfig`, `getQueueConfig`,
+  // `getTurnBudgetConfig`), `src/utils/DigestService.ts`,
+  // `src/utils/scheduledTasks.ts`, `src/utils/ocr.ts`, `src/utils/tts.ts`,
+  // `src/db/tokenUsage.ts`, `src/db/maintenance.ts`,
+  // `src/db/index.ts` (`integerSetting`), and the manual parses in
+  // `src/utils/EmbeddingService.ts`, `src/utils/mediaShared.ts` and
+  // `src/utils/feedback.ts`. Keys whose readers accept non-integer
+  // values by design (`MEDIA_STORAGE_MAX_MB` fractional MB,
+  // `EMBEDDING_DEDUPE_THRESHOLD` float, `FEEDBACK_MAX_PER_DAY`
+  // fractional flooring) deliberately stay out: their tolerance is the
+  // documented behaviour, not a silent fallback.
+  validateInteger(env.AI_MAX_RESPONSE_BYTES, 'AI_MAX_RESPONSE_BYTES', errors, { min: 1, max: 1_000_000_000 });
+  validateInteger(env.AI_MAX_TOOL_CALLS, 'AI_MAX_TOOL_CALLS', errors, { min: 1, max: 32 });
+  validateInteger(env.AI_MAX_PARALLEL_TOOLS, 'AI_MAX_PARALLEL_TOOLS', errors, { min: 1, max: 16 });
+  validateInteger(env.AI_MAX_TOOL_RESULT_BYTES, 'AI_MAX_TOOL_RESULT_BYTES', errors, { min: 1_024, max: 10 * 1024 * 1024 });
+  validateInteger(env.AI_MAX_TOOL_RESULT_BYTES_TOTAL, 'AI_MAX_TOOL_RESULT_BYTES_TOTAL', errors, { min: 1_024, max: 40 * 1024 * 1024 });
+  validateInteger(env.AI_OPERATIONAL_CONTEXT_LIMIT, 'AI_OPERATIONAL_CONTEXT_LIMIT', errors, { min: 1, max: 10_000 });
+  validateInteger(env.MESSAGE_QUEUE_PER_ROOM_LIMIT, 'MESSAGE_QUEUE_PER_ROOM_LIMIT', errors, { min: 1, max: 1_000 });
+  validateInteger(env.MESSAGE_QUEUE_GLOBAL_LIMIT, 'MESSAGE_QUEUE_GLOBAL_LIMIT', errors, { min: 1, max: 10_000 });
+  validateInteger(env.MESSAGE_QUEUE_MAX_AGE_MS, 'MESSAGE_QUEUE_MAX_AGE_MS', errors, { min: 10_000, max: 3_600_000 });
+  validateInteger(env.MESSAGE_QUEUE_SHUTDOWN_GRACE_MS, 'MESSAGE_QUEUE_SHUTDOWN_GRACE_MS', errors, { min: 1_000, max: 120_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_WA, 'STREAMING_EDIT_INTERVAL_WA', errors, { min: 100, max: 30_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_DC, 'STREAMING_EDIT_INTERVAL_DC', errors, { min: 100, max: 30_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_TG, 'STREAMING_EDIT_INTERVAL_TG', errors, { min: 100, max: 30_000 });
+  validateInteger(env.DIGEST_HOUR_UTC, 'DIGEST_HOUR_UTC', errors, { min: 0, max: 23 });
+  validateInteger(env.DIGEST_LOOKBACK_HOURS, 'DIGEST_LOOKBACK_HOURS', errors, { min: 1, max: 720 });
+  validateInteger(env.DIGEST_MAX_MESSAGES, 'DIGEST_MAX_MESSAGES', errors, { min: 1, max: 1_000 });
+  validateInteger(env.EMBEDDING_TIMEOUT_MS, 'EMBEDDING_TIMEOUT_MS', errors, { min: 1, max: 600_000 });
+  validateInteger(env.SCHEDULED_TASKS_TIMEOUT_MS, 'SCHEDULED_TASKS_TIMEOUT_MS', errors, { min: 5_000, max: 900_000 });
+  validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_DAY', errors, { min: 0, max: 10_000 });
+  validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY', errors, { min: 0, max: 1_000 });
+  validateInteger(env.KB_OCR_TIER, 'KB_OCR_TIER', errors, { min: 0, max: 2 });
+  validateInteger(env.KB_OCR_MAX_BYTES, 'KB_OCR_MAX_BYTES', errors, { min: 4_096, max: 10 * 1024 * 1024 });
+  validateInteger(env.KB_OCR_MAX_OUTPUT_TOKENS, 'KB_OCR_MAX_OUTPUT_TOKENS', errors, { min: 128, max: 16_000 });
+  validateInteger(env.TTS_MAX_CHARS, 'TTS_MAX_CHARS', errors, { min: 1, max: 20_000 });
+  validateInteger(env.TTS_TIMEOUT_MS, 'TTS_TIMEOUT_MS', errors, { min: 1_000, max: 300_000 });
+  validateInteger(env.ROOM_DAILY_TOKEN_BUDGET, 'ROOM_DAILY_TOKEN_BUDGET', errors, { min: 0, max: Number.MAX_SAFE_INTEGER });
+  validateInteger(env.MEDIA_STORAGE_MAX_FILES, 'MEDIA_STORAGE_MAX_FILES', errors, { min: 1, max: 1_000_000 });
+  validateInteger(env.ELASTRAX_DB_BUSY_TIMEOUT_MS, 'ELASTRAX_DB_BUSY_TIMEOUT_MS', errors, { min: 0, max: 120_000 });
+  // Retention keys throw in `src/db/maintenance.ts`, but only when the
+  // (background, catch-swallowed) retention pass runs — so a typo there
+  // used to delete nothing, forever, with one log line. Validate here
+  // with the retention reader's own ranges.
+  validateInteger(env.RETENTION_MESSAGES_DAYS, 'RETENTION_MESSAGES_DAYS', errors, { min: 30, max: 3_650 });
+  validateInteger(env.RETENTION_MESSAGE_GRACE_DAYS, 'RETENTION_MESSAGE_GRACE_DAYS', errors, { min: 0, max: 365 });
+  validateInteger(env.RETENTION_SENT_REMINDER_DAYS, 'RETENTION_SENT_REMINDER_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_TERMINAL_DELIVERY_DAYS, 'RETENTION_TERMINAL_DELIVERY_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_FLOW_SESSION_DAYS, 'RETENTION_FLOW_SESSION_DAYS', errors, { min: 1, max: 365 });
+  validateInteger(env.RETENTION_CALENDAR_DAYS, 'RETENTION_CALENDAR_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_TOKEN_USAGE_DAYS, 'RETENTION_TOKEN_USAGE_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_BATCH_SIZE, 'RETENTION_BATCH_SIZE', errors, { min: 1, max: 10_000 });
+  // Feedback's reader floors fractional values (`Math.max(1, …)`), so
+  // only a non-numeric/negative value is a silent fallback to 2 000.
+  validateInteger(env.FEEDBACK_MAX_PER_DAY, 'FEEDBACK_MAX_PER_DAY', errors, { min: 1, max: 1_000_000 });
+
   const syncMode = env.ELASTRAX_DB_SYNCHRONOUS?.trim().toUpperCase();
   if (syncMode && syncMode !== 'OFF' && syncMode !== 'NORMAL' && syncMode !== 'FULL') {
     errors.push('ELASTRAX_DB_SYNCHRONOUS must be OFF, NORMAL, or FULL');
@@ -275,6 +336,14 @@ export function validateEnv(env: Env = process.env): void {
     'LONG_TERM_MEMORY',
     'AI_STREAMING',
     'AI_VERBOSE_LOGS',
+    // Readers accept only the exact value `true` (DigestService) or
+    // true/false with a fallback (retention dry-run), so validating the
+    // true/false syntax cannot reject a config that currently works —
+    // it only names a value that was being silently read as false.
+    'DIGEST_ENABLED',
+    'DIGEST_MEDIA_ENABLED',
+    'RETENTION_DRY_RUN',
+    'ADMIN_COOKIE_INSECURE',
   ]) {
     validateBoolean(env[key], key, errors);
   }

@@ -33,6 +33,8 @@ const MAX_PDF_BYTES = 100 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_IMAGES_TOTAL_BYTES = 128 * 1024 * 1024;
 const MAX_MERGE_TOTAL_BYTES = 200 * 1024 * 1024;
+/** Rasterise-mode page ceiling for `compress` (see the rasterise path). */
+const PDF_RASTER_MAX_PAGES = 200;
 
 export function validatePdfPageRange(total: number, startValue: unknown, endValue: unknown): { start: number; end: number } | null {
   if (!Number.isInteger(total) || total < 1) return null;
@@ -422,7 +424,11 @@ export class PDFTool extends BaseTool<PDFArgs> {
       const parser = new PDFParse({ data: Buffer.from(pdfBytes) });
       let doc: PDFDocument | undefined;
       try {
-        const maxPages = Math.min(Number(process.env.PDF_RASTER_MAX_PAGES) || 200, 200);
+        // Hard cap, not an env knob: the previous `PDF_RASTER_MAX_PAGES`
+      // read clamped every value to 200 anyway, so the variable could
+      // never do anything a constant doesn't. Rasterising is a
+      // memory/CPU multiplier per page; 200 stays the ceiling.
+      const maxPages = PDF_RASTER_MAX_PAGES;
         const info = await parser.getInfo();
         const total = info.total ?? 0;
         if (total > maxPages) {

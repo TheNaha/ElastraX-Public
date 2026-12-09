@@ -1215,14 +1215,15 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // otherwise fall out of the recent window. Owner-scoped exactly like the
         // retrieval above, and DM-only — a group injects room knowledge instead,
         // so one participant's private notes can never reach the room.
-        try {
+        // `searchMemories` already degrades to [] on failure (missing FTS
+        // table), so no second guard is needed here. The term cap keeps a
+        // long message from becoming an unbounded AND-scan on every turn.
+        {
           const seen = new Set(mems.map(memory => memory.id));
-          const recalled = searchMemories(ownerId, null, userContent, MAX_INJECTED_MEMORIES)
+          const recalled = searchMemories(ownerId, null, userContent, MAX_INJECTED_MEMORIES, 8)
             .filter(hit => !seen.has(hit.id) && hit.content.length <= 2_000)
             .slice(0, MAX_RECALLED_MEMORIES);
           for (const hit of recalled) mems.push({ id: hit.id, content: hit.content });
-        } catch (error) {
-          log.warn({ err: error, chatId }, '[Memory] Recall failed');
         }
         if (mems.length > 0) {
           const bounded = mems
@@ -1794,9 +1795,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
 
         if (aiMsgObj.tool_calls && aiMsgObj.tool_calls.length > 0 && !forceTextOnly) {
           log.info({ chatId, toolCount: aiMsgObj.tool_calls.length, iteration }, 'LLM requested tool calls');
-          // Tool calls are executed sequentially: side-effecting tools share a
-          // per-user mutation lock, so parallel execution would only reorder them
-          // without gaining throughput.
+          // Tool calls execute through `executeRequestedToolCalls`: a batch
+          // containing any mutating call runs sequentially (side-effecting
+          // tools share a per-user mutation lock, so parallel execution
+          // would only reorder them); an all-read batch runs in a bounded
+          // worker pool (`AI_MAX_PARALLEL_TOOLS`, hard-capped by
+          // `TurnBudget`) with narration and results kept in request order.
           const execution = await executeRequestedToolCalls(aiMsgObj.tool_calls, {
             ctx,
             chatId,
