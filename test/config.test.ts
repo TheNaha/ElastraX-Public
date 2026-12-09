@@ -470,7 +470,6 @@ describe("Config Validation", () => {
     ["TTS_MAX_CHARS", "20000", "20001"],
     ["TTS_TIMEOUT_MS", "60000", "999"],
     ["ROOM_DAILY_TOKEN_BUDGET", "0", "-5"],
-    ["MEDIA_STORAGE_MAX_FILES", "1000000", "1000001"],
     ["ELASTRAX_DB_BUSY_TIMEOUT_MS", "120000", "120001"],
     ["RETENTION_MESSAGES_DAYS", "30", "29"],
     ["RETENTION_MESSAGE_GRACE_DAYS", "0", "-1"],
@@ -480,8 +479,22 @@ describe("Config Validation", () => {
     ["RETENTION_CALENDAR_DAYS", "365", "6"],
     ["RETENTION_TOKEN_USAGE_DAYS", "365", "3651"],
     ["RETENTION_BATCH_SIZE", "500", "0"],
-    ["FEEDBACK_MAX_PER_DAY", "2000", "0"],
   ];
+
+  test("reader-tolerant integer knobs accept what their readers accept", () => {
+    // Pass-23 review: MEDIA_STORAGE_MAX_FILES (Number + >0, accepts
+    // 1e3), FEEDBACK_MAX_PER_DAY (floors fractions, 0→1) and
+    // EMBEDDING_TIMEOUT_MS (parseInt + >0, unbounded) must boot with
+    // values that take effect today; only reader-ignored values fail.
+    expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "1e3" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "5000000" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "0" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, FEEDBACK_MAX_PER_DAY: "0" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, FEEDBACK_MAX_PER_DAY: "12.9" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, FEEDBACK_MAX_PER_DAY: "abc" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, EMBEDDING_TIMEOUT_MS: "9999999" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, AI_MAX_RESPONSE_BYTES: "5000000000" })).not.toThrow();
+  });
 
   test("rejects out-of-range values for warn-and-fallback integer knobs", () => {
     for (const [key, , bad] of rangedIntegerKeys) {
@@ -497,12 +510,32 @@ describe("Config Validation", () => {
     }
   });
 
-  test("rejects non-boolean values for DIGEST_*/RETENTION_DRY_RUN/ADMIN_COOKIE_INSECURE", () => {
-    for (const key of ["DIGEST_ENABLED", "DIGEST_MEDIA_ENABLED", "RETENTION_DRY_RUN", "ADMIN_COOKIE_INSECURE"]) {
-      expect(() => validateEnv({ ...baseValidEnv, [key]: "yes" })).toThrow("Environment validation failed");
-      expect(mockLoggerError).toHaveBeenCalledWith(`${key} must be either "true" or "false"`);
+  test("RETENTION_DRY_RUN uses true/false validation; DIGEST_* use the reader's exact syntax", () => {
+    for (const bad of ["yes", "1", "on"]) {
+      expect(() => validateEnv({ ...baseValidEnv, RETENTION_DRY_RUN: bad })).toThrow("Environment validation failed");
+    }
+    expect(() => validateEnv({ ...baseValidEnv, RETENTION_DRY_RUN: "true" })).not.toThrow();
+    expect(() => validateEnv({ ...baseValidEnv, RETENTION_DRY_RUN: "false" })).not.toThrow();
+
+    // DigestService reads exact `=== 'true'` (no trim/case-fold): a
+    // value `validateBoolean` would accept ("TRUE", " true ") must
+    // fail here, or it boots silently disabled — the failure CB-1
+    // exists to remove.
+    for (const key of ["DIGEST_ENABLED", "DIGEST_MEDIA_ENABLED"]) {
+      for (const bad of ["TRUE", " true ", "yes", "1"]) {
+        expect(() => validateEnv({ ...baseValidEnv, [key]: bad })).toThrow("Environment validation failed");
+        expect(mockLoggerError).toHaveBeenCalledWith(`${key} must be exactly "true" or "false"`);
+      }
       expect(() => validateEnv({ ...baseValidEnv, [key]: "true" })).not.toThrow();
       expect(() => validateEnv({ ...baseValidEnv, [key]: "false" })).not.toThrow();
+    }
+  });
+
+  test("ADMIN_COOKIE_INSECURE accepts the reader's wider boolean set", () => {
+    // admin/auth.ts:43 reads `^(1|true|yes|on)$` — stricter startup
+    // validation would reject configs that work today.
+    for (const good of ["1", "true", "yes", "on", "TRUE"]) {
+      expect(() => validateEnv({ ...baseValidEnv, ADMIN_COOKIE_INSECURE: good })).not.toThrow();
     }
   });
 

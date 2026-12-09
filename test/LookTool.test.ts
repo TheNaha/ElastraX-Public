@@ -86,6 +86,32 @@ describe('LookTool', () => {
     }
   });
 
+  test('accepts a real image whose carrier mime is generic/missing (Telegram shape)', async () => {
+    // Pass-23 review regression: Telegram photos carry no mime
+    // (mediaOf returns none; the stored mime ends up
+    // application/octet-stream). Refusing on the carrier mime broke
+    // every Telegram photo — the bytes (magic signature) decide.
+    const { writeFileSync, unlinkSync } = await import('node:fs');
+    const path = '/tmp/look-telegram-test.jpg';
+    writeFileSync(path, PNG_1X1);
+    try {
+      const ctx = fakeCtx({
+        platform: 'telegram',
+        mediaPath: path,
+        mimeType: 'application/octet-stream',
+        messageType: 'photo',
+      });
+      // No vision provider is configured in the harness, so the
+      // observable outcomes are: NOT the no-image refusal (bytes were
+      // accepted as an image and reached the provider gate) — the
+      // not-supported / failed refusal is fine, "No image" is not.
+      const result = await tool.execute({}, ctx);
+      expect(result).not.toContain('No image');
+    } finally {
+      unlinkSync(path);
+    }
+  });
+
   test('refuses a non-image attachment (PDF mime gate)', async () => {
     const { writeFileSync, unlinkSync } = await import('node:fs');
     const pdfPath = '/tmp/look-pdf-test.pdf';

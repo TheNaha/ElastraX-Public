@@ -24,7 +24,12 @@ export function memoryMatchExpression(query: string, maxTerms?: number): string 
   let terms = query
     .split(/\s+/)
     .filter(term => term.length > 0);
-  if (maxTerms !== undefined && terms.length > maxTerms) terms = terms.slice(-maxTerms);
+  // `maxTerms <= 0` would mean "no terms" — `slice(-0)` is `slice(0)`
+  // (all terms), the opposite of the intent, so guard it explicitly.
+  if (maxTerms !== undefined) {
+    if (maxTerms <= 0) return '';
+    if (terms.length > maxTerms) terms = terms.slice(-maxTerms);
+  }
   return terms
     .map(term => `"${term.replace(/"/g, '""')}"`)
     .join(' ');

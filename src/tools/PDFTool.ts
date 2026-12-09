@@ -424,11 +424,15 @@ export class PDFTool extends BaseTool<PDFArgs> {
       const parser = new PDFParse({ data: Buffer.from(pdfBytes) });
       let doc: PDFDocument | undefined;
       try {
-        // Hard cap, not an env knob: the previous `PDF_RASTER_MAX_PAGES`
-      // read clamped every value to 200 anyway, so the variable could
-      // never do anything a constant doesn't. Rasterising is a
-      // memory/CPU multiplier per page; 200 stays the ceiling.
-      const maxPages = PDF_RASTER_MAX_PAGES;
+        // `PDF_RASTER_MAX_PAGES` lowers the 200-page ceiling (never
+        // raises it): rasterising is a memory/CPU multiplier per page,
+        // so an operator may tighten but not loosen. Invalid/absent
+        // values fall back to the ceiling, matching the previous
+        // `Math.min(Number(...) || 200, 200)` behaviour exactly.
+        const maxPages = Math.min(
+          Math.floor(Number(process.env.PDF_RASTER_MAX_PAGES)) || PDF_RASTER_MAX_PAGES,
+          PDF_RASTER_MAX_PAGES,
+        );
         const info = await parser.getInfo();
         const total = info.total ?? 0;
         if (total > maxPages) {

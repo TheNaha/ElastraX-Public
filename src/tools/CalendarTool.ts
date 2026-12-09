@@ -100,7 +100,12 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
       const items = visible.map(row => row.dueAt
         ? t(lang, 'calendar.item', { n: String(row.id), title: row.title, due: row.dueAt.toISOString().slice(0, 10) })
         : t(lang, 'calendar.item_undated', { n: String(row.id), title: row.title })).join('\n');
-      const suffix = truncated ? `\n${t(lang, 'calendar.more', { shown: String(LIST_LIMIT) })}` : '';
+      // Guidance differs by scope: under `scope=all` done items stay
+      // listed after the cut, so "mark some done" would not reveal the
+      // rest — say so plainly instead.
+      const suffix = truncated
+        ? `\n${t(lang, includeDone ? 'calendar.more_all' : 'calendar.more', { shown: String(LIST_LIMIT) })}`
+        : '';
       return `${t(lang, 'calendar.list', { items })}${suffix}`;
     }
 

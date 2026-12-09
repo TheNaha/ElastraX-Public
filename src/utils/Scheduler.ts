@@ -1,6 +1,6 @@
 import { db } from '../db';
 import { calendarItems, reminders } from '../db/schema';
-import { asc, eq, lte, and, or, isNull, isNotNull } from 'drizzle-orm';
+import { asc, eq, gt, lte, and, or, isNull, isNotNull, sql } from 'drizzle-orm';
 import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t, normalizeLocale } from './i18n';
@@ -73,10 +73,13 @@ const REMINDER_ATTEMPT_SWEEP_THRESHOLD = 1_000;
 /** Calendar notification attempts that failed (in-memory, keyed by item id). */
 const calendarAttempts = new Map<number, number>();
 /**
- * Calendar deferrals (no sender / unroutable key) before the item is left
- * permanently notified. Sized generously — a provider can be down for hours
- * at a 30 s tick — but bounded, so a permanently unroutable item settles
- * instead of occupying the oldest-first batch every tick forever.
+ * Calendar deferrals (no sender / unroutable key) before the item's
+ * deferral warnings switch to the throttled error cadence. Sized
+ * generously — a provider can be down for hours at a 30 s tick. Past the
+ * cap the claim is still cleared (the item stays retryable — a >6 h
+ * outage must not swallow the ping), but the counter resets and the
+ * warning repeats only every `CALENDAR_DEFER_WARN_EVERY_TICKS` ticks, and
+ * selection pages past dead items so they cannot starve newer ones.
  */
 const CALENDAR_MAX_DEFERRALS = 720; // ~6h at a 30s tick
 /** Calendar deferrals (could not attempt), keyed by item id. */
@@ -655,22 +658,58 @@ export class Scheduler {
       for (const id of [...calendarDeferrals.keys()]) if (!live.has(id)) calendarDeferrals.delete(id);
     }
     const now = new Date();
-    const due = db.select()
-      .from(calendarItems)
-      .where(and(
-        isNotNull(calendarItems.dueAt),
-        lte(calendarItems.dueAt, now),
-        isNull(calendarItems.doneAt),
-        isNull(calendarItems.notifiedAt),
-      ))
-      // Oldest-due first: without an order, a backlog larger than the batch
-      // starves later items arbitrarily on every tick.
-      .orderBy(asc(calendarItems.dueAt), asc(calendarItems.id))
-      .limit(CALENDAR_BATCH_SIZE)
-      .all();
+    // Oldest-due first: without an order, a backlog larger than the batch
+    // starves later items arbitrarily on every tick. Permanently
+    // unroutable items (no sender, bad key) stay retryable past the
+    // deferral cap (see the deferral branch below), so selecting only the
+    // oldest 50 would let ≥50 dead items occupy every batch forever and
+    // starve all newer due items indefinitely. Selection therefore
+    // keyset-pages oldest-first (dueAt, id) and counts only *routable*
+    // items toward the batch: dead rows encountered along the way are
+    // deferred in place (claim cleared by the branch below) and skipped,
+    // so a live item behind any number of dead ones is reached in the
+    // same tick. The page scan is bounded by the backlog size, and the
+    // attempted batch by CALENDAR_BATCH_SIZE.
+    type DueRow = typeof calendarItems.$inferSelect & { _platform: string; _routable: boolean };
+    const due: DueRow[] = [];
+    let routableCount = 0;
+    let pageAfter: { dueAt: Date; id: number } | null = null;
+    while (routableCount < CALENDAR_BATCH_SIZE) {
+      const page: Array<typeof calendarItems.$inferSelect> = db.select()
+        .from(calendarItems)
+        .where(and(
+          isNotNull(calendarItems.dueAt),
+          lte(calendarItems.dueAt, now),
+          isNull(calendarItems.doneAt),
+          isNull(calendarItems.notifiedAt),
+          pageAfter ? or(
+            gt(calendarItems.dueAt, pageAfter.dueAt),
+            and(eq(calendarItems.dueAt, pageAfter.dueAt), gt(calendarItems.id, pageAfter.id)),
+          ) : sql`1 = 1`,
+        ))
+        .orderBy(asc(calendarItems.dueAt), asc(calendarItems.id))
+        .limit(CALENDAR_BATCH_SIZE)
+        .all();
+      if (page.length === 0) break;
+      for (const row of page) {
+        const platform = normalizeRoomPlatform(row.platform) ?? row.platform;
+        const routable = this.senders.has(platform) && remoteRoomIdFromRoomKey(platform, row.roomKey) !== null;
+        due.push({ ...row, _platform: platform, _routable: routable });
+        if (routable) {
+          routableCount += 1;
+          if (routableCount >= CALENDAR_BATCH_SIZE) break;
+        }
+      }
+      const last = page[page.length - 1];
+      if (!last?.dueAt) break;
+      pageAfter = { dueAt: last.dueAt, id: last.id };
+      if (page.length < CALENDAR_BATCH_SIZE) break;
+    }
 
+    let attempted = 0;
     for (const item of due) {
       if (this.stopped) break;
+      if (attempted >= CALENDAR_BATCH_SIZE) break;
       const claim = db.update(calendarItems)
         .set({ notifiedAt: new Date() })
         .where(and(
@@ -681,18 +720,23 @@ export class Scheduler {
         .run() as unknown as { changes: number };
       if (claim.changes === 0) continue;
 
-      const platform = normalizeRoomPlatform(item.platform) ?? item.platform;
+      // Only routable items count toward the attempted batch: a dead
+      // row's deferral is bookkeeping (claim + counter), not a send, and
+      // counting it would re-starve the live items selection just paged
+      // past it to reach.
+      if (item._routable) attempted += 1;
+      const platform = item._platform;
       const sender = this.senders.get(platform);
       const remoteRoomId = remoteRoomIdFromRoomKey(platform, item.roomKey);
       if (!sender || remoteRoomId === null) {
         // Config-shaped failures are not send attempts: a provider that has
         // not registered yet (mid-boot) must not burn the retry budget and
         // swallow the ping. Clear the claim so the next tick retries — once
-        // the sender registers, delivery proceeds. But the deferral count is
-        // capped: a permanently unroutable item would otherwise occupy its
-        // oldest-first batch slot every tick forever and starve later items,
-        // so after the cap the claim stays set (at-most-once). The warning is
-        // emitted once per tick at most, not once per item.
+        // the sender registers, delivery proceeds. Permanently unroutable
+        // items stay retryable past the deferral cap (a >6 h outage must
+        // not swallow the ping; selection pages past them, see the scan
+        // above), with warnings throttled below. The per-tick warning is
+        // emitted once at most, not once per item.
         const deferrals = (calendarDeferrals.get(item.id) ?? 0) + 1;
         calendarDeferrals.set(item.id, deferrals);
         if (!this.calendarDeferWarned) {

@@ -366,4 +366,31 @@ describe('Scheduler', () => {
     const reminder = await getReminder(id);
     expect(reminder?.isSent).toBe(true);
   });
+
+  test('recurring deferral counter resets at the cap instead of growing (pass-23 CB-3)', async () => {
+    // The module-level deferAttempts map is not exported; observe the
+    // reset indirectly: after 100 deferrals the internal counter must
+    // still be bounded (at the cap), which is observable through the
+    // release time staying at the capped backoff rather than growing
+    // without limit. Drive far past the cap and assert the claim time
+    // remains within the capped window.
+    const internals = Scheduler as unknown as {
+      deferOrRetire(reminder: { id: number; recurrence: string | null }, reason: string): void;
+    };
+    const id = await insertReminder({
+      message: 'daily reset',
+      remindAt: new Date(Date.now() - 60_000),
+      isSent: false,
+      claimedAt: null,
+      recurrence: 'daily',
+    });
+
+    const t0 = Date.now();
+    for (let i = 0; i < 100; i++) internals.deferOrRetire({ id, recurrence: 'daily' }, 'no sender');
+    const reminder = await getReminder(id);
+    expect(reminder?.isSent).toBe(false);
+    // Capped backoff at exponent 7: 30s * 2^7 = 3840s from t0.
+    expect(reminder!.claimedAt?.getTime()).toBeLessThanOrEqual(t0 + 3_840_000 + 5_000);
+    expect(reminder!.claimedAt?.getTime()).toBeGreaterThan(t0);
+  });
 });

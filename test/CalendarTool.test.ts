@@ -97,6 +97,31 @@ describe('CalendarTool', () => {
     expect(rows[0]?.doneAt).toBeNull();
   });
 
+  test('list past 100 items shows a truncation notice with scope-aware guidance', async () => {
+    // Pass-23 C3: silent truncation stranded items 101+ (unreachable,
+    // since done/remove key on the listed number). The notice must
+    // appear, with "mark some done" guidance only in the open scope.
+    const now = new Date();
+    const batch = Array.from({ length: 101 }, (_, i) => ({
+      roomKey: TEST_ROOM_KEY,
+      platform: 'whatsapp',
+      title: `Item ${i + 1}`,
+      dueAt: null,
+      createdBy: 'user-1',
+      created_at: now,
+      updatedAt: now,
+    }));
+    await db.insert(calendarItems).values(batch);
+
+    const open = await tool.execute({ action: 'list' }, createMockCtx());
+    expect(open).toContain('showing first 100');
+    expect(open).toContain('Mark some done');
+
+    const all = await tool.execute({ action: 'list', scope: 'all' }, createMockCtx());
+    expect(all).toContain('showing first 100');
+    expect(all).not.toContain('Mark some done');
+  });
+
   test('missing item reports not found', async () => {
     const result = await tool.execute({ action: 'done', n: '999999' }, createMockCtx());
     expect(result).toContain('No open item');
