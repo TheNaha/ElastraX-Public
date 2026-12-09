@@ -38,6 +38,7 @@
 |---|---|---|
 | `reply` | `(text, options?) => Promise<void>` | Send text back to the same chat. `options.mentions` for WhatsApp @mentions; `options.signal` for cancellation. |
 | `sendTyping` | `() => Promise<void>` | Show typing/composing presence. |
+| `stopTyping` (optional) | `() => Promise<void>` | Clear the typing indicator when a turn ends. WhatsApp sends an explicit `paused` presence update (`src/providers/whatsapp.ts`); Telegram and Discord have no clear API, so the method is absent there and the indicator expires on its own (~5 s / ~10 s). Callers use `ctx.stopTyping?.()`. |
 | `sendMessage` | `(text, options?) => Promise<unknown>` | Send text and return a key/handle for `editMessage` (streaming responses). |
 | `sendToChat` | `(chatId, text, options?) => Promise<unknown>` | Send to a different chat (optional). |
 | `editMessage` | `(key, text) => Promise<void>` | Edit a previously sent message by key (streaming updates). |

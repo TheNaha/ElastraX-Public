@@ -129,7 +129,9 @@ function describeProviderState(provider: BotProvider): string {
   const status = provider.status ?? 'unknown';
   const message = provider.lastError?.message?.trim();
   if (!message) return status;
-  return `${status}: ${redactSecrets(message).slice(0, 200)}`;
+  // `clampTextEnd`, not `.slice`: provider errors are free-form text and
+  // a plain cut can split a surrogate pair at the boundary.
+  return `${status}: ${clampTextEnd(redactSecrets(message), 200)}`;
 }
 
 const SECRET_PATTERNS: readonly RegExp[] = [

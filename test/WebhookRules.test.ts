@@ -200,6 +200,7 @@ describe('dispatch partitioning', () => {
     runRuleOrDeliver(
       job: WebhookDeliveryJob,
       target: { destination: WebhookDestination; platform: string; roomKey: string; rule: { id: number } },
+      completeReplay?: () => void,
     ): Promise<void>;
   };
   const helpers = new WebhookServer() as unknown as PartitionHelpers;
@@ -258,6 +259,38 @@ describe('dispatch partitioning', () => {
     const fallbackJob = enqueued[0] as WebhookDeliveryJob;
     expect(fallbackJob.destinations).toHaveLength(1);
     expect(fallbackJob.destinations[0]?.chatRoomId).toBe(ROOM_ID);
+  });
+
+  test('fallback completes the replay only AFTER an accepted enqueue', async () => {
+    // Pass-23 review regression: completing before the enqueue lost the
+    // event silently when the enqueue threw (completed key, no row).
+    createWebhookRule({ roomKey: ROOM_KEY, source: 'github', instruction: 'Summarize' });
+    Scheduler.registerTaskRunner(async () => { throw new Error('provider down'); });
+
+    // Success path: completion flag must be set, and only after the
+    // enqueuer ran (order proven by pushing both into one array).
+    const okServer = new WebhookServer();
+    (okServer as unknown as { config: unknown }).config = parseWebhookConfig(process.env, Date.now());
+    const order: string[] = [];
+    okServer.registerEnqueuer(async () => {
+      order.push('enqueue');
+      return { accepted: true, deliveryId: 'd1', acceptedAt: new Date().toISOString() };
+    });
+    const okHelpers = okServer as unknown as PartitionHelpers;
+    const { ruleTargets: okTargets } = okHelpers.splitRuleDestinations(job({}));
+    await okHelpers.runRuleOrDeliver(job({}), okTargets[0]!, () => { order.push('complete'); });
+    expect(order).toEqual(['enqueue', 'complete']);
+
+    // Failure path: a throwing enqueuer must NOT complete the replay —
+    // the reservation stays pending/releasable for the sender's retry.
+    const failServer = new WebhookServer();
+    (failServer as unknown as { config: unknown }).config = parseWebhookConfig(process.env, Date.now());
+    let completed = false;
+    failServer.registerEnqueuer(async () => { throw new Error('outbox down'); });
+    const failHelpers = failServer as unknown as PartitionHelpers;
+    const { ruleTargets: failTargets } = failHelpers.splitRuleDestinations(job({}));
+    await failHelpers.runRuleOrDeliver(job({}), failTargets[0]!, () => { completed = true; });
+    expect(completed).toBe(false);
   });
 
   test('a failed run falls back to sending the template text', async () => {

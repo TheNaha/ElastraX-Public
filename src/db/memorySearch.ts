@@ -12,11 +12,25 @@ import { MEMORY_DOCUMENT_CATEGORY } from '../core/constants';
 import { logger } from '../utils/logger';
 export type MemorySearchHit = { id: string; content: string };
 
-/** Quote every term so FTS5 operators typed by a user cannot become syntax. */
-export function memoryMatchExpression(query: string): string {
-  return query
+/**
+ * Quote every term so FTS5 operators typed by a user cannot become syntax.
+ *
+ * `maxTerms` bounds the expression: the per-turn recall feeds the whole user
+ * message in, and an uncapped AND of every token in a long message is both
+ * expensive and almost always empty (one absent token kills the match).
+ * Explicit `/memory search` queries pass no cap and stay exact.
+ */
+export function memoryMatchExpression(query: string, maxTerms?: number): string {
+  let terms = query
     .split(/\s+/)
-    .filter(term => term.length > 0)
+    .filter(term => term.length > 0);
+  // `maxTerms <= 0` would mean "no terms" — `slice(-0)` is `slice(0)`
+  // (all terms), the opposite of the intent, so guard it explicitly.
+  if (maxTerms !== undefined) {
+    if (maxTerms <= 0) return '';
+    if (terms.length > maxTerms) terms = terms.slice(-maxTerms);
+  }
+  return terms
     .map(term => `"${term.replace(/"/g, '""')}"`)
     .join(' ');
 }
@@ -30,8 +44,9 @@ export function searchMemories(
   legacyRoomId: string | null,
   query: string,
   limit = 10,
+  maxTerms?: number,
 ): MemorySearchHit[] {
-  const match = memoryMatchExpression(query);
+  const match = memoryMatchExpression(query, maxTerms);
   if (!match) return [];
   const owners = legacyRoomId && legacyRoomId !== ownerId ? [ownerId, legacyRoomId] : [ownerId];
   const placeholders = owners.map(() => '?').join(', ');

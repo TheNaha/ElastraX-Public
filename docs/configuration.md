@@ -66,6 +66,7 @@ Global (single-provider or no-prefix) equivalents: `AI_TIER`, `AI_SUPPORTS_IMAGE
 | `AI_OPERATIONAL_CONTEXT_LIMIT` | integer | `1000` | no | Cap used for operational/tool context trimming. Range 1–10,000. |
 | `AI_MAX_RESPONSE_BYTES` | integer | `2097152` (2 MB) | no | Reject an LLM response body larger than this, on the non-streaming envelope path and on the streaming path (total bytes received). The built-in guard is 2 MB. |
 | `AI_STREAMING` | boolean | `false` | no | Enable real-time streaming updates using message editing. |
+| `ROOM_DAILY_TOKEN_BUDGET` | integer | `0` (unlimited) | no | Soft per-room daily token budget (tokens per UTC day, attributed via `token_usage`). At 80% the bot warns the room once; crossing 100% warns again — budgets only warn, never refuse a turn. Warnings are claimed once per band per UTC day (`app_kv`, survives restarts). Inspect spend with `/usage`. Range 0–`Number.MAX_SAFE_INTEGER`; unset/invalid means unlimited. |
 | `STREAMING_EDIT_INTERVAL_WA` | integer | `1500` | no | Milliseconds between WhatsApp edits (prevents rate limits). Range 100–30,000. |
 | `STREAMING_EDIT_INTERVAL_DC` | integer | `500` | no | Milliseconds between Discord edits. Range 100–30,000. |
 | `STREAMING_EDIT_INTERVAL_TG` | integer | `1500` | no | Milliseconds between Telegram edits. The Bot API allows roughly one per chat per second. Range 100–30,000. |
@@ -168,6 +169,7 @@ Webhook intake is enabled by default (`WEBHOOK_ENABLED=true`). Native processes 
 | `WEBHOOK_HOST` | string | `127.0.0.1` | no | Bind address: `127.0.0.1`, `::1`, or `0.0.0.0` (latter requires `WEBHOOK_CONTAINER_MODE=true`). |
 | `WEBHOOK_PORT` | integer | `3500` | no | Listen port. `0` binds an ephemeral port (CI smoke test). Range 0–65,535. |
 | `WEBHOOK_SECRET` | string | *(unset)* | no | Required for `/webhook` and `/webhook/github`. At least 24 bytes. Prefer `X-Webhook-Secret` header. |
+| `METRICS_AUTH_TOKEN` | string | *(unset)* | no | Gates `GET /metrics` and the `/admin` dashboard (send as `Authorization: Bearer <token>` or `X-Metrics-Token` for metrics; exchanged for a session cookie at `/admin/api/login`). At least 24 bytes; a shorter value disables both surfaces (fail closed) with a startup warning instead of aborting boot. Deliberately exempt from the `validateEnv` hard check — see "How defaults are enforced" below. |
 | `WEBHOOK_CONTAINER_MODE` | boolean | `false` | no | Must be `true` to allow `WEBHOOK_HOST=0.0.0.0` (Docker only). |
 | `WEBHOOK_BODY_SECRET_COMPAT_ENABLED` | boolean | `false` | no | Enable legacy JSON-body `secret` auth in a bounded window. |
 | `WEBHOOK_BODY_SECRET_COMPAT_UNTIL` | RFC3339 | *(unset)* | no | Expiry for body-secret compat. Required when enabled; must be future-dated. |
@@ -355,7 +357,7 @@ After changing the embedding model, re-embed stored rows with `bun run db:embed`
 |---|---|---|---|
 | `LOG_ROOT` | string | `LOG_ROOT` if set; else the first existing of `<repo>/logs`, `/var/log/elastrax`; else `$HOME/.local/share/elastrax/logs` (returned without an existence check); else `/tmp/elastrax-logs` when `HOME` is unset | Directory `OwnerTool` reads when an owner asks for log/system information. |
 | `WA_AUTH_IMPORT_DIR` | string | *(unset)* | One-time import of a legacy Baileys auth directory into the database-backed auth store. Only read when no stored credentials exist. |
-| `RETENTION_*` | — | dry-run by default | Retention knobs are documented in [database.md](./database.md#retention). |
+| `RETENTION_*` | — | dry-run by default | Retention knobs are documented in [database.md](./database.md#retention), including `RETENTION_CALENDAR_DAYS` (365) and `RETENTION_TOKEN_USAGE_DAYS` (365) for the feature-bundle tables. |
 
 ## How defaults are enforced
 

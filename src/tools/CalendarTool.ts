@@ -93,12 +93,20 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
           ? eq(calendarItems.roomKey, roomKey)
           : and(eq(calendarItems.roomKey, roomKey), isNull(calendarItems.doneAt)))
         .orderBy(asc(calendarItems.dueAt), asc(calendarItems.id))
-        .limit(LIST_LIMIT);
+        .limit(LIST_LIMIT + 1);
       if (rows.length === 0) return t(lang, 'calendar.empty');
-      const items = rows.map(row => row.dueAt
+      const truncated = rows.length > LIST_LIMIT;
+      const visible = truncated ? rows.slice(0, LIST_LIMIT) : rows;
+      const items = visible.map(row => row.dueAt
         ? t(lang, 'calendar.item', { n: String(row.id), title: row.title, due: row.dueAt.toISOString().slice(0, 10) })
         : t(lang, 'calendar.item_undated', { n: String(row.id), title: row.title })).join('\n');
-      return t(lang, 'calendar.list', { items });
+      // Guidance differs by scope: under `scope=all` done items stay
+      // listed after the cut, so "mark some done" would not reveal the
+      // rest — say so plainly instead.
+      const suffix = truncated
+        ? `\n${t(lang, includeDone ? 'calendar.more_all' : 'calendar.more', { shown: String(LIST_LIMIT) })}`
+        : '';
+      return `${t(lang, 'calendar.list', { items })}${suffix}`;
     }
 
     if (action === 'add') {

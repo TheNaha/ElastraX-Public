@@ -312,7 +312,12 @@ export class WebhookServer {
     // answer a sender retry with `duplicate` even if the process died
     // mid-turn and the event was never delivered. The reservation expires on
     // its own TTL if the process never settles the runs.
-    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target));
+    // The fallback completes the replay after its outbox enqueue is
+    // accepted (see `runRuleOrDeliver`): from that point the durable row
+    // owns the event, and a sender retry must be answered `duplicate`
+    // under its idempotency key — never re-run the agent turn.
+    const completeReplayNow = (): void => this.completeReplay(replay);
+    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target, completeReplayNow));
     if (remaining.length === 0) {
       if (ruleRuns.length > 0) {
         // Rules-only delivery: the replay completes when the last run
@@ -473,6 +478,21 @@ export class WebhookServer {
   private async runRuleOrDeliver(
     job: WebhookDeliveryJob,
     target: { destination: WebhookDestination; platform: string; roomKey: string; rule: WebhookRule },
+    /**
+     * Completes the event's replay reservation. Called by the fallback
+     * only *after* its outbox enqueue was accepted: at that point the
+     * durable row exists, the event is accounted for (delivered, retried,
+     * or dead-lettered visibly), and a sender retry must get `duplicate`
+     * under the outbox idempotency key rather than re-running the agent
+     * turn. Completing before the enqueue would be silent event loss on
+     * exactly the failure path the deferred settlement exists for — a
+     * thrown/timed-out enqueue would leave a completed key with no row.
+     * Idempotent (`complete` no-ops when the key is no longer pending),
+     * so the dispatch-level settle-all completion that also fires is
+     * harmless, and a failed fallback leaves the reservation pending for
+     * the deferred release/retry to own.
+     */
+    completeReplay?: () => void,
   ): Promise<void> {
     const ran = await runWebhookAgentRule({
       roomKey: target.roomKey,
@@ -503,6 +523,16 @@ export class WebhookServer {
         if (!result.accepted && !result.duplicate) {
           throw new Error('Webhook fallback enqueue was not accepted');
         }
+        // The durable outbox row now exists, so the event is accounted for
+        // (delivered, retried, or dead-lettered visibly). Completing the
+        // replay *here* — after the accepted enqueue, never before —
+        // makes a sender retry answer `duplicate` under the outbox's
+        // idempotency key instead of re-running the agent turn. Before
+        // this point the reservation stays pending, so a retry in flight
+        // gets the honest `in_flight` 503. On enqueue failure we complete
+        // nothing: the event is undelivered and unrecorded, so the
+        // reservation must stay releasable for the sender's retry.
+        completeReplay?.();
         return;
       }
       const template = job.payload ? getWebhookTemplate(target.roomKey) : null;

@@ -24,6 +24,7 @@ import { logger } from './logger';
 import { EmbeddingService } from './EmbeddingService';
 import { updateMemoryEmbedding, embedInCurrentSpace, vectorMatchesSpace, cosineSimilarity, float32ToBytes } from './semanticMemory';
 import { getErrorMessage } from './errorUtils';
+import { clampTextEnd } from './textUtils';
 import { MEMORY_DOCUMENT_CATEGORY } from '../core/constants';
 
 const log = logger.child({ module: 'RoomKnowledge' });
@@ -146,7 +147,7 @@ export async function ingestRoomDocument(options: {
 }): Promise<IngestResult> {
   const { roomKey, source } = options;
   if (isBlank(roomKey)) throw new Error('A room key is required to index a document.');
-  const label = isBlank(source) ? 'document' : source.trim().slice(0, 200);
+  const label = isBlank(source) ? 'document' : clampTextEnd(source.trim(), 200);
   const text = options.text ?? '';
   if (text.trim().length === 0) throw new Error('The document contained no extractable text.');
   if (text.length > MAX_DOCUMENT_CHARS) {
@@ -292,11 +293,10 @@ export type RoomKnowledgeHit = {
  * one-chunk-per-line contract of the stored row.
  */
 function sanitiseSourceLabel(label: string): string {
-  return label
+  return clampTextEnd(label
     .replace(/[[\]\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 200) || 'document';
+    .trim(), 200) || 'document';
 }
 
 function parseSource(content: string): { source: string; ordinal: number; body: string } {

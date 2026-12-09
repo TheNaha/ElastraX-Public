@@ -259,6 +259,97 @@ export function validateEnv(env: Env = process.env): void {
 
   validateInteger(env.TOOL_MUTATION_COST_LIMIT, 'TOOL_MUTATION_COST_LIMIT', errors, { min: 1, max: 1000 });
 
+  // The next block mirrors, key for key, the ranges enforced by the
+  // `readIntegerEnv` call sites (warn-once + fallback) and the manual
+  // parsers in the feature modules. Validating here turns a silently
+  // ignored typo into one aggregated startup error, exactly as the
+  // webhook block above does for `parseWebhookConfig`. Ranges must be
+  // kept in step with the readers: `src/config/runtime.ts`
+  // (`getAIRequestConfig`, `getStreamingConfig`, `getQueueConfig`,
+  // `getTurnBudgetConfig`), `src/utils/DigestService.ts`,
+  // `src/utils/scheduledTasks.ts`, `src/utils/ocr.ts`, `src/utils/tts.ts`,
+  // `src/db/tokenUsage.ts`, `src/db/maintenance.ts`,
+  // `src/db/index.ts` (`integerSetting`), and the manual parses in
+  // `src/utils/EmbeddingService.ts`, `src/utils/mediaShared.ts` and
+  // `src/utils/feedback.ts`. Every range below is the reader's own
+  // enforced range — never invented tighter — so a value that takes
+  // effect today still boots. Keys whose readers accept non-integer
+  // values by design stay out under their own syntax checks instead:
+  // `MEDIA_STORAGE_MAX_MB` (fractional MB), `EMBEDDING_DEDUPE_THRESHOLD`
+  // (float 0–1), and `FEEDBACK_MAX_PER_DAY` (fractional flooring in
+  // `readMaxPerDay`); their tolerance is the documented behaviour, not
+  // a silent fallback, so only a value the reader would *ignore* is
+  // rejected here (see the feedback note below).
+  validateInteger(env.AI_MAX_RESPONSE_BYTES, 'AI_MAX_RESPONSE_BYTES', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  validateInteger(env.AI_MAX_TOOL_CALLS, 'AI_MAX_TOOL_CALLS', errors, { min: 1, max: 32 });
+  validateInteger(env.AI_MAX_PARALLEL_TOOLS, 'AI_MAX_PARALLEL_TOOLS', errors, { min: 1, max: 16 });
+  validateInteger(env.AI_MAX_TOOL_RESULT_BYTES, 'AI_MAX_TOOL_RESULT_BYTES', errors, { min: 1_024, max: 10 * 1024 * 1024 });
+  validateInteger(env.AI_MAX_TOOL_RESULT_BYTES_TOTAL, 'AI_MAX_TOOL_RESULT_BYTES_TOTAL', errors, { min: 1_024, max: 40 * 1024 * 1024 });
+  validateInteger(env.AI_OPERATIONAL_CONTEXT_LIMIT, 'AI_OPERATIONAL_CONTEXT_LIMIT', errors, { min: 1, max: 10_000 });
+  validateInteger(env.MESSAGE_QUEUE_PER_ROOM_LIMIT, 'MESSAGE_QUEUE_PER_ROOM_LIMIT', errors, { min: 1, max: 1_000 });
+  validateInteger(env.MESSAGE_QUEUE_GLOBAL_LIMIT, 'MESSAGE_QUEUE_GLOBAL_LIMIT', errors, { min: 1, max: 10_000 });
+  validateInteger(env.MESSAGE_QUEUE_MAX_AGE_MS, 'MESSAGE_QUEUE_MAX_AGE_MS', errors, { min: 10_000, max: 3_600_000 });
+  validateInteger(env.MESSAGE_QUEUE_SHUTDOWN_GRACE_MS, 'MESSAGE_QUEUE_SHUTDOWN_GRACE_MS', errors, { min: 1_000, max: 120_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_WA, 'STREAMING_EDIT_INTERVAL_WA', errors, { min: 100, max: 30_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_DC, 'STREAMING_EDIT_INTERVAL_DC', errors, { min: 100, max: 30_000 });
+  validateInteger(env.STREAMING_EDIT_INTERVAL_TG, 'STREAMING_EDIT_INTERVAL_TG', errors, { min: 100, max: 30_000 });
+  validateInteger(env.DIGEST_HOUR_UTC, 'DIGEST_HOUR_UTC', errors, { min: 0, max: 23 });
+  validateInteger(env.DIGEST_LOOKBACK_HOURS, 'DIGEST_LOOKBACK_HOURS', errors, { min: 1, max: 720 });
+  validateInteger(env.DIGEST_MAX_MESSAGES, 'DIGEST_MAX_MESSAGES', errors, { min: 1, max: 1_000 });
+  // Reader is `parseInt` + `> 0` (`EmbeddingService.ts:106-107`): it
+  // accepts trailing junk (`"8000ms"` → 8000) and any positive value.
+  // Mirrored exactly — only 0/negative/non-numeric (the reader's
+  // fallback cases) fail here, so nothing that took effect stops booting.
+  validateInteger(env.EMBEDDING_TIMEOUT_MS, 'EMBEDDING_TIMEOUT_MS', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  validateInteger(env.SCHEDULED_TASKS_TIMEOUT_MS, 'SCHEDULED_TASKS_TIMEOUT_MS', errors, { min: 5_000, max: 900_000 });
+  validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_DAY', errors, { min: 0, max: 10_000 });
+  validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY', errors, { min: 0, max: 1_000 });
+  validateInteger(env.KB_OCR_TIER, 'KB_OCR_TIER', errors, { min: 0, max: 2 });
+  validateInteger(env.KB_OCR_MAX_BYTES, 'KB_OCR_MAX_BYTES', errors, { min: 4_096, max: 10 * 1024 * 1024 });
+  validateInteger(env.KB_OCR_MAX_OUTPUT_TOKENS, 'KB_OCR_MAX_OUTPUT_TOKENS', errors, { min: 128, max: 16_000 });
+  validateInteger(env.TTS_MAX_CHARS, 'TTS_MAX_CHARS', errors, { min: 1, max: 20_000 });
+  validateInteger(env.TTS_TIMEOUT_MS, 'TTS_TIMEOUT_MS', errors, { min: 1_000, max: 300_000 });
+  validateInteger(env.ROOM_DAILY_TOKEN_BUDGET, 'ROOM_DAILY_TOKEN_BUDGET', errors, { min: 0, max: Number.MAX_SAFE_INTEGER });
+  // Reader is `Number` + `> 0` + safe-integer
+  // (`mediaShared.ts:132-133`): it accepts `1e3`. Mirrored below via a
+  // dedicated check — `validateInteger`'s strict syntax would be
+  // tighter than the reader, so this key is *not* in the strict batch.
+  {
+    const raw = env.MEDIA_STORAGE_MAX_FILES;
+    if (raw !== undefined && raw.trim() !== '') {
+      const parsed = Number(raw);
+      if (!Number.isSafeInteger(parsed) || parsed < 1) {
+        errors.push('MEDIA_STORAGE_MAX_FILES must be a positive integer');
+      }
+    }
+  }
+  validateInteger(env.ELASTRAX_DB_BUSY_TIMEOUT_MS, 'ELASTRAX_DB_BUSY_TIMEOUT_MS', errors, { min: 0, max: 120_000 });
+  // Retention keys throw in `src/db/maintenance.ts`, but only when the
+  // (background, catch-swallowed) retention pass runs — so a typo there
+  // used to delete nothing, forever, with one log line. Validate here
+  // with the retention reader's own ranges.
+  validateInteger(env.RETENTION_MESSAGES_DAYS, 'RETENTION_MESSAGES_DAYS', errors, { min: 30, max: 3_650 });
+  validateInteger(env.RETENTION_MESSAGE_GRACE_DAYS, 'RETENTION_MESSAGE_GRACE_DAYS', errors, { min: 0, max: 365 });
+  validateInteger(env.RETENTION_SENT_REMINDER_DAYS, 'RETENTION_SENT_REMINDER_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_TERMINAL_DELIVERY_DAYS, 'RETENTION_TERMINAL_DELIVERY_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_FLOW_SESSION_DAYS, 'RETENTION_FLOW_SESSION_DAYS', errors, { min: 1, max: 365 });
+  validateInteger(env.RETENTION_CALENDAR_DAYS, 'RETENTION_CALENDAR_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_TOKEN_USAGE_DAYS, 'RETENTION_TOKEN_USAGE_DAYS', errors, { min: 7, max: 3_650 });
+  validateInteger(env.RETENTION_BATCH_SIZE, 'RETENTION_BATCH_SIZE', errors, { min: 1, max: 10_000 });
+  // Feedback's reader is `Number` with a `Math.max(1, …)` floor and a
+  // 2 000 fallback for non-numeric input (`feedback.ts:62-67`): 0 floors
+  // to 1 and fractions floor, so those take effect today. Only a value
+  // the reader ignores (non-numeric / negative / non-finite) fails here.
+  {
+    const raw = env.FEEDBACK_MAX_PER_DAY;
+    if (raw !== undefined && raw.trim() !== '') {
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        errors.push('FEEDBACK_MAX_PER_DAY must be a non-negative number');
+      }
+    }
+  }
+
   const syncMode = env.ELASTRAX_DB_SYNCHRONOUS?.trim().toUpperCase();
   if (syncMode && syncMode !== 'OFF' && syncMode !== 'NORMAL' && syncMode !== 'FULL') {
     errors.push('ELASTRAX_DB_SYNCHRONOUS must be OFF, NORMAL, or FULL');
@@ -275,8 +366,28 @@ export function validateEnv(env: Env = process.env): void {
     'LONG_TERM_MEMORY',
     'AI_STREAMING',
     'AI_VERBOSE_LOGS',
+    // Retention dry-run's reader throws on anything but true/false
+    // (`maintenance.ts:22-27`), so this row only moves that failure to
+    // aggregated startup validation.
+    'RETENTION_DRY_RUN',
   ]) {
     validateBoolean(env[key], key, errors);
+  }
+
+  // `DIGEST_ENABLED`/`DIGEST_MEDIA_ENABLED` are read with an exact
+  // `=== 'true'` comparison (`DigestService.ts:81-82`): `TRUE`, ` true `
+  // and `1` all read as false. `validateBoolean` would be LOOSER (it
+  // trims/lowercases), letting those typos boot silently-disabled —
+  // the exact failure this block exists to remove. Validate with the
+  // reader's own exact-match syntax, like `validateWebhookSyntax`.
+  // `ADMIN_COOKIE_INSECURE` is deliberately NOT validated here: its
+  // reader (`admin/auth.ts:43`) accepts `1|true|yes|on`, a wider set
+  // than true/false, so a strict row would reject configs that work.
+  for (const key of ['DIGEST_ENABLED', 'DIGEST_MEDIA_ENABLED']) {
+    const raw = env[key];
+    if (raw !== undefined && raw.trim() !== '' && raw !== 'true' && raw !== 'false') {
+      errors.push(`${key} must be exactly "true" or "false"`);
+    }
   }
 
   // Capability flags are read in `ModelRouter.loadProviders()` through

@@ -1,7 +1,7 @@
 # Project Map — ElastraX
 
-**Recorded Commit:** `1beeee9c35c82503aa096d03cc8f181668e7f5b8` (merge of `feature/bundle-2026-12-06`: migration 0028 `calendar_items` + `webhook_templates`; tools `look`, `whois`, `calendar`, owner `pair`; reminder `schedule_task` recurring agent tasks; per-room webhook templates; parallel read-only tool batches; WhatsApp typing clear; admin room language pin + template clear — on top of `85328e5` maintenance pass 21, whose §§1–4 were re-verified at HEAD; re-confirmed at HEAD on 2026-12-06: admin tab set, 23 schema tables, `REQUIRED_TABLES`/`REQUIRED_INDEXES` contents, `db/webhookTemplates.ts` (no try/catch), the `whois` owner bug)
-**Date:** 2026-12-06
+**Recorded Commit:** `bf2df12` (merge of `maintenance/pass-22`; pass 22 P1/P2 batches + verifier/reviewer fixes on top of the 2026-12-06 feature bundle — migrations 0028–0032, seven new tools, parallel read-only tool batches, per-room token budgets, webhook templates/rules, memory keyword search, room-config editor, circuit reset; `sticker` mutability override and `parseRoomConfigValue` sharing landed in pass 22. Re-recorded 2026-12-09 during the docs audit: §1–§4 spot-verified against the tree (chat_search/usage/look/calendar/whois/pair tool rows, `processCalendarDue`, token-budget warning bands, webhook-rule split at dispatch); §§5–8 not re-verified this pass)
+**Date:** 2026-12-09 (re-recorded; map originally 2026-12-06)
 **Runtime:** Bun 1.3.14 (TypeScript direct execution, no Node/npm build step) · **Release:** `8.0.1` / tag `v8.0.1` (`package.json`, `src/config/version.ts`)
 
 > How to use this map: §3 is the translation table — vague user words ("the sidebar", "that button", "it feels slow") → screen/command → code chain. §4 traces the flows, §7 maps symptoms to suspects. Verify in code before trusting any of it.

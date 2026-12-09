@@ -37,10 +37,10 @@ A shorter token disables both `/metrics` and `/admin` (they fail closed) and log
 | `GET` | `/admin/login` | Dashboard login page |
 | `POST` | `/admin/api/login` | Exchange `METRICS_AUTH_TOKEN` for a session cookie |
 | `POST` | `/admin/api/logout` | End the session |
-| `GET` | `/admin/api/*` | Dashboard views: overview, tools, rooms, delivery, reminders, roomkeys, feedback, config, session |
-| `POST` | `/admin/api/action/*` | Dashboard actions: registry reload, outbox retry, delete knowledge, retention report |
+| `GET` | `/admin/api/*` | Dashboard views: overview, tools, rooms, delivery, reminders, roomkeys, feedback, config, session, analytics, webhook-rules, circuits |
+| `POST` | `/admin/api/action/*` | Dashboard actions: `reload-registry`, `retry-outbox`, `delete-knowledge`, `retention-report`, `set-room-language`, `set-room-webhook-template`, `preview-webhook-template`, `recover-inbox`, `set-room-config`, `create-webhook-rule`, `delete-webhook-rule`, `set-webhook-rule-enabled`, `reset-circuit` |
 
-All other paths return `404`. The admin handler shares the webhook port; reverse proxies must forward `/admin` as well as `/webhook`. The Caddy example in `docs/deployment.md` proxies both.
+`/admin/` and `/admin/index.html` behave as `/admin`. All other paths return `404`, with one exception: when the dashboard is enabled, any unauthenticated request under `/admin/api/*` returns `401` before routing (an unknown action then returns `404` once authenticated). The admin handler shares the webhook port; reverse proxies must forward `/admin` as well as `/webhook`. The Caddy example in `docs/deployment.md` proxies both.
 
 ## Dashboard views
 
@@ -55,6 +55,9 @@ The `/admin/api/*` views are read-only operator surfaces:
 - **Feedback**: reaction totals and retracts (Prometheus counters `elastrax_feedback_total`, `elastrax_feedback_retracted_total`).
 - **Config**: resolved environment configuration (secrets redacted).
 - **Session**: `{"ok":true,"csrf":"…"}` — the CSRF token bound to the current session cookie.
+- **Analytics**: per-room aggregations over a rolling window (`?days=`, default 7, capped at 90): messages, distinct senders, LLM tokens, open reminders, open calendar items, outbox states. Cross-room counterpart of `/usage`.
+- **Webhook rules** (backing data for the Rooms view): every stored webhook → agent rule plus the allowed sources (`github`, `seerr`, `jellyfin`, `generic`).
+- **Circuits** (backing data for the Overview view): per-provider circuit-breaker state (key, state, failure count, `openUntil`) from `ModelRouter`.
 
 ## Dashboard actions
 
@@ -64,6 +67,13 @@ The `/admin/api/*` views are read-only operator surfaces:
 - `retry-outbox` — returns a `failed` or `dead_letter` outbox row to `pending` with its attempt counter cleared; the normal claim path delivers it on its next tick.
 - `delete-knowledge` — removes room knowledge base entries.
 - `retention-report` — reports whether retention is in dry-run or live mode and points at the CLI; it does not run a retention pass or return counts (applying retention is a CLI-only action, `bun run db:retention --apply`).
+- `set-room-language` — pins a room's reply language (`en`/`id`); the Rooms view's language toggle.
+- `set-room-webhook-template` — sets or clears (`template: null`) a room's webhook message template; refuses rooms that do not exist and stores under the canonical key.
+- `preview-webhook-template` — renders a candidate template against a fixed sample payload for the editor's preview.
+- `recover-inbox` — runs the stranded-inbox sweep on demand (the same recovery the hourly timer performs).
+- `set-room-config` — sets or clears (`value: null`/empty) one per-room config override; validates through the same `parseRoomConfigValue` the chat `/config` tool uses (`src/db/roomConfig.ts`), so both front doors accept and reject exactly the same values.
+- `create-webhook-rule` / `delete-webhook-rule` / `set-webhook-rule-enabled` — manage webhook → agent rules (see [API §Webhook agent rules](./api.md#webhook-agent-rules)). Creation requires a real room, an allowed source, an instruction ≤ 4,000 chars, and both halves of the optional filter or neither.
+- `reset-circuit` — manually closes a provider's circuit breaker in `ModelRouter` (`providerKey` from the Circuits view); an unknown key is a `400`, not a silent no-op.
 
 Every mutating request requires the CSRF token in `x-admin-csrf`.
 
@@ -91,4 +101,4 @@ Login attempts are throttled per client IP (5 attempts per 60 s, bounded table; 
 bun test --no-env-file test/admin.test.ts
 ```
 
-Start the bot with `METRICS_AUTH_TOKEN` set, then `curl -fsS http://127.0.0.1:3500/admin` should return the login page; without the token it returns `404`.
+Start the bot with `METRICS_AUTH_TOKEN` set, then `curl -fsSL http://127.0.0.1:3500/admin` should return the login page (without `-L` you get the `302 → /admin/login` redirect); without the token it returns `404`.

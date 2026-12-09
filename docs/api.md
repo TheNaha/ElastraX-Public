@@ -18,10 +18,10 @@ ElastraX exposes one Bun HTTP listener for inbound webhooks and operational endp
 | `GET` | `/admin/login` | Dashboard login page |
 | `POST` | `/admin/api/login` | Exchange `METRICS_AUTH_TOKEN` for a session cookie |
 | `POST` | `/admin/api/logout` | End the session |
-| `GET` | `/admin/api/*` | Dashboard views (overview, tools, rooms, delivery, reminders, roomkeys, feedback, config, session) |
-| `POST` | `/admin/api/action/*` | Dashboard actions: `reload-registry`, `retry-outbox`, `delete-knowledge`, `retention-report` |
+| `GET` | `/admin/api/*` | Dashboard views (overview, tools, rooms, delivery, reminders, roomkeys, feedback, config, session, analytics, webhook-rules, circuits) |
+| `POST` | `/admin/api/action/*` | Dashboard actions: `reload-registry`, `retry-outbox`, `delete-knowledge`, `retention-report`, `set-room-language`, `set-room-webhook-template`, `preview-webhook-template`, `recover-inbox`, `set-room-config`, `create-webhook-rule`, `delete-webhook-rule`, `set-webhook-rule-enabled`, `reset-circuit` |
 
-The `GET` routes also answer `HEAD` (Bun omits the body), because uptime monitors and `curl -I` use it; the `405` on a read route advertises `Allow: GET, HEAD`. All other paths return `404`. On the webhook routes a known path with the wrong method returns `405` and an `Allow` header. Webhook POST routes require `Content-Type: application/json`; other media types return `415`. Admin POST routes instead require the body to parse as a JSON object (no content-type gate) and enforce their own size caps.
+The `GET` routes also answer `HEAD` (Bun omits the body), because uptime monitors and `curl -I` use it; the `405` on a read route advertises `Allow: GET, HEAD`. All other paths return `404` — with one admin exception: when the dashboard is enabled, any unauthenticated request under `/admin/api/*` returns `401` before routing, so an unknown authenticated read returns `404` while its unauthenticated twin returns `401`. On the webhook routes a known path with the wrong method returns `405` and an `Allow` header; on the admin surface a verb outside `GET`/`HEAD`/`POST` returns `405` with `Allow: GET, HEAD, POST`, and a `POST` to a read path falls through to action dispatch (`404` for an unknown action). Webhook POST routes require `Content-Type: application/json`; other media types return `415`. Admin POST routes instead require the body to parse as a JSON object (no content-type gate) and enforce their own size caps; `POST /admin/api/logout` reads no body at all.
 
 Inbound payloads are normalised by adapters: GitHub (HMAC + `X-GitHub-Delivery` replay key), Seerr and Jellyfin (media routes with their own secrets), Grafana (`X-Grafana-Origin`), Apprise, and a generic fallback. All adapters run over the already-sanitised body.
 
@@ -140,6 +140,16 @@ Without an outbox enqueuer, the current synchronous sender is preserved:
 ```
 
 A rejected enqueue returns `503`; the server never fabricates durability or falls back to an untracked send.
+
+## Webhook agent rules
+
+A room may carry webhook *rules* (`webhook_rules`, migration 0031) — managed from the dashboard Rooms view (`/admin/api/webhook-rules` + `create-webhook-rule` / `delete-webhook-rule` / `set-webhook-rule-enabled` actions) — that turn a matching inbound webhook into a read-only agent run instead of posting template text. The server consults the rules per destination at dispatch (`src/webhooks/agentRules.ts`), before either delivery path (direct send or durable outbox) renders template text:
+
+- A rule matches when its `source` equals the event source (`github`, `seerr`, `jellyfin` or `generic`) and its optional filter — a single `{field, equals}` equality on a dotted payload path — matches. A null filter means every event from that source; a stored filter that does not parse is skipped with a warning, so a typo degrades to normal delivery instead of firing on everything.
+- The first matching enabled rule wins. Its instruction (operator-written, ≤ 4,000 chars) runs as a scheduled agent task with the sanitized payload appended as untrusted evidence (secret-like keys dropped, truncated to 8,000 chars). Mutating tools are denied, exactly like `/task` scheduled runs.
+- Rules need the scheduled-task runner: when `SCHEDULED_TASKS_ENABLED` is off or the room is not in `SCHEDULED_TASKS_ALLOWED_ROOMS`, no destination is claimed and every destination takes the normal path. A run that fails likewise falls back to template delivery for that destination — a rule never drops a notification.
+
+At dispatch the server splits destinations into rule-claimed and remaining (`splitRuleDestinations`): rule-claimed destinations get the agent turn, the rest go through the normal template/text path (durable outbox when registered). The turn runs in the background — the webhook response never waits on a model call — and the replay reservation settles only after the rule runs finish, so a sender retry cannot launch a second turn for the same event. When every destination is rule-claimed the response is `202 {"ok":true,"status":"queued","rules":N}`; when the turn produces nothing, that one destination falls back to the normal delivery path (outbox enqueue when configured, so it keeps retry/dead-letter visibility). A rule whose runner is unavailable never claims a destination in the first place.
 
 ## Operational endpoints
 

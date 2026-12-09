@@ -106,18 +106,58 @@ export class LookTool extends BaseTool<LookArgs> {
   }
 }
 
+/**
+ * Sniff an image mime from magic bytes. Telegram photos arrive with no
+ * recorded mime at all (`mediaOf` returns none, the file download's
+ * content-type is usually absent too, so the stored mime is
+ * `application/octet-stream` whenever the `file-type` sniff in
+ * `MediaStorage` misses) — positively refusing on a missing/unknown
+ * carrier mime would break every Telegram photo. The bytes themselves
+ * are the authority when the carrier says nothing useful: PNG/JPEG/GIF/
+ * WebP/BMP signatures are unambiguous. Returns null for anything else
+ * (including empty input), which the caller treats as "not an image".
+ */
+function sniffImageMime(bytes: Buffer): string | null {
+  if (bytes.length >= 8
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 6) {
+    const head = bytes.subarray(0, 6).toString('latin1');
+    if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
+  }
+  if (bytes.length >= 12
+    && bytes.subarray(0, 4).toString('latin1') === 'RIFF'
+    && bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+  return null;
+}
+
 async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise<{ buffer: Buffer | null; mimeType: string; tooLarge?: boolean }> {
   const media = await resolveTargetMedia(ctx, { attachmentId }).catch(() => null);
   if (!media || (!media.path && !media.buffer)) return { buffer: null, mimeType: 'image/jpeg' };
   // Refuse non-images and oversize files *before* buffering them: reading a
   // 500 MB attachment into memory just to reject it (or sending a PDF to the
   // vision model as an image data URI) are both worse than the refusal.
-  const mimeType = (media.mime || '').toLowerCase();
-  if (mimeType && !mimeType.startsWith('image/')) return { buffer: null, mimeType };
+  // The carrier mime is trimmed once here and used for the data URI as
+  // well: a padded `" image/png "` must refuse-or-work cleanly, never
+  // produce `data: image/png ;base64,…`.
+  const mimeType = (media.mime || '').trim().toLowerCase();
+  const declaredNonImage = mimeType !== '' && mimeType !== 'application/octet-stream' && !mimeType.startsWith('image/');
+  if (declaredNonImage) return { buffer: null, mimeType };
   if (media.buffer) {
-    return media.buffer.byteLength > MAX_IMAGE_BYTES
-      ? { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true }
-      : { buffer: media.buffer, mimeType: media.mime || 'image/jpeg' };
+    if (media.buffer.byteLength > MAX_IMAGE_BYTES) {
+      return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
+    }
+    // No usable carrier mime (empty or generic octet-stream): the bytes
+    // decide. A PDF sniffed here refuses honestly as no-image instead
+    // of being wrapped as `data:;base64,…` for the vision provider.
+    if (!mimeType.startsWith('image/')) {
+      const sniffed = sniffImageMime(media.buffer);
+      if (!sniffed) return { buffer: null, mimeType };
+      return { buffer: media.buffer, mimeType: sniffed };
+    }
+    return { buffer: media.buffer, mimeType };
   }
   const size = await stat(media.path!)
     .then(s => s.size)
@@ -131,5 +171,11 @@ async function resolveImage(ctx: MessageContext, attachmentId?: string): Promise
   if (bytes && bytes.byteLength > MAX_IMAGE_BYTES) {
     return { buffer: null, mimeType: media.mime || 'image/jpeg', tooLarge: true };
   }
-  return { buffer: bytes, mimeType: media.mime || 'image/jpeg' };
+  if (!mimeType.startsWith('image/')) {
+    if (!bytes) return { buffer: null, mimeType };
+    const sniffed = sniffImageMime(bytes);
+    if (!sniffed) return { buffer: null, mimeType };
+    return { buffer: bytes, mimeType: sniffed };
+  }
+  return { buffer: bytes, mimeType };
 }

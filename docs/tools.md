@@ -33,9 +33,14 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | Tool | Alias | Description |
 |------|-------|-------------|
 | **Group Admin**| `/kick`, etc | Group management actions (kick, promote, demote, settings). Mapped to Discord guild kicks where applicable. Target selection follows [Target users](#target-users). |
-| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. `setpriv` and `resetpriv` validate the role against the built-in role list, like `grant`/`revoke`. Target selection follows [Target users](#target-users). |
-| **Config** | `/config` | Allows the bot owner to hot-reload system prompts, context limits, and temperature at runtime. |
+| **Role** | `/role` | Assigns RBAC privileges (e.g., `admin`, `premium`) to users. `grant`/`revoke` are `admin`-gated per-action; `setpriv`/`resetpriv` require `owner` (the tool's own field is `user`, so the per-action policy in `COMMAND_POLICIES` is what actually gates them). All four validate the role against the built-in role list. Target selection follows [Target users](#target-users). |
+| **Config** | `/config` | Admin-only (`admin` role; `owner` satisfies it): hot-reloads system prompts, context limits, and temperature at runtime. |
 | **Stats** | `/stats` | Generates SQL-backed analytics for chat room activity (message counts, top users). |
+| **Usage** | `/usage`, `/cost`, `/tokens` | Reports this room's LLM token usage from `token_usage`: today's total, a rolling window (1–90 days, default 7), per-model totals, and soft daily budget status (`ROOM_DAILY_TOKEN_BUDGET`; chat never exposes other rooms' numbers — cross-room aggregates live in the dashboard Analytics tab). |
+| **Whois** | `/whois`, `/who` | User lookup: canonical identity, aliases, roles, media-service bindings, and message activity in the current room. Read-only; surfaces only what the bot already knows about the target. |
+| **Chat Search** | `/search_chat` | Keyword search over this room's persisted message history (FTS5 `message_search`, migration 0030). Optional sender / days / role filters; room-scoped. |
+| **Look** | `/look`, `/describe`, `/see` | Describes the attached or quoted image (or video frame) with the vision model, optionally answering a specific question. The agent loop deliberately does not inline quoted/history images; this is the explicit opt-in that sends one image once. Accepts an optional `attachment_id` (see [Room media registry](#room-media-registry)). |
+| **Calendar** | `/calendar`, `/todo`, `/cal` | Room calendar / to-do list (`calendar_items`, migration 0028): `add` (optionally dated, natural-language due dates), `list`, `done`, `reopen`, `remove`. Numbers are stable row ids. Open items past their due date get a one-shot scheduler notification (see [Services](./services.md)). |
 
 ## Integration Tools (Jellyfin / Seerr)
 
@@ -51,7 +56,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | Tool | Alias | Description |
 |------|-------|-------------|
 | **Menu** | `/menu`, `/help` | Lists available commands grouped by category. |
-| **Find Tools** | `/find_tools` | Asks the LLM to discover and lazily load tools matching a description. There is no short alias: `/findtools` does not resolve. |
+| **Find Tools** | `/find_tools` | Local keyword search over the tool registry: returns matching tool names + one-line descriptions, and the agent loop then injects the full schemas of discovered tools into subsequent turns so the model can call them. There is no short alias: `/findtools` does not resolve. |
 | **Get ID** | `/id` | Shows the current chat/user JID (useful for wiring webhooks and roles). |
 | **Language** | `/language` | Switches reply language (`en`/`id`) per chat. |
 | **Delete Message** | `/del` | Deletes a quoted bot message (WhatsApp) or the quoted message (Discord). |
@@ -60,6 +65,7 @@ The tool registry (`src/tools/registry.ts`, re-exported via `src/tools/index.ts`
 | **Software Search** | `/searchsoftware`, `/findsoftware` | Searches trusted sites for desktop software. Opt-in: registered only when `ENABLE_SOFTWARE_SEARCH` is set. |
 | **Reload Plugins** | `/reload` | Owner-only: reloads the tool registry and re-evaluates plugin files from `src/plugins/` so edited code takes effect (opt-in: requires `ENABLE_PLUGIN_RELOAD=true` and `PLUGIN_ALLOWED_PERMISSIONS` including `owner`). |
 | **Owner Admin** | `/owner`, `/broadcast`, `/leave`, `/botleave`, `/pinout` | Owner-only: broadcast to all chats, leave a group, `system_info` (memory/uptime/room count), and `pinout` (log inventory under `LOG_ROOT`). `leave` checks the platform capability first, so a platform without `leaveGroup` (Discord) answers "not supported" instead of announcing a departure. `pinout` sizes every rotated shard, lists the newest 25 and an "…and N more" line, and reports one unreadable shard instead of failing the whole listing. |
+| **Pair** | `/pair`, `/qr`, `/pairing` | Owner-only, WhatsApp-only: `qr` sends the current linking QR as a scannable PNG (rotation ~20 s; refused with "already connected" once linked), `code` requests an 8-character phone pairing code (`phone` defaults to the `BOT_OWNER_JID` digits). Denied callers see "unknown command", not a permission error. |
 
 ## Room media registry
 
@@ -75,8 +81,8 @@ lets a tool operate on a specific attachment instead of "the current one".
   the room's newest rows as `<item id=… mime=… dir=… age=… label=… />` entries.
   History rows that carry media get an `id=<uuid>` suffix in their text note, so
   an id stays addressable across turns and rolling summaries.
-- **`attachment_id`.** `pdf_tool` (every action), `convert_media` and `sticker`
-  accept an optional `attachment_id`. Resolution order (`resolveTargetMedia` in
+- **`attachment_id`.** `pdf_tool` (every action), `convert_media`, `sticker`
+  and `look` accept an optional `attachment_id`. Resolution order (`resolveTargetMedia` in
   `src/utils/mediaResolve.ts`): the registry row for that id → the provider's
   attachment descriptor → the current message's cached file → the quoted
   message's cached file → wait for `ctx.mediaReady` and retry → an on-demand
@@ -124,8 +130,12 @@ Mutating (non-`read`) tools and their overrides (`src/tools/registry.ts`, `MUTAB
 | `menfess` | `external-mutation` | `/menfess` — relays messages to targets. |
 | `pdf_tool` | `local-write` | `/pdf` — writes merged/converted PDFs. |
 | `speak` | `external-mutation` | `/speak` — TTS, writes audio. |
+| `sticker` | `external-mutation` | `/sticker` — sends a sticker and runs a conversion (registry override). |
+| `calendar` | `local-write` | `/calendar` — writes room to-do items (tool-declared). |
+| `pair` | `admin` | `/pair`, `/qr`, `/pairing` — owner-only pairing help (tool-declared). |
+| `reload_plugins` | `admin` | `/reload` — owner-only plugin reload (plugin, opt-in; tool-declared). |
 
-All other built-in tools default to `read` mutability unless their own `metadata.access.mutability` overrides it.
+All other built-in tools default to `read` mutability unless their own `metadata.access.mutability` overrides it (`calendar`, `pair`, `reload_plugins` above declare theirs on the tool). `chat_search`, `usage`, `whois` and `look` are `read`.
 
 ### Downloaded video compatibility
 
@@ -144,7 +154,7 @@ Unset → tool absent from `/menu`, absent from the model's tool list, and its s
 
 ### Binding-gated tools
 
-Media tools (`media_search`, `media_request`, `media_library`) declare `requiresBinding`. One predicate decides visibility everywhere — `isToolAccessible` in `src/tools/access.ts`, which the registry, `/menu`, `/find_tools` and the slash listing all call — so an unbound user is never shown a tool the agent would refuse. The agent resolves the sender's binding (`ServiceBindingService`, via `resolveSenderHasBinding` in `src/utils/toolAccess.ts`) only when a binding-gated tool is registered, and publishes it as `ctx.hasBinding`; `/menu` and `/find_tools` build that access context through one `buildToolAccessContext` helper (`src/utils/toolAccess.ts`), which falls back to the same lookup when the flag is absent. A failed binding read is treated as "unbound": a database problem hides the media tools rather than exposing them.
+`media_request` declares `requiresBinding` unconditionally; `media_library` declares it only when public-library mode is off (`!isPublicLibraryEnabled()` — see the `JELLYFIN_PUBLIC_LIBRARY` / `MEDIA_PUBLIC_LIBRARY` / `ENABLE_MEDIA_LIBRARY` / `JELLYFIN_PUBLIC_MODE` aliases in [configuration.md](./configuration.md)); `media_search` declares no binding requirement and stays visible. One predicate decides visibility everywhere — `isToolAccessible` in `src/tools/access.ts`, which the registry, `/menu`, `/find_tools` and the slash listing all call — so an unbound user is never shown a tool the agent would refuse. The agent resolves the sender's binding (`ServiceBindingService`, via `resolveSenderHasBinding` in `src/utils/toolAccess.ts`) only when a binding-gated tool is registered, and publishes it as `ctx.hasBinding`; `/menu` and `/find_tools` build that access context through one `buildToolAccessContext` helper (`src/utils/toolAccess.ts`), which falls back to the same lookup when the flag is absent. A failed binding read is treated as "unbound": a database problem hides the media tools rather than exposing them.
 
 ### Per-tool parameters
 
