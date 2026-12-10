@@ -40,6 +40,7 @@ import { t, normalizeLocale, localeDisplayName, type Locale } from './i18n';
 import {
   inferRoomPlatform,
   keyPlatformOf,
+  legacyRoomCandidates,
   normalizeRoomPlatform,
   remoteRoomIdFromKey,
   resolveRemoteRoom,
@@ -47,7 +48,7 @@ import {
 } from '../messaging/roomKeys';
 
 import { readIntegerEnv } from '../config/runtime';
-import { drainWithin, withCancellableTimeout } from './withTimeout.js';
+import { drainServiceStop, withCancellableTimeout } from './withTimeout.js';
 import { assistantMessageText, clampTextEnd } from './textUtils';
 import { wantsNotifyType } from './notifyTypes';
 import { getRoomLanguage } from '../db/roomLanguage';
@@ -187,15 +188,8 @@ export function weekKey(now: Date): string {
 /**
  * Room identifiers to read for one canonical room key: the key itself plus the
  * raw provider room id, so history written before the room was re-keyed stays
- * part of the digest (dual read).
+ * part of the digest (dual read). Shared via `legacyRoomCandidates`.
  */
-function roomIdCandidates(roomId: string): string[] {
-  const value = roomId.trim();
-  const ids = [value];
-  const remote = remoteRoomIdFromKey(value);
-  if (remote) ids.push(remote);
-  return [...new Set(ids.filter(Boolean))];
-}
 
 type DigestRoom = {
   /** Canonical, platform-scoped room key used for queries and markers. */
@@ -206,7 +200,7 @@ type DigestRoom = {
 };
 
 function roomConfig(roomId: string): { platform: string; language: string | null } | null {
-  for (const candidate of roomIdCandidates(roomId)) {
+  for (const candidate of legacyRoomCandidates(roomId)) {
     const row = db.select({ platform: chatRooms.platform, language: chatRooms.language })
       .from(chatRooms)
       .where(eq(chatRooms.id, candidate))
@@ -447,10 +441,7 @@ export class DigestService {
 
   /** Stop the timer and wait (bounded) for an in-flight pass. */
   static async stopAndDrain(graceMs = 10_000): Promise<void> {
-    this.stop();
-    const inflight = this.inflight;
-    if (!inflight) return;
-    await drainWithin(inflight, graceMs);
+    await drainServiceStop(() => this.stop(), this.inflight, graceMs);
   }
 
   private static async processDue(): Promise<void> {

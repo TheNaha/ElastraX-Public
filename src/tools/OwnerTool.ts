@@ -22,6 +22,7 @@ import { chatRooms } from '../db/schema';
 import { count, eq } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
+import { clampTextEnd } from '../utils/textUtils';
 import type { ModelTier } from '../types/ai';
 import { isSameRoom, roomRemoteId } from '../agent/roomKey';
 import { existsSync, type Dirent } from 'node:fs';
@@ -279,7 +280,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
       if (sized.length > 25) shards.push(t(lang, 'owner.pinout_more', { count: String(sized.length - 25) }));
     } catch (error) {
       log.warn({ err: error }, 'Could not scan log directory');
-      shards.push(t(lang, 'owner.pinout_unreadable', { error: String(error).slice(0, 80) }));
+      shards.push(t(lang, 'owner.pinout_unreadable', { error: clampTextEnd(String(error), 80) }));
     }
 
     return [

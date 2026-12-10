@@ -4,13 +4,14 @@ import { hasDurableStore, sqlite, withImmediateTransaction } from '../db';
 import { normalizeTimestampExpression } from '../db/retention';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
-import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
+import { legacyRoomCandidates, resolveCanonicalRoomKey } from './roomKeys';
+import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS } from './ledger';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { hashCompositeKey } from '../utils/compositeKey';
-import { truncateUtf8ToBytes } from '../utils/textUtils';
+import { clampTextEnd, truncateUtf8ToBytes } from '../utils/textUtils';
 
 const LEASE_MS = 120_000;
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = LEDGER_MAX_ATTEMPTS;
 const MAX_TEXT_BYTES = 100_000;
 /** Buffer in milliseconds to account for clock skew between processes. */
 const CLOCK_SKEW_BUFFER_MS = 5_000;
@@ -267,7 +268,7 @@ export class OutboxService {
                    lease_owner = NULL, lease_expires_at = NULL
                WHERE id = ? AND state = 'leased'`,
             )
-            .run(`Undecodable outbox payload: ${message}`.slice(0, 2_000), now, now, candidate.id);
+            .run(clampTextEnd(`Undecodable outbox payload: ${message}`, 2_000), now, now, candidate.id);
           continue;
         }
         if (text.length === 0) {
@@ -292,12 +293,10 @@ export class OutboxService {
    * to the raw provider room id for rows written before the room was re-keyed.
    */
   static pendingForRoom(roomKey: string, platform?: string, limit = 50): PendingOutboxRow[] {
-    // Same guard as `InboxService.findByRoom`: an empty key matched the
-    // `chat_room_id IN ('')` fallback and returned rows belonging to no room.
-    if (!roomKey) return [];
-    const ids = [roomKey];
-    const remote = remoteRoomIdFromKey(roomKey);
-    if (remote) ids.push(remote);
+    // Same guard as `InboxService.findByRoom`: an empty/whitespace key
+    // matched the `chat_room_id IN ('')` fallback (or built `IN ()` SQL).
+    if (!roomKey.trim()) return [];
+    const ids = legacyRoomCandidates(roomKey);
     const placeholders = ids.map(() => '?').join(',');
     const roomKeyColumn = 'room_key';
     const params: SQLQueryBindings[] = [...ids, ...ids, platform ?? null, platform ?? null, Math.max(1, Math.min(500, limit))];
@@ -387,7 +386,7 @@ export class OutboxService {
       logger.warn({ id, owner }, '[Outbox] fail() called on a row not owned by this worker (already completed, dead-lettered, or leased elsewhere)');
       return 'not_owned';
     }
-    const deadline = now + exponentialBackoff(current.attemptCount, { baseMs: 5_000 });
+    const deadline = now + exponentialBackoff(current.attemptCount, { baseMs: LEDGER_BASE_BACKOFF_MS });
     const row = sqlite
       .query<{ attemptCount: number }, [number, string, number, number, string, string]>(
         `UPDATE message_outbox
@@ -400,7 +399,7 @@ export class OutboxService {
          WHERE id = ? AND state = 'leased' AND lease_owner = ?
          RETURNING attempt_count AS attemptCount`,
       )
-      .get(MAX_ATTEMPTS, message.slice(0, 2_000), deadline, now, id, owner);
+      .get(MAX_ATTEMPTS, message, deadline, now, id, owner);
     if (!row) {
       logger.warn({ id, owner }, '[Outbox] fail() called on a row not owned by this worker (already completed, dead-lettered, or leased elsewhere)');
       return 'not_owned';

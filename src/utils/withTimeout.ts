@@ -120,6 +120,23 @@ function validateTimeout(timeoutMs: number): void {
 }
 
 /**
+ * Stop a timer service and wait (bounded) for the run already in flight, so
+ * a shutdown does not close the database underneath it. Shared by
+ * `Scheduler` and `DigestService`, whose `stop()` + `stopAndDrain()` were
+ * byte-identical copies — judged by the same "used by every service" rule
+ * as {@link drainWithin} below.
+ */
+export async function drainServiceStop(
+  stop: () => void,
+  inflight: Promise<unknown> | null,
+  graceMs = 10_000,
+): Promise<void> {
+  stop();
+  if (!inflight) return;
+  await drainWithin(inflight, graceMs);
+}
+
+/**
  * Wait for `work` to settle, but no longer than `graceMs`.
  *
  * Used by every service's `stopAndDrain` so a shutdown waits for the pass that

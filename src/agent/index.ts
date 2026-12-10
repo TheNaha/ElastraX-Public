@@ -39,7 +39,7 @@ import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { runWithUsageContext } from '../utils/usageContext';
-import { claimBudgetWarning, getRoomDailyBudget, sumRoomTokens, usagePercent, utcDayStart } from '../db/tokenUsage';
+import { claimBudgetWarning, getRoomBudgetUsage } from '../db/tokenUsage';
 import {
   getToolByName,
   getAuthorizedTool,
@@ -1106,16 +1106,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // return so passive group chatter the bot was never addressed in can
     // never produce an unsolicited warning reply.
     try {
-      const budget = getRoomDailyBudget();
-      if (budget > 0) {
-        const percent = usagePercent(roomIdentity.roomKey);
-        if (percent >= 80) {
-          const band = claimBudgetWarning(roomIdentity.roomKey, percent);
-          if (band !== null) {
-            const used = sumRoomTokens(roomIdentity.roomKey, utcDayStart());
-            const values = { percent: String(percent), used: String(used), budget: String(budget) };
-            await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
-          }
+      // One SUM for budget+used+percent: the warning path previously
+      // re-SUMmed the same window for the message after claiming.
+      const { budget, used, percent } = getRoomBudgetUsage(roomIdentity.roomKey);
+      if (budget > 0 && percent >= 80) {
+        const band = claimBudgetWarning(roomIdentity.roomKey, percent);
+        if (band !== null) {
+          const values = { percent: String(percent), used: String(used), budget: String(budget) };
+          await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
         }
       }
     } catch (error) {

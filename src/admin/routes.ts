@@ -516,6 +516,9 @@ const el = (tag, attrs, ...kids) => {
 
 const num = n => (typeof n === 'number' ? n.toLocaleString() : (n ?? '—'));
 const pct = n => (typeof n === 'number' ? (n * 100).toFixed(1) + '%' : '—');
+// Surrogate-safe truncation for display text (client copy of clampTextEnd):
+// a plain slice can end between the halves of an astral character.
+const clampEnd = (s, n) => { s = String(s); if (s.length <= n) return s; const c = s.charCodeAt(n - 1); return s.slice(0, c >= 0xd800 && c <= 0xdbff ? n - 1 : n); };
 // The stranded table lists received + processing + failed; the headline stat
 // used to read only 'received', so a mailbox full of failed rows reported 0.
 const strandedInbox = states => (states.received || 0) + (states.processing || 0) + (states.failed || 0);
@@ -602,7 +605,7 @@ const VIEWS = {
           name,
           el('span', { class: 'tag ' + (v.status === 'healthy' ? 'on' : 'off') }, v.status),
           new Date(v.lastChecked).toLocaleTimeString(),
-          v.error ? v.error.slice(0, 80) : '—',
+          v.error ? clampEnd(v.error, 80) : '—',
         ]))),
       card('Token spend by model', table(['Model', 'Prompt', 'Completion', 'Total'],
         ((d.tokens && d.tokens.models) || []).map(m => [m.model, num(m.prompt), num(m.completion), num(m.total)]))),

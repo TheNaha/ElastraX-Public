@@ -16,6 +16,7 @@ import { SSEDecoder, type SSEDecoderOptions } from './sse';
 import { chatCompletionsUrl } from './endpoint';
 import { MAX_TOOL_CALLS_PER_RESPONSE } from './streaming';
 import { safeErrorMessage } from '../utils/errorUtils';
+import { clampTextEnd } from '../utils/textUtils';
 import { timeoutSignal } from '../utils/withTimeout';
 import { readResponseTextBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
 import {
@@ -261,7 +262,7 @@ export class AIClient {
       // such rather than as "<unreadable>", so the log says why it is missing.
       const rawErrText = await readResponseTextBounded(response, 64 * 1024, 'LLM error body')
         .catch((error: unknown) => (error instanceof ResponseBodyTooLargeError ? '<error body exceeds 64 KiB>' : '<unreadable>'));
-      const errText = rawErrText.length > 500 ? `${rawErrText.slice(0, 500)}…(truncated)` : rawErrText;
+      const errText = rawErrText.length > 500 ? `${clampTextEnd(rawErrText, 500)}…(truncated)` : rawErrText;
       const elapsed = opts.startTime === undefined ? undefined : Date.now() - opts.startTime;
       log.error({ status: response.status, errText, elapsed }, opts.errorLabel);
       // Avoid leaking the raw error body (may contain API keys or internal details)
@@ -406,7 +407,7 @@ export class AIClient {
       const described = isPlainObject(value.error)
         ? (typeof value.error.message === 'string' ? value.error.message : JSON.stringify(value.error))
         : String(value.error);
-      throw new AIProtocolError('invalid_chunk', `Provider reported an error mid-stream: ${described.slice(0, 200)}`);
+      throw new AIProtocolError('invalid_chunk', `Provider reported an error mid-stream: ${clampTextEnd(described, 200)}`);
     }
     // OpenAI-compatible gateways end a stream with a usage-only chunk
     // (`{"usage":{...}}`, no `choices`) when usage reporting is requested. It is

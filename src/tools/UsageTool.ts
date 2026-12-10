@@ -9,7 +9,7 @@
 import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
-import { getRoomDailyBudget, sumRoomTokens, sumRoomTokensByModel, usagePercent, utcDayStart } from '../db/tokenUsage';
+import { getRoomBudgetUsage, sumRoomTokens, sumRoomTokensByModel } from '../db/tokenUsage';
 import { t, normalizeLocale } from '../utils/i18n';
 
 type UsageArgs = ToolArgs & {
@@ -59,13 +59,15 @@ export class UsageTool extends BaseTool<UsageArgs> {
     const roomKey = ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId);
     const now = new Date();
     const since = new Date(now.getTime() - days * DAY_MS);
-    const budget = getRoomDailyBudget();
+    // One SUM feeds both the "today" line and the budget percent (the
+    // percent previously re-SUMmed the same window).
+    const { budget, used: todayUsed, percent } = getRoomBudgetUsage(roomKey, now);
 
     const lines = [
-      t(lang, 'usage.today', { tokens: String(sumRoomTokens(roomKey, utcDayStart(now))) }),
+      t(lang, 'usage.today', { tokens: String(todayUsed) }),
       t(lang, 'usage.window', { days: String(days), tokens: String(sumRoomTokens(roomKey, since)) }),
       budget > 0
-        ? t(lang, 'usage.budget', { budget: String(budget), percent: String(usagePercent(roomKey, now)) })
+        ? t(lang, 'usage.budget', { budget: String(budget), percent: String(percent) })
         : t(lang, 'usage.unlimited'),
     ];
 

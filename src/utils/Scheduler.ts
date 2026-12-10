@@ -5,7 +5,7 @@ import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t, normalizeLocale } from './i18n';
 import { exponentialBackoff } from './backoff';
-import { drainWithin, withCancellableTimeout } from './withTimeout.js';
+import { drainServiceStop, withCancellableTimeout } from './withTimeout.js';
 import {
   canonicalRoomKeyForStoredRoom,
   keyPlatformOf,
@@ -402,10 +402,7 @@ export class Scheduler {
    * shutdown does not close the database underneath it.
    */
   static async stopAndDrain(graceMs = 10_000): Promise<void> {
-    this.stop();
-    const inflight = this.inflight;
-    if (!inflight) return;
-    await drainWithin(inflight, graceMs);
+    await drainServiceStop(() => this.stop(), this.inflight, graceMs);
   }
 
   private static runOnce(): void {
@@ -739,7 +736,12 @@ export class Scheduler {
         // emitted once at most, not once per item.
         const deferrals = (calendarDeferrals.get(item.id) ?? 0) + 1;
         calendarDeferrals.set(item.id, deferrals);
-        if (!this.calendarDeferWarned) {
+        // The per-tick warning is gated to the pre-cap window: past
+        // `CALENDAR_MAX_DEFERRALS` the paced error line below (every
+        // `CALENDAR_DEFER_WARN_EVERY_TICKS` deferrals) is the only signal,
+        // so a permanently unroutable item cannot log once per 30 s tick
+        // forever.
+        if (!this.calendarDeferWarned && deferrals < CALENDAR_MAX_DEFERRALS) {
           this.calendarDeferWarned = true;
           logger.warn(
             { id: item.id, platform: item.platform, deferrals },

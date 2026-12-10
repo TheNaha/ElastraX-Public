@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { eq, inArray } from 'drizzle-orm';
-import { db } from '../src/db';
+import { db, sqlite } from '../src/db';
 import { chatRooms, messages } from '../src/db/schema';
 import { ChatSearchTool } from '../src/tools/ChatSearchTool';
 import type { MessageContext } from '../src/core/MessageContext';
@@ -123,6 +123,16 @@ describe('ChatSearchTool', () => {
     const wide = await tool.execute({ query: 'flux', days: 3 }, ctx);
     expect(wide).toContain('*3*');
     expect(wide).toContain('ancient flux note');
+  });
+
+  test('a corrupt created_at degrades to a placeholder instead of throwing', async () => {
+    // Pass-24 CB-4: a hand-imported/corrupt `created_at` (text, NaN,
+    // Infinity) must not RangeError the whole result list.
+    sqlite.run("UPDATE messages SET created_at = 'not-a-date' WHERE chat_room_id = ? AND content LIKE '%flux capacitor needs%'", [ROOM_A_ID]);
+    const result = await tool.execute({ query: 'flux capacitor' }, ctx);
+    expect(result).toContain('*2*');
+    expect(result).toContain('—');
+    expect(result).toContain('flux capacitor needs plutonium');
   });
 
 });

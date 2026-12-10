@@ -3,7 +3,7 @@ import { healthMetrics } from './HealthMetrics';
 import { getErrorMessage, safeErrorMessage } from './errorUtils';
 import { resolveLLMTargets } from '../config/llm';
 import { getYtDlpPath } from '../config/runtime';
-import { spawn } from 'node:child_process';
+import { runBoundedProcess } from '../providers/process';
 
 const log = logger.child({ module: 'HealthMonitor' });
 const PING_INTERVAL_MS = 60_000;
@@ -22,8 +22,12 @@ function validateUrl(url: string): void {
       throw new Error(`Invalid protocol: ${parsedUrl.protocol}`);
     }
   } catch (error) {
-    const raw = safeErrorMessage(error, Number.POSITIVE_INFINITY);
-    if (raw.includes('Invalid protocol')) {
+    // Check the raw message, not the sanitised one: `safeErrorMessage` with
+    // a non-safe-integer cap returns '' (clampTextEnd's guard), so the
+    // fast-path rethrow below would never fire and the original error
+    // instance would be silently re-wrapped.
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Invalid protocol')) {
       throw error;
     }
     throw new Error(`Invalid URL for health check: ${url}: ${safeErrorMessage(error)}`, { cause: error });
@@ -32,34 +36,32 @@ function validateUrl(url: string): void {
 
 type HealthCheck = () => Promise<void>;
 
-function endpoint(baseUrl: string, path: string): string {
+/** Shared base-URL guard for the two shapes below (protocol + no credentials). */
+function parseBaseHttpUrl(baseUrl: string, label: string): URL {
   const url = new URL(baseUrl);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('Health-check URL must use HTTP or HTTPS');
+    throw new Error(`${label} URL must use HTTP or HTTPS`);
   }
   if (url.username || url.password) {
-    throw new Error('Health-check URL must not contain credentials');
+    throw new Error(`${label} URL must not contain credentials`);
   }
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   url.search = '';
   url.hash = '';
+  return url;
+}
+
+function endpoint(baseUrl: string, path: string): string {
+  const url = parseBaseHttpUrl(baseUrl, 'Health-check');
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   return url.toString();
 }
 
 function openAiModelsUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('LLM health-check URL must use HTTP or HTTPS');
-  }
-  if (url.username || url.password) {
-    throw new Error('LLM health-check URL must not contain credentials');
-  }
+  const url = parseBaseHttpUrl(baseUrl, 'LLM health-check');
   url.pathname = url.pathname
     .replace(/\/chat\/completions\/?$/i, '')
     .replace(/\/+$/, '');
   url.pathname = `${url.pathname}/models`;
-  url.search = '';
-  url.hash = '';
   return url.toString();
 }
 
@@ -198,49 +200,20 @@ export class HealthMonitor {
   }
 
   private async pingYtDlp(): Promise<void> {
-    const ytDlpPath = getYtDlpPath();
     try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(ytDlpPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
-        let stdout = '';
-        let stderr = '';
-        // Cleared once the child settles: the kill timer otherwise survived every
-        // successful check for ten more seconds, holding this closure alive.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const settle = (): void => {
-          if (timer !== undefined) {
-            clearTimeout(timer);
-            timer = undefined;
-          }
-        };
-        child.stdout?.on('data', (chunk: Buffer | string) => {
-          stdout += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        });
-        child.stderr?.on('data', (chunk: Buffer | string) => {
-          stderr += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        });
-        child.on('close', (code) => {
-          settle();
-          if (code === 0) resolve();
-          else reject(new Error(`exit code ${code}: ${stderr.trim() || stdout.trim()}`));
-        });
-        child.on('error', (error) => {
-          settle();
-          reject(new Error(`spawn failed: ${error.message}`));
-        });
-        timer = setTimeout(() => {
-          settle();
-          // `SIGTERM` alone let a probe that ignores it survive: the promise
-          // rejected and the next tick spawned another child, so a wedged
-          // `yt-dlp` accumulated one process (and its pipes) per minute for the
-          // life of the bot. Escalate immediately and release the pipes, the way
-          // `providers/process.ts` terminates tracked children.
-          child.kill('SIGKILL');
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          reject(new Error('timed out'));
-        }, 10_000);
-        timer.unref?.();
+      // Bounded runner, like every other child process in the codebase:
+      // byte-capped pipes, semaphore, and SIGTERM→SIGKILL escalation are
+      // inside it, and a non-zero exit already rejects there. The previous
+      // hand-rolled probe accumulated uncapped stdout/stderr and needed
+      // its own kill timer; a wedged probe used to leave one process (and
+      // its pipes) per minute for the life of the bot.
+      await runBoundedProcess({
+        command: getYtDlpPath(),
+        args: ['--version'],
+        kind: 'yt-dlp',
+        timeoutMs: 10_000,
+        stdoutLimitBytes: 64 * 1024,
+        stderrLimitBytes: 64 * 1024,
       });
       healthMetrics.setServiceHealth('yt-dlp', 'healthy');
     } catch (error) {

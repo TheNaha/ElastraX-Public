@@ -151,6 +151,34 @@ export function remoteRoomIdFromKey(value: string): string | null {
 }
 
 /**
+ * Candidate room identifiers for a dual read: the canonical key plus the raw
+ * provider room id it encodes, so rows written before the room was re-keyed
+ * stay visible. Trimmed, de-duplicated, empties dropped. This derivation was
+ * re-implemented at six call sites with subtly different shapes (push vs
+ * ternary vs dedupe); one helper keeps the candidate set identical
+ * everywhere.
+ */
+export function legacyRoomCandidates(roomKey: string): string[] {
+  const value = roomKey.trim();
+  if (!value) return [];
+  const remote = remoteRoomIdFromKey(value);
+  return remote && remote !== value ? [value, remote] : [value];
+}
+
+/**
+ * The `chat_rooms.id`-form candidates for a key: the raw remote id when the
+ * input is a canonical key, else the input itself. (Legacy rows carry the
+ * raw id in `id`; canonical rows carry it in `roomKey` — callers that probe
+ * by `id` use this form.)
+ */
+export function legacyRoomIdCandidates(roomKey: string): string[] {
+  const value = roomKey.trim();
+  if (!value) return [];
+  const remote = remoteRoomIdFromKey(value);
+  return remote ? [remote] : [value];
+}
+
+/**
  * Resolve the canonical key for a room, registering it when unknown. Falls back
  * to the derived key if the registry cannot be reached.
  */

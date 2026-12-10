@@ -12,7 +12,7 @@ import { eq } from 'drizzle-orm';
 import { db } from './index';
 import { chatRooms, type ChatRoom } from './schema';
 import { readBooleanEnv } from '../config/runtime';
-import { remoteRoomIdFromKey } from '../messaging/roomKeys';
+import { legacyRoomIdCandidates } from '../messaging/roomKeys';
 import { logger } from '../utils/logger';
 import { t, type Locale } from '../utils/i18n';
 
@@ -81,7 +81,6 @@ export function buildRoomConfigUpdate<K extends RoomConfigKey>(key: K, value: Ex
 }
 
 function updateRoomConfig(roomKey: string, set: RoomConfigUpdate): boolean {
-  const remote = remoteRoomIdFromKey(roomKey);
   try {
     const byKey = db.update(chatRooms)
       .set(set)
@@ -89,7 +88,7 @@ function updateRoomConfig(roomKey: string, set: RoomConfigUpdate): boolean {
       .returning({ id: chatRooms.id })
       .all();
     if (byKey.length > 0) return true;
-    for (const candidate of remote ? [remote] : [roomKey]) {
+    for (const candidate of legacyRoomIdCandidates(roomKey)) {
       const byId = db.update(chatRooms)
         .set(set)
         .where(eq(chatRooms.id, candidate))

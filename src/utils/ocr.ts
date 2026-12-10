@@ -13,6 +13,7 @@
  * embellishing produces a worse knowledge base than one that transcribes.
  */
 import { getModelRouter } from './ModelRouter';
+import { NoCandidateProvidersError } from '../ai/errors';
 import { readIntegerEnv } from '../config/runtime';
 import { logger } from './logger';
 import { abortable } from './withTimeout';
@@ -108,14 +109,31 @@ export async function transcribeImage(
   // `signal` was accepted and never used, so a cancelled or timed-out turn kept
   // a paid vision request alive until the model answered. The router has no
   // signal parameter, so free the caller with the documented helper instead.
+  // Hard-narrow to vision-capable providers (same filter as `/look`): without
+  // it, failover could land on a text-only provider, which strips the image
+  // to placeholder text — and that placeholder would be transcribed and
+  // indexed as document content instead of failing honestly.
   const request = router.chatCompletion(
     messages,
     undefined,
     0,
     config.maxOutputTokens,
     config.tier,
+    { providerFilter: provider => provider.supportsImage },
   );
-  const response = options.signal ? await abortable(request, options.signal) : await request;
+  const response = await (async (): Promise<Awaited<typeof request>> => {
+    try {
+      return options.signal ? await abortable(request, options.signal) : await request;
+    } catch (error) {
+      // No vision provider configured is a configuration fact, not a provider
+      // fault: surface it in the same plain-language form as the other throws
+      // above (callers render these verbatim), not the router's class name.
+      if (error instanceof NoCandidateProvidersError) {
+        throw new Error('No vision-capable AI provider is configured; OCR needs one.', { cause: error });
+      }
+      throw error;
+    }
+  })();
   // The provider may answer with a string, `{text}` parts, a refusal or
   // `output_text`; reading only a string `content` reported "empty" for the rest.
   const text = cleanTranscription(assistantMessageText(response));

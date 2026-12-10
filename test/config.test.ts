@@ -484,8 +484,8 @@ describe("Config Validation", () => {
   test("reader-tolerant integer knobs accept what their readers accept", () => {
     // Pass-23 review: MEDIA_STORAGE_MAX_FILES (Number + >0, accepts
     // 1e3), FEEDBACK_MAX_PER_DAY (floors fractions, 0→1) and
-    // EMBEDDING_TIMEOUT_MS (parseInt + >0, unbounded) must boot with
-    // values that take effect today; only reader-ignored values fail.
+    // EMBEDDING_TIMEOUT_MS (strict + >0, unbounded) must boot with values
+    // that take effect today; only reader-ignored values fail.
     expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "1e3" })).not.toThrow();
     expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "5000000" })).not.toThrow();
     expect(() => validateEnv({ ...baseValidEnv, MEDIA_STORAGE_MAX_FILES: "0" })).toThrow("Environment validation failed");
@@ -494,6 +494,23 @@ describe("Config Validation", () => {
     expect(() => validateEnv({ ...baseValidEnv, FEEDBACK_MAX_PER_DAY: "abc" })).toThrow("Environment validation failed");
     expect(() => validateEnv({ ...baseValidEnv, EMBEDDING_TIMEOUT_MS: "9999999" })).not.toThrow();
     expect(() => validateEnv({ ...baseValidEnv, AI_MAX_RESPONSE_BYTES: "5000000000" })).not.toThrow();
+    // Pass-24 CB-7: the reader now shares the strict syntax, so the
+    // trailing-junk forms `parseInt` used to accept are rejected here
+    // (and fall back at read time) instead of silently taking effect.
+    expect(() => validateEnv({ ...baseValidEnv, EMBEDDING_TIMEOUT_MS: "8000ms" })).toThrow("Environment validation failed");
+    expect(() => validateEnv({ ...baseValidEnv, EMBEDDING_TIMEOUT_MS: "8000.5" })).toThrow("Environment validation failed");
+  });
+
+  test("KB_OCR_ENABLED rejects values outside the reader's enable/disable sets", () => {
+    // Pass-24 CB-8: the negation-only reader enables OCR for any
+    // unrecognised value, so a typo like "fales" silently turned on paid
+    // vision calls. Startup validation mirrors the reader's syntax.
+    for (const bad of ["fales", "ture", "enabled", "2"]) {
+      expect(() => validateEnv({ ...baseValidEnv, KB_OCR_ENABLED: bad })).toThrow("Environment validation failed");
+    }
+    for (const good of ["", "true", "false", "1", "0", "yes", "no", "on", "off", " TRUE "]) {
+      expect(() => validateEnv({ ...baseValidEnv, KB_OCR_ENABLED: good })).not.toThrow();
+    }
   });
 
   test("rejects out-of-range values for warn-and-fallback integer knobs", () => {

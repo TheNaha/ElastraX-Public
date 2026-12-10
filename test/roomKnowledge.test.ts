@@ -117,6 +117,39 @@ describe('room document ingestion', () => {
     await expect(ingestRoomDocument({ roomKey: ROOM_A, source: 'big', text: 'x'.repeat(MAX_DOCUMENT_CHARS + 1) }))
       .rejects.toThrow(/above the .* character limit/i);
   });
+
+  test('a custom embedder with no global embedding config ingests instead of throwing', async () => {
+    // Pass-24 reviewer catch: the inline-embed path called
+    // `getCurrentSpace()` unconditionally, so a caller-supplied embedder
+    // with no global config aborted the whole ingest before any row was
+    // inserted. The contract is the pre-pass-24 one: chunks land (bare if
+    // no space can name them) and the ingest resolves.
+    //
+    // Deliberately NOT asserted: `embedded === 0` / null embedding columns.
+    // `updateMemoryEmbedding` is `mock.module`d by MemoryTool.test.ts to
+    // always return true, and that mock leaks into this process in a
+    // non-isolated run — the fallback count is ambient-state dependent.
+    // What must hold everywhere: no throw, every chunk persisted.
+    const savedKeys = ['EMBEDDING_API_URL', 'EMBEDDING_MODEL'] as const;
+    const saved = savedKeys.map(key => [key, process.env[key]] as const);
+    for (const key of savedKeys) delete process.env[key];
+    try {
+      const result = await ingestRoomDocument({
+        roomKey: ROOM_A,
+        source: 'custom.md',
+        text: 'Custom embedder document body text for bare ingest.',
+        embed: async () => new Float32Array([1, 0, 0]),
+      });
+      expect(result.chunkCount).toBeGreaterThan(0);
+      const rows = await db.select().from(memories).where(eq(memories.category, DOCUMENT_CATEGORY));
+      expect(rows.length).toBe(result.chunkCount);
+    } finally {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
 });
 
 describe('room knowledge retrieval', () => {
