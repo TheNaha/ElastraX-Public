@@ -5,7 +5,7 @@ import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t, normalizeLocale } from './i18n';
 import { exponentialBackoff } from './backoff';
-import { drainWithin, withCancellableTimeout } from './withTimeout.js';
+import { drainServiceStop, withCancellableTimeout } from './withTimeout.js';
 import {
   canonicalRoomKeyForStoredRoom,
   keyPlatformOf,
@@ -402,10 +402,7 @@ export class Scheduler {
    * shutdown does not close the database underneath it.
    */
   static async stopAndDrain(graceMs = 10_000): Promise<void> {
-    this.stop();
-    const inflight = this.inflight;
-    if (!inflight) return;
-    await drainWithin(inflight, graceMs);
+    await drainServiceStop(() => this.stop(), this.inflight, graceMs);
   }
 
   private static runOnce(): void {

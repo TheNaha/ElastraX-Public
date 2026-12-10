@@ -16,10 +16,8 @@ export interface SendMediaOptions {
   /** If true, audio is sent as a WhatsApp voice note (PTT) */
   ptt?: boolean;
   durationSeconds?: number;
-  /** Path to a file on disk. When set, providers read/stream from disk instead of a buffer. */
+  /** Path to a file on disk. When set, providers read from disk instead of a buffer. */
   path?: string;
-  /** Readable stream. When set, providers pipe from the stream instead of buffering. */
-  stream?: NodeJS.ReadableStream;
 }
 
 export type SendMediaInput = Buffer | SendMediaOptions;

@@ -3,7 +3,7 @@ import { healthMetrics } from './HealthMetrics';
 import { getErrorMessage, safeErrorMessage } from './errorUtils';
 import { resolveLLMTargets } from '../config/llm';
 import { getYtDlpPath } from '../config/runtime';
-import { spawn } from 'node:child_process';
+import { runBoundedProcess } from '../providers/process';
 
 const log = logger.child({ module: 'HealthMonitor' });
 const PING_INTERVAL_MS = 60_000;
@@ -200,50 +200,23 @@ export class HealthMonitor {
   }
 
   private async pingYtDlp(): Promise<void> {
-    const ytDlpPath = getYtDlpPath();
     try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(ytDlpPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
-        let stdout = '';
-        let stderr = '';
-        // Cleared once the child settles: the kill timer otherwise survived every
-        // successful check for ten more seconds, holding this closure alive.
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const settle = (): void => {
-          if (timer !== undefined) {
-            clearTimeout(timer);
-            timer = undefined;
-          }
-        };
-        child.stdout?.on('data', (chunk: Buffer | string) => {
-          stdout += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        });
-        child.stderr?.on('data', (chunk: Buffer | string) => {
-          stderr += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        });
-        child.on('close', (code) => {
-          settle();
-          if (code === 0) resolve();
-          else reject(new Error(`exit code ${code}: ${stderr.trim() || stdout.trim()}`));
-        });
-        child.on('error', (error) => {
-          settle();
-          reject(new Error(`spawn failed: ${error.message}`));
-        });
-        timer = setTimeout(() => {
-          settle();
-          // `SIGTERM` alone let a probe that ignores it survive: the promise
-          // rejected and the next tick spawned another child, so a wedged
-          // `yt-dlp` accumulated one process (and its pipes) per minute for the
-          // life of the bot. Escalate immediately and release the pipes, the way
-          // `providers/process.ts` terminates tracked children.
-          child.kill('SIGKILL');
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          reject(new Error('timed out'));
-        }, 10_000);
-        timer.unref?.();
+      // Bounded runner, like every other child process in the codebase:
+      // byte-capped pipes and SIGTERM→SIGKILL escalation are inside it. The
+      // previous hand-rolled probe accumulated uncapped stdout/stderr and
+      // needed its own kill timer; a wedged probe used to leave one process
+      // (and its pipes) per minute for the life of the bot.
+      const result = await runBoundedProcess({
+        command: getYtDlpPath(),
+        args: ['--version'],
+        kind: 'yt-dlp',
+        timeoutMs: 10_000,
+        stdoutLimitBytes: 64 * 1024,
+        stderrLimitBytes: 64 * 1024,
       });
+      if (result.code !== 0) {
+        throw new Error(`exit code ${result.code}: ${result.stderr.toString('utf8').trim() || result.stdout.toString('utf8').trim()}`);
+      }
       healthMetrics.setServiceHealth('yt-dlp', 'healthy');
     } catch (error) {
       healthMetrics.setServiceHealth('yt-dlp', 'unhealthy', getErrorMessage(error));

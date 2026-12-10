@@ -12,7 +12,7 @@
 import { eq } from 'drizzle-orm';
 import { db } from './index';
 import { chatRooms } from './schema';
-import { remoteRoomIdFromKey } from '../messaging/roomKeys';
+import { legacyRoomIdCandidates } from '../messaging/roomKeys';
 import { logger } from '../utils/logger';
 
 /**
@@ -23,14 +23,13 @@ import { logger } from '../utils/logger';
  * room is unknown, which lets callers fall back to their own default.
  */
 export function getRoomLanguage(roomKey: string): string | null {
-  const remote = remoteRoomIdFromKey(roomKey);
   try {
     const byKey = db.select({ language: chatRooms.language })
       .from(chatRooms)
       .where(eq(chatRooms.roomKey, roomKey))
       .all()[0];
     if (byKey?.language) return byKey.language;
-    for (const candidate of remote ? [remote] : [roomKey]) {
+    for (const candidate of legacyRoomIdCandidates(roomKey)) {
       const row = db.select({ language: chatRooms.language })
         .from(chatRooms)
         .where(eq(chatRooms.id, candidate))
@@ -50,7 +49,6 @@ export function getRoomLanguage(roomKey: string): string | null {
 export function setRoomLanguage(roomKey: string, language: string): boolean {
   const normalized = language.trim().toLowerCase();
   if (!normalized) return false;
-  const remote = remoteRoomIdFromKey(roomKey);
   try {
     const byKey = db.update(chatRooms)
       .set({ language: normalized })
@@ -58,7 +56,7 @@ export function setRoomLanguage(roomKey: string, language: string): boolean {
       .returning({ id: chatRooms.id })
       .all();
     if (byKey.length > 0) return true;
-    for (const candidate of remote ? [remote] : [roomKey]) {
+    for (const candidate of legacyRoomIdCandidates(roomKey)) {
       const byId = db.update(chatRooms)
         .set({ language: normalized })
         .where(eq(chatRooms.id, candidate))

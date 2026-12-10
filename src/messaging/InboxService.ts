@@ -3,7 +3,8 @@ import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite } from '../db';
 import { exponentialBackoff } from '../utils/backoff';
 import type { MessageContext } from '../core/MessageContext';
-import { remoteRoomIdFromKey, roomKeyForContext } from './roomKeys';
+import { legacyRoomCandidates, roomKeyForContext } from './roomKeys';
+import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS } from './ledger';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { isUsableProviderMessageId } from '../agent/messageId';
 import { getAIRequestConfig, getMaxToolIterations, getToolTimeoutMs } from '../config/runtime';
@@ -31,7 +32,7 @@ function resolveInboxLeaseMs(): number {
 }
 
 const LEASE_MS = resolveInboxLeaseMs();
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = LEDGER_MAX_ATTEMPTS;
 
 export type InboxAdmission = {
   id: number;
@@ -116,9 +117,7 @@ export class InboxService {
    */
   static findByRoom(roomKey: string, platform?: string, limit = 50): InboxRoomRow[] {
     if (!roomKey) return [];
-    const ids = [roomKey];
-    const remote = remoteRoomIdFromKey(roomKey);
-    if (remote) ids.push(remote);
+    const ids = legacyRoomCandidates(roomKey);
     const placeholders = ids.map(() => '?').join(',');
     const keyColumn = 'room_key';
     const params: SQLQueryBindings[] = [...ids, ...ids, platform ?? null, platform ?? null, Math.max(1, Math.min(500, limit))];
@@ -178,7 +177,7 @@ export class InboxService {
     return Number(result.changes) === 1;
   }
 
-  static deferUnclaimed(id: number, error: unknown, delayMs = 5_000): void {
+  static deferUnclaimed(id: number, error: unknown, delayMs = LEDGER_BASE_BACKOFF_MS): void {
     const now = Date.now();
     const message = safeErrorMessage(error, 2_000);
     sqlite
@@ -188,7 +187,7 @@ export class InboxService {
              attempt_count = attempt_count + 1, last_error = ?, available_at = ?, updated_at = ?
          WHERE id = ? AND state = 'received'`,
       )
-      .run(MAX_ATTEMPTS, message.slice(0, 2_000), now + delayMs, now, id);
+      .run(MAX_ATTEMPTS, message, now + delayMs, now, id);
   }
 
   /**
@@ -214,7 +213,7 @@ export class InboxService {
       )
       .get(id, owner);
     if (!current) return 'not_owned';
-    const deadline = now + exponentialBackoff(current.attemptCount, { baseMs: 5_000 });
+    const deadline = now + exponentialBackoff(current.attemptCount, { baseMs: LEDGER_BASE_BACKOFF_MS });
     const row = sqlite
       .query<{ attemptCount: number }, [number, string, number, number, number, string]>(
         `UPDATE message_inbox
@@ -227,7 +226,7 @@ export class InboxService {
          WHERE id = ? AND state = 'processing' AND lease_owner = ?
          RETURNING attempt_count AS attemptCount`,
       )
-      .get(MAX_ATTEMPTS, message.slice(0, 2_000), deadline, now, id, owner);
+      .get(MAX_ATTEMPTS, message, deadline, now, id, owner);
     if (!row) return 'not_owned';
     const deadLettered = row.attemptCount >= MAX_ATTEMPTS;
     return deadLettered ? 'dead_letter' : 'retry';

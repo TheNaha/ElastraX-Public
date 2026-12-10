@@ -196,13 +196,39 @@ export async function ingestRoomDocument(options: {
   // concurrent ingests could both pass it. The transaction also means a failure
   // part-way leaves no orphan chunk rows under a document id the caller never
   // received.
-  const insertRows = contents.map((content, ordinal) => ({
-    id: `${documentId}_${ordinal}`,
-    ownerId: roomKey,
-    content,
-    category: DOCUMENT_CATEGORY,
-    created_at: new Date(),
-  }));
+  // Vectors were computed above, before any row exists: fold them into the
+  // insert instead of a second pass of per-chunk UPDATEs (up to 2 000
+  // round-trips per large document). A `getCurrentSpace` throw now aborts
+  // before the transaction, so no orphan chunk rows survive — strictly
+  // better than insert-then-throw. Chunks without a vector (embedding
+  // disabled or a batch gap) insert bare and take the fallback below.
+  const embeddedIds = new Set<string>();
+  const insertRows = contents.map((content, ordinal) => {
+    const id = `${documentId}_${ordinal}`;
+    const vector = vectors?.[ordinal];
+    if (vector && vector.length > 0) {
+      const space = EmbeddingService.getCurrentSpace(vector.length);
+      embeddedIds.add(id);
+      return {
+        id,
+        ownerId: roomKey,
+        content,
+        category: DOCUMENT_CATEGORY,
+        created_at: new Date(),
+        embedding: float32ToBytes(vector),
+        embeddingModel: space.id,
+        embeddedAt: new Date(),
+      };
+    }
+    return {
+      id,
+      ownerId: roomKey,
+      content,
+      category: DOCUMENT_CATEGORY,
+      created_at: new Date(),
+    };
+  });
+  embedded += embeddedIds.size;
   withImmediateTransaction(sqlite, () => {
     const current = sqlite
       .query<{ count: number; bytes: number }, [string, string]>(
@@ -221,23 +247,12 @@ export async function ingestRoomDocument(options: {
     for (const row of insertRows) db.insert(memories).values(row).run();
   });
 
+  // Fallback only for chunks that inserted without a vector: retry them
+  // one-by-one (a batch gap or a transient embedder failure) rather than
+  // leaving them unsearchable by vector.
   for (const [ordinal, content] of contents.entries()) {
     const id = `${documentId}_${ordinal}`;
-    if (vectors) {
-      const vector = vectors[ordinal];
-      if (vector && vector.length > 0) {
-        const space = EmbeddingService.getCurrentSpace(vector.length);
-        await db.update(memories)
-          .set({
-            embedding: float32ToBytes(vector),
-            embeddingModel: space.id,
-            embeddedAt: new Date(),
-          })
-          .where(eq(memories.id, id));
-        embedded += 1;
-        continue;
-      }
-    }
+    if (embeddedIds.has(id)) continue;
     if (canEmbed) {
       const ok = await updateMemoryEmbedding(id, content, embed ? { embed: async (value: string) => embed(value) } : undefined);
       if (ok) embedded += 1;

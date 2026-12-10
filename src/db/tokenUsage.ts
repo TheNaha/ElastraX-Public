@@ -73,12 +73,23 @@ export function getRoomDailyBudget(env: Record<string, string | undefined> = pro
   return readIntegerEnv(env.ROOM_DAILY_TOKEN_BUDGET, 0, { min: 0, max: Number.MAX_SAFE_INTEGER });
 }
 
+/**
+ * One SUM for the whole budget snapshot: budget, today's used tokens, and
+ * integer percent (0% when unlimited). The agent's warning path and the
+ * `/usage` tool both need used+budget; computing them separately re-SUMs
+ * the same window per turn. `used` is always the real today total (the
+ * `/usage` "today" line needs it even when no budget is configured) —
+ * only `percent` is 0 when unlimited.
+ */
+export function getRoomBudgetUsage(roomKey: string, now: Date = new Date()): { budget: number; used: number; percent: number } {
+  const budget = getRoomDailyBudget();
+  const used = sumRoomTokens(roomKey, utcDayStart(now));
+  return { budget, used, percent: budget > 0 ? Math.floor((used / budget) * 100) : 0 };
+}
+
 /** Integer percent of today's UTC-day budget already spent (0 when unlimited). */
 export function usagePercent(roomKey: string, now: Date = new Date()): number {
-  const budget = getRoomDailyBudget();
-  if (budget <= 0) return 0;
-  const used = sumRoomTokens(roomKey, utcDayStart(now));
-  return Math.floor((used / budget) * 100);
+  return getRoomBudgetUsage(roomKey, now).percent;
 }
 
 /**

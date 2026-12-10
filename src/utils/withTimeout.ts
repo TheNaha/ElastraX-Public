@@ -128,6 +128,23 @@ function validateTimeout(timeoutMs: number): void {
  * in `finally`, `MessageQueue` did not, leaving it alive for the full grace on
  * the fast path.
  */
+/**
+ * Stop a timer service and wait (bounded) for the run already in flight, so
+ * a shutdown does not close the database underneath it. Shared by
+ * `Scheduler` and `DigestService`, whose `stop()` + `stopAndDrain()` were
+ * byte-identical copies — judged by the same "used by every service" rule
+ * as {@link drainWithin} below.
+ */
+export async function drainServiceStop(
+  stop: () => void,
+  inflight: Promise<unknown> | null,
+  graceMs = 10_000,
+): Promise<void> {
+  stop();
+  if (!inflight) return;
+  await drainWithin(inflight, graceMs);
+}
+
 export async function drainWithin(work: Promise<unknown>, graceMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
