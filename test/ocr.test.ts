@@ -27,6 +27,7 @@ mock.module('../src/utils/ModelRouter', () => ({
 }));
 
 const { cleanTranscription, readOcrConfig, isTranscribableMime, transcribeImage } = await import('../src/utils/ocr');
+const { NoCandidateProvidersError } = await import('../src/ai/errors');
 
 describe('cleanTranscription', () => {
   test('returns trimmed text unchanged', () => {
@@ -134,6 +135,28 @@ describe('transcribeImage', () => {
   test('refuses when OCR is disabled', async () => {
     await expect(transcribeImage(image, 'image/png', { config: { ...config, enabled: false } }))
       .rejects.toThrow(/disabled/i);
+  });
+
+  test('hard-narrows to vision-capable providers', async () => {
+    // Pass-24 CB-2: without the filter, failover can land on a text-only
+    // provider, which strips the image to placeholder text — and that
+    // placeholder would be transcribed and indexed as document content.
+    nextReply = 'ok';
+    await transcribeImage(image, 'image/png', { config });
+    const options = lastArgs[5] as { providerFilter?: (provider: { supportsImage: boolean }) => boolean } | undefined;
+    expect(options?.providerFilter).toBeDefined();
+    expect(options!.providerFilter!({ supportsImage: true })).toBe(true);
+    expect(options!.providerFilter!({ supportsImage: false })).toBe(false);
+  });
+
+  test('maps "no vision provider" to a plain-language configuration error', async () => {
+    nextError = new NoCandidateProvidersError('No configured AI provider satisfies the required capability.');
+    try {
+      await expect(transcribeImage(image, 'image/png', { config }))
+        .rejects.toThrow(/No vision-capable AI provider is configured/);
+    } finally {
+      nextError = null;
+    }
   });
 
   test('propagates a model failure rather than indexing an empty document', async () => {

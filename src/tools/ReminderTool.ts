@@ -23,6 +23,7 @@ import { chatRooms, reminders } from '../db/schema';
 import { eq, and } from 'drizzle-orm';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
+import { clampTextEnd } from '../utils/textUtils';
 import { isValidRecurrence, Scheduler } from '../utils/Scheduler';
 import { AGENT_TASK_PREFIX, readScheduledTaskPolicy } from '../utils/scheduledTasks';
 import {
@@ -420,7 +421,7 @@ export class ReminderTool extends BaseTool<ReminderArgs> {  readonly name = 'rem
 
     // Reject recurrence patterns the Scheduler would silently retire at fire time.
     if (recurrence && (!isValidRecurrence(String(recurrence).trim()) || String(recurrence).length > 64)) {
-      return t(lang, 'reminder.invalid_recurrence', { recurrence: String(recurrence).slice(0, 64) });
+      return t(lang, 'reminder.invalid_recurrence', { recurrence: clampTextEnd(String(recurrence), 64) });
     }
 
     const active = collectRows(

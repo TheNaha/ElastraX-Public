@@ -149,7 +149,13 @@ export class ChatSearchTool extends BaseTool<ChatSearchArgs> {
     const items = rows.map(row => {
       const text = row.content.replace(/\s+/g, ' ').trim();
       const snippet = text.length > MAX_SNIPPET_CHARS ? `${clampTextEnd(text, MAX_SNIPPET_CHARS - 1)}…` : text;
-      const date = new Date(Number(row.created_at) * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      // A corrupt/hand-imported `created_at` (text, NaN, Infinity) must not
+      // throw `RangeError` out of the whole result list after a successful
+      // query — fall back to the placeholder instead (mirrors `msToIso`).
+      const createdMs = Number(row.created_at) * 1000;
+      const date = Number.isFinite(createdMs) && Math.abs(createdMs) <= 8.64e15
+        ? new Date(createdMs).toISOString().slice(0, 16).replace('T', ' ')
+        : '—';
       return t(lang, 'chat_search.item', { date, sender: row.sender_name || '—', text: snippet });
     });
     return `${t(lang, 'chat_search.header', { count: String(rows.length), query: rawQuery })}\n\n${items.join('\n')}`;

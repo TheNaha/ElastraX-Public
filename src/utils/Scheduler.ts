@@ -739,7 +739,12 @@ export class Scheduler {
         // emitted once at most, not once per item.
         const deferrals = (calendarDeferrals.get(item.id) ?? 0) + 1;
         calendarDeferrals.set(item.id, deferrals);
-        if (!this.calendarDeferWarned) {
+        // The per-tick warning is gated to the pre-cap window: past
+        // `CALENDAR_MAX_DEFERRALS` the paced error line below (every
+        // `CALENDAR_DEFER_WARN_EVERY_TICKS` deferrals) is the only signal,
+        // so a permanently unroutable item cannot log once per 30 s tick
+        // forever.
+        if (!this.calendarDeferWarned && deferrals < CALENDAR_MAX_DEFERRALS) {
           this.calendarDeferWarned = true;
           logger.warn(
             { id: item.id, platform: item.platform, deferrals },

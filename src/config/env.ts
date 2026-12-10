@@ -296,14 +296,25 @@ export function validateEnv(env: Env = process.env): void {
   validateInteger(env.DIGEST_HOUR_UTC, 'DIGEST_HOUR_UTC', errors, { min: 0, max: 23 });
   validateInteger(env.DIGEST_LOOKBACK_HOURS, 'DIGEST_LOOKBACK_HOURS', errors, { min: 1, max: 720 });
   validateInteger(env.DIGEST_MAX_MESSAGES, 'DIGEST_MAX_MESSAGES', errors, { min: 1, max: 1_000 });
-  // Reader is `parseInt` + `> 0` (`EmbeddingService.ts:106-107`): it
-  // accepts trailing junk (`"8000ms"` → 8000) and any positive value.
-  // Mirrored exactly — only 0/negative/non-numeric (the reader's
-  // fallback cases) fail here, so nothing that took effect stops booting.
+  // Reader is `readIntegerEnv(…, 8_000, { min: 1 })`
+  // (`EmbeddingService.ts:106-107`): strict-integer syntax, any positive
+  // value. Mirrored exactly — this key used to be read with `parseInt`,
+  // which accepted trailing junk the strict validator rejects; the reader
+  // was switched to the shared parser so the two agree (pass 24, CB-7).
   validateInteger(env.EMBEDDING_TIMEOUT_MS, 'EMBEDDING_TIMEOUT_MS', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
   validateInteger(env.SCHEDULED_TASKS_TIMEOUT_MS, 'SCHEDULED_TASKS_TIMEOUT_MS', errors, { min: 5_000, max: 900_000 });
   validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_DAY', errors, { min: 0, max: 10_000 });
   validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY', errors, { min: 0, max: 1_000 });
+  // `KB_OCR_ENABLED` disables on any of `0|false|no|off` and enables
+  // otherwise (`ocr.ts:55`) — a typo like `fales` silently turns on paid
+  // vision calls. Reject values outside disable-set ∪ enable-set, mirroring
+  // the reader's own syntax (DIGEST precedent below).
+  {
+    const raw = (env.KB_OCR_ENABLED ?? '').trim().toLowerCase();
+    if (raw !== '' && !['0', 'false', 'no', 'off', '1', 'true', 'yes', 'on'].includes(raw)) {
+      errors.push('KB_OCR_ENABLED must be 0/false/no/off (disabled) or 1/true/yes/on (enabled)');
+    }
+  }
   validateInteger(env.KB_OCR_TIER, 'KB_OCR_TIER', errors, { min: 0, max: 2 });
   validateInteger(env.KB_OCR_MAX_BYTES, 'KB_OCR_MAX_BYTES', errors, { min: 4_096, max: 10 * 1024 * 1024 });
   validateInteger(env.KB_OCR_MAX_OUTPUT_TOKENS, 'KB_OCR_MAX_OUTPUT_TOKENS', errors, { min: 128, max: 16_000 });

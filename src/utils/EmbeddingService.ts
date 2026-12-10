@@ -1,7 +1,9 @@
 import { createHash } from 'crypto';
 import { logger } from './logger';
 import { getErrorMessage } from './errorUtils';
+import { clampTextEnd } from './textUtils';
 import { readResponseTextBounded } from './httpBody';
+import { readIntegerEnv } from '../config/runtime';
 
 /** One embedding response: 32 inputs x 1536 floats is ~1 MB of JSON at most. */
 const MAX_EMBEDDING_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -103,8 +105,11 @@ export class EmbeddingService {
     const baseUrl = process.env.EMBEDDING_API_URL?.trim() || undefined;
     const apiKey = process.env.EMBEDDING_API_KEY?.trim() || undefined;
     const model = process.env.EMBEDDING_MODEL?.trim() || undefined;
-    const timeoutRaw = Number.parseInt(process.env.EMBEDDING_TIMEOUT_MS ?? '', 10);
-    const timeoutMs = Number.isFinite(timeoutRaw) && timeoutRaw > 0 ? timeoutRaw : 8_000;
+    // Shared strict parser, not `parseInt`: `env.ts` validates this key with
+    // `parseStrictInteger`, and a `parseInt` reader accepts trailing junk
+    // ("8000ms") that the validator rejects — validator and reader must
+    // agree on the syntax or a config stops booting for a value that works.
+    const timeoutMs = readIntegerEnv(process.env.EMBEDDING_TIMEOUT_MS, 8_000, { min: 1 });
     const dimension = readDimension(process.env.EMBEDDING_DIMENSION);
     if (!baseUrl || !model) return null;
     return { baseUrl, apiKey, model, timeoutMs, dimension };
@@ -177,7 +182,7 @@ export class EmbeddingService {
       // whole body before the slice, so a large error page was read in full.
       const detail = await readResponseTextBounded(response, 2_048, 'Embeddings error response')
         .catch(() => '');
-      throw new Error(`Embeddings API responded ${response.status}: ${detail.slice(0, 200)}`);
+      throw new Error(`Embeddings API responded ${response.status}: ${clampTextEnd(detail, 200)}`);
     }
 
     const json = JSON.parse(

@@ -1006,6 +1006,19 @@ export class AppRuntime {
   }
 
   private startBackgroundTasks(): void {
+    // A stop→start cycle in one process re-arms every handle below; clear any
+    // survivor first so the overwritten set cannot leak past
+    // `stopBackgroundTasks` (which only sees the current field values). The
+    // static services guard with `if (this.timer) return`; here clear-first
+    // is the equivalent, since a restart must re-read env-derived settings.
+    this._clearTimer(this.rateLimiterTimer); this.rateLimiterTimer = null;
+    this._clearTimer(this.outboxTimer); this.outboxTimer = null;
+    this._clearTimer(this.outboxPruneTimer); this.outboxPruneTimer = null;
+    this._clearTimer(this.inboxRecoveryTimer); this.inboxRecoveryTimer = null;
+    this._clearTimer(this.flowSessionTtlTimer); this.flowSessionTtlTimer = null;
+    this._clearTimer(this.mediaCleanupTimer); this.mediaCleanupTimer = null;
+    this._clearTimer(this.retentionTimer); this.retentionTimer = null;
+    this._clearTimeout(this.startupCoverageTimer); this.startupCoverageTimer = null;
     this.rateLimiterTimer = this.timers.setInterval(() => this.rateLimiter.prune(), 10 * 60 * 1000);
     this.rateLimiterTimer?.unref?.();
     if (hasDurableStore()) {
@@ -1175,17 +1188,19 @@ export class AppRuntime {
   }
 
   private async stopBackgroundTasks(): Promise<void> {
-    // Clear all interval timers
-    this._clearTimer(this.rateLimiterTimer);
-    this._clearTimer(this.outboxTimer);
-    this._clearTimer(this.outboxPruneTimer);
-    this._clearTimer(this.inboxRecoveryTimer);
-    this._clearTimer(this.flowSessionTtlTimer);
-    this._clearTimer(this.mediaCleanupTimer);
-    this._clearTimer(this.retentionTimer);
+    // Clear all interval timers (and null the fields: a truthiness guard in
+    // `startBackgroundTasks` would otherwise re-clear a dead handle forever,
+    // and a stale non-null field reads as "still armed" to any future check)
+    this._clearTimer(this.rateLimiterTimer); this.rateLimiterTimer = null;
+    this._clearTimer(this.outboxTimer); this.outboxTimer = null;
+    this._clearTimer(this.outboxPruneTimer); this.outboxPruneTimer = null;
+    this._clearTimer(this.inboxRecoveryTimer); this.inboxRecoveryTimer = null;
+    this._clearTimer(this.flowSessionTtlTimer); this.flowSessionTtlTimer = null;
+    this._clearTimer(this.mediaCleanupTimer); this.mediaCleanupTimer = null;
+    this._clearTimer(this.retentionTimer); this.retentionTimer = null;
 
     // Clear timeouts
-    this._clearTimeout(this.startupCoverageTimer);
+    this._clearTimeout(this.startupCoverageTimer); this.startupCoverageTimer = null;
 
     // Await any in-flight promises
     if (this.outboxPromise) await this.outboxPromise;

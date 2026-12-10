@@ -22,8 +22,12 @@ function validateUrl(url: string): void {
       throw new Error(`Invalid protocol: ${parsedUrl.protocol}`);
     }
   } catch (error) {
-    const raw = safeErrorMessage(error, Number.POSITIVE_INFINITY);
-    if (raw.includes('Invalid protocol')) {
+    // Check the raw message, not the sanitised one: `safeErrorMessage` with
+    // a non-safe-integer cap returns '' (clampTextEnd's guard), so the
+    // fast-path rethrow below would never fire and the original error
+    // instance would be silently re-wrapped.
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Invalid protocol')) {
       throw error;
     }
     throw new Error(`Invalid URL for health check: ${url}: ${safeErrorMessage(error)}`, { cause: error });
@@ -32,34 +36,32 @@ function validateUrl(url: string): void {
 
 type HealthCheck = () => Promise<void>;
 
-function endpoint(baseUrl: string, path: string): string {
+/** Shared base-URL guard for the two shapes below (protocol + no credentials). */
+function parseBaseHttpUrl(baseUrl: string, label: string): URL {
   const url = new URL(baseUrl);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('Health-check URL must use HTTP or HTTPS');
+    throw new Error(`${label} URL must use HTTP or HTTPS`);
   }
   if (url.username || url.password) {
-    throw new Error('Health-check URL must not contain credentials');
+    throw new Error(`${label} URL must not contain credentials`);
   }
-  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   url.search = '';
   url.hash = '';
+  return url;
+}
+
+function endpoint(baseUrl: string, path: string): string {
+  const url = parseBaseHttpUrl(baseUrl, 'Health-check');
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
   return url.toString();
 }
 
 function openAiModelsUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('LLM health-check URL must use HTTP or HTTPS');
-  }
-  if (url.username || url.password) {
-    throw new Error('LLM health-check URL must not contain credentials');
-  }
+  const url = parseBaseHttpUrl(baseUrl, 'LLM health-check');
   url.pathname = url.pathname
     .replace(/\/chat\/completions\/?$/i, '')
     .replace(/\/+$/, '');
   url.pathname = `${url.pathname}/models`;
-  url.search = '';
-  url.hash = '';
   return url.toString();
 }
 

@@ -7,7 +7,7 @@ import { logger } from '../utils/logger';
 import { remoteRoomIdFromKey, resolveCanonicalRoomKey } from './roomKeys';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { hashCompositeKey } from '../utils/compositeKey';
-import { truncateUtf8ToBytes } from '../utils/textUtils';
+import { clampTextEnd, truncateUtf8ToBytes } from '../utils/textUtils';
 
 const LEASE_MS = 120_000;
 const MAX_ATTEMPTS = 5;
@@ -267,7 +267,7 @@ export class OutboxService {
                    lease_owner = NULL, lease_expires_at = NULL
                WHERE id = ? AND state = 'leased'`,
             )
-            .run(`Undecodable outbox payload: ${message}`.slice(0, 2_000), now, now, candidate.id);
+            .run(clampTextEnd(`Undecodable outbox payload: ${message}`, 2_000), now, now, candidate.id);
           continue;
         }
         if (text.length === 0) {

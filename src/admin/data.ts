@@ -45,6 +45,7 @@ import { renderWebhookTemplate, isValidTemplate } from '../webhooks/template';
 import { InboxService } from '../messaging/InboxService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
+import { clampTextEnd } from '../utils/textUtils';
 import { readBooleanEnv, readStringEnv } from '../config/runtime';
 import { APP_RELEASE_TAG, APP_VERSION } from '../config/version';
 
@@ -55,7 +56,7 @@ const MAX_TABLE_ROWS = 200;
 /** Trim arbitrary text to something safe to render in a table cell. */
 function clip(value: unknown, max = 300): string {
   if (value === null || value === undefined) return '';
-  return String(value).slice(0, max);
+  return clampTextEnd(String(value), max);
 }
 
 
