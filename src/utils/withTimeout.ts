@@ -120,15 +120,6 @@ function validateTimeout(timeoutMs: number): void {
 }
 
 /**
- * Wait for `work` to settle, but no longer than `graceMs`.
- *
- * Used by every service's `stopAndDrain` so a shutdown waits for the pass that
- * is already writing without hanging on one that never finishes. The three
- * copies had drifted: `Scheduler` and `DigestService` cleared their grace timer
- * in `finally`, `MessageQueue` did not, leaving it alive for the full grace on
- * the fast path.
- */
-/**
  * Stop a timer service and wait (bounded) for the run already in flight, so
  * a shutdown does not close the database underneath it. Shared by
  * `Scheduler` and `DigestService`, whose `stop()` + `stopAndDrain()` were
@@ -145,6 +136,15 @@ export async function drainServiceStop(
   await drainWithin(inflight, graceMs);
 }
 
+/**
+ * Wait for `work` to settle, but no longer than `graceMs`.
+ *
+ * Used by every service's `stopAndDrain` so a shutdown waits for the pass that
+ * is already writing without hanging on one that never finishes. The three
+ * copies had drifted: `Scheduler` and `DigestService` cleared their grace timer
+ * in `finally`, `MessageQueue` did not, leaving it alive for the full grace on
+ * the fast path.
+ */
 export async function drainWithin(work: Promise<unknown>, graceMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

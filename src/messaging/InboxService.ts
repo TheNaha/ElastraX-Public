@@ -116,7 +116,10 @@ export class InboxService {
    * been re-keyed.
    */
   static findByRoom(roomKey: string, platform?: string, limit = 50): InboxRoomRow[] {
-    if (!roomKey) return [];
+    // Trimmed guard: a whitespace-only key yields zero candidates, which
+    // would build `IN ()` SQL. (Pre-helper this matched `IN ('   ')` and
+    // returned no rows.)
+    if (!roomKey.trim()) return [];
     const ids = legacyRoomCandidates(roomKey);
     const placeholders = ids.map(() => '?').join(',');
     const keyColumn = 'room_key';

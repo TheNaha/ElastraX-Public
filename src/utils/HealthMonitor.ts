@@ -202,11 +202,12 @@ export class HealthMonitor {
   private async pingYtDlp(): Promise<void> {
     try {
       // Bounded runner, like every other child process in the codebase:
-      // byte-capped pipes and SIGTERM→SIGKILL escalation are inside it. The
-      // previous hand-rolled probe accumulated uncapped stdout/stderr and
-      // needed its own kill timer; a wedged probe used to leave one process
-      // (and its pipes) per minute for the life of the bot.
-      const result = await runBoundedProcess({
+      // byte-capped pipes, semaphore, and SIGTERM→SIGKILL escalation are
+      // inside it, and a non-zero exit already rejects there. The previous
+      // hand-rolled probe accumulated uncapped stdout/stderr and needed
+      // its own kill timer; a wedged probe used to leave one process (and
+      // its pipes) per minute for the life of the bot.
+      await runBoundedProcess({
         command: getYtDlpPath(),
         args: ['--version'],
         kind: 'yt-dlp',
@@ -214,9 +215,6 @@ export class HealthMonitor {
         stdoutLimitBytes: 64 * 1024,
         stderrLimitBytes: 64 * 1024,
       });
-      if (result.code !== 0) {
-        throw new Error(`exit code ${result.code}: ${result.stderr.toString('utf8').trim() || result.stdout.toString('utf8').trim()}`);
-      }
       healthMetrics.setServiceHealth('yt-dlp', 'healthy');
     } catch (error) {
       healthMetrics.setServiceHealth('yt-dlp', 'unhealthy', getErrorMessage(error));

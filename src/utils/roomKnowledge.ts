@@ -198,15 +198,17 @@ export async function ingestRoomDocument(options: {
   // received.
   // Vectors were computed above, before any row exists: fold them into the
   // insert instead of a second pass of per-chunk UPDATEs (up to 2 000
-  // round-trips per large document). A `getCurrentSpace` throw now aborts
-  // before the transaction, so no orphan chunk rows survive — strictly
-  // better than insert-then-throw. Chunks without a vector (embedding
-  // disabled or a batch gap) insert bare and take the fallback below.
+  // round-trips per large document). Inline only when the global embedding
+  // space can name the vector: a caller-supplied custom embedder with no
+  // global config configured must still insert bare chunks (the previous
+  // UPDATE path returned false from `updateMemoryEmbedding` when disabled,
+  // silently, and reported them unembedded). Chunks without a vector
+  // (embedding disabled or a batch gap) insert bare and take the fallback.
   const embeddedIds = new Set<string>();
   const insertRows = contents.map((content, ordinal) => {
     const id = `${documentId}_${ordinal}`;
     const vector = vectors?.[ordinal];
-    if (vector && vector.length > 0) {
+    if (vector && vector.length > 0 && EmbeddingService.isEnabled()) {
       const space = EmbeddingService.getCurrentSpace(vector.length);
       embeddedIds.add(id);
       return {

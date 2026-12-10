@@ -270,8 +270,9 @@ export function validateEnv(env: Env = process.env): void {
   // `src/utils/scheduledTasks.ts`, `src/utils/ocr.ts`, `src/utils/tts.ts`,
   // `src/db/tokenUsage.ts`, `src/db/maintenance.ts`,
   // `src/db/index.ts` (`integerSetting`), and the manual parses in
-  // `src/utils/EmbeddingService.ts`, `src/utils/mediaShared.ts` and
-  // `src/utils/feedback.ts`. Every range below is the reader's own
+  // `src/utils/mediaShared.ts` and `src/utils/feedback.ts`
+  // (`EmbeddingService` uses `readIntegerEnv` since pass 24, CB-7).
+  // Every range below is the reader's own
   // enforced range — never invented tighter — so a value that takes
   // effect today still boots. Keys whose readers accept non-integer
   // values by design stay out under their own syntax checks instead:

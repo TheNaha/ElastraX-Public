@@ -293,9 +293,9 @@ export class OutboxService {
    * to the raw provider room id for rows written before the room was re-keyed.
    */
   static pendingForRoom(roomKey: string, platform?: string, limit = 50): PendingOutboxRow[] {
-    // Same guard as `InboxService.findByRoom`: an empty key matched the
-    // `chat_room_id IN ('')` fallback and returned rows belonging to no room.
-    if (!roomKey) return [];
+    // Same guard as `InboxService.findByRoom`: an empty/whitespace key
+    // matched the `chat_room_id IN ('')` fallback (or built `IN ()` SQL).
+    if (!roomKey.trim()) return [];
     const ids = legacyRoomCandidates(roomKey);
     const placeholders = ids.map(() => '?').join(',');
     const roomKeyColumn = 'room_key';
