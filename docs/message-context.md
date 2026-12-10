@@ -44,7 +44,7 @@
 | `editMessage` | `(key, text) => Promise<void>` | Edit a previously sent message by key (streaming updates). |
 | `react` | `(emoji) => Promise<void>` | React with an emoji. |
 | `downloadMedia` | `(attachmentId?) => Promise<Buffer \| null>` | Download media buffer from current or quoted message. `null` means there is no media; a selection that cannot be served throws instead — `UNSUPPORTED` for an attachment skipped at the hard size cap, `INVALID_TARGET` for an id matching no descriptor. |
-| `sendMedia` | `(bufferOrOptions, options?) => Promise<void>` | Send binary media (image/audio/video/document). Pass a `Buffer`, or a `SendMediaOptions` object whose `path` (file on disk) or `stream` makes the provider read from disk instead of buffering. `options.ptt` for WhatsApp voice notes. |
+| `sendMedia` | `(bufferOrOptions, options?) => Promise<void>` | Send binary media (image/audio/video/document). Pass a `Buffer`, or a `SendMediaOptions` object whose `path` (file on disk) makes the provider read from disk instead of buffering. Providers throw when neither a buffer nor `path` is supplied — there is no stream form. `options.ptt` for WhatsApp voice notes. |
 | `sendSticker` | `(buffer) => Promise<void>` | Send a composed WebP sticker natively. |
 | `deleteMessage` | `(key?) => Promise<void>` | Delete a message (defaults to current incoming). WhatsApp: only bot's own messages deletable for everyone. |
 | `forwardMessage` | `(targetJid, text?) => Promise<void>` | Forward to another chat JID/channel id. |
