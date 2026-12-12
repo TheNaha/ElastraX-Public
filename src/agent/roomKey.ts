@@ -168,47 +168,31 @@ export function roomRemoteId(
 // Every read and write here targets `room_key` only; the legacy `chat_room_id`
 // columns are retained as inert data and are no longer queried for room identity.
 
-/** Columns that identify a room in one table. */
+/**
+ * The column that identifies a room in one table: the canonical `room_key`
+ * (always present after migration 0022). The pre-0022 legacy/platform slots
+ * were provably unread (pass 25, D-02) and are gone; the legacy columns
+ * remain in the schema as inert data but are never queried for identity.
+ */
 export interface RoomColumns {
-  /** Legacy room column holding the raw provider chat id. Retained as inert data. */
-  legacy: Column;
-  /** Canonical `room_key` column. Always present after migration 0022. */
   canonical: Column;
-  /** Platform column used to scope platform-scoped lookups. */
-  platform: Column;
 }
 
-export function chatRoomsRoomColumns(_table?: unknown): RoomColumns {
-  return {
-    legacy: chatRooms.id,
-    canonical: chatRooms.roomKey,
-    platform: chatRooms.platform,
-  };
+export function chatRoomsRoomColumns(): RoomColumns {
+  return { canonical: chatRooms.roomKey };
 }
 
-export function messagesRoomColumns(_table?: unknown): RoomColumns {
-  return {
-    legacy: messages.chatRoomId,
-    canonical: messages.roomKey,
-    platform: messages.platform,
-  };
+export function messagesRoomColumns(): RoomColumns {
+  return { canonical: messages.roomKey };
 }
 
 /** Canonical `reminders.room_key` column. Always present after migration 0022. */
-export function remindersRoomColumns(_table?: unknown): RoomColumns {
-  return {
-    legacy: reminders.chatRoomId,
-    canonical: reminders.roomKey,
-    platform: reminders.platform,
-  };
+export function remindersRoomColumns(): RoomColumns {
+  return { canonical: reminders.roomKey };
 }
 
-export function subscriptionRoomColumns(_table?: unknown): RoomColumns {
-  return {
-    legacy: notificationSubscriptions.chatRoomId,
-    canonical: notificationSubscriptions.roomKey,
-    platform: notificationSubscriptions.platform,
-  };
+export function subscriptionRoomColumns(): RoomColumns {
+  return { canonical: notificationSubscriptions.roomKey };
 }
 
 // ── Query building ────────────────────────────────────────────────────────────

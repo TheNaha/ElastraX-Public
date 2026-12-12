@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { userIdentities, userRoles, rolePrivileges } from '../src/db/schema';
 import { IdentityService } from '../src/utils/IdentityService';
 import { AuthService as RoleService, BUILTIN_ROLES } from '../src/utils/AuthService';
+import { roleSatisfies } from '../src/core/roleAccess';
 
 describe('RoleService', () => {
   const savedOwnerJid = process.env.BOT_OWNER_JID;
@@ -256,9 +257,9 @@ describe('RoleService', () => {
     getAllJidsSpy.mockRestore();
   });
 
-  test('meetsRequirement works correctly', () => {
-    expect(RoleService.meetsRequirement('owner', 'admin')).toBe(true);
-    expect(RoleService.meetsRequirement('user', 'admin')).toBe(false);
-    expect(RoleService.meetsRequirement('admin', 'admin')).toBe(true);
+  test('roleSatisfies works correctly', () => {
+    expect(roleSatisfies(['owner'], 'admin')).toBe(true);
+    expect(roleSatisfies(['user'], 'admin')).toBe(false);
+    expect(roleSatisfies(['admin'], 'admin')).toBe(true);
   });
 });

@@ -14,7 +14,6 @@ import {
   subscriptionRoomColumns,
   subscriptionRoomKeyInsertValues,
   toRoomKey,
-  type RoomColumns,
 } from '../agent/roomKey';
 
 const log = logger.child({ module: 'NotificationSubscriptionService' });
@@ -44,11 +43,6 @@ function normalizeRoomRef(platform: string, room: string): NotificationRoomRef {
   const remoteRoomId = normalizeRoomId(platform, room);
   const roomKey = isRoomKeyFor(room, platform) ? room : toRoomKey(platform, remoteRoomId);
   return { chatRoomId: remoteRoomId, roomKey, platform };
-}
-
-/** Columns addressing a subscription row, with the canonical column if present. */
-function subRoomColumns(table: unknown): RoomColumns {
-  return subscriptionRoomColumns(table);
 }
 
 function subIdentity(ref: NotificationRoomRef) {
@@ -160,7 +154,7 @@ export class NotificationSubscriptionService {
     // The canonical key is stored next to the legacy raw room id (kept for
     // rollback), and the existing-row lookup accepts either form.
     const roomRef = normalizeRoomRef(opts.platform, opts.roomKey ?? opts.chatRoomId);
-    const roomColumns = subRoomColumns(notificationSubscriptions);
+    const roomColumns = subscriptionRoomColumns();
     const roomCondition = roomIdentityCondition(roomColumns, subIdentity(roomRef));
     const normalizedTypes = normalizeNotifyTypes(opts.notifyTypes);
     const notifyTypesJson = normalizedTypes ? JSON.stringify(normalizedTypes) : null;
@@ -218,7 +212,7 @@ export class NotificationSubscriptionService {
       eq(notificationSubscriptions.userId, userId),
       eq(notificationSubscriptions.platform, platform),
       eq(notificationSubscriptions.serviceType, normalizedType),
-      roomIdentityCondition(subRoomColumns(notificationSubscriptions), subIdentity(roomRef)),
+      roomIdentityCondition(subscriptionRoomColumns(), subIdentity(roomRef)),
     )).limit(1);
     if (existing.length === 0) return false;
     await db.delete(notificationSubscriptions).where(eq(notificationSubscriptions.id, existing[0].id));

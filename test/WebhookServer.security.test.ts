@@ -3,7 +3,7 @@ import { createHmac } from 'crypto';
 import { withEnvironment } from './helpers/env';
 
 import { verifyGitHubSignature } from '../src/webhooks/utils';
-import { WebhookServer } from '../src/webhookServer';
+import { WebhookServer } from '../src/webhooks/WebhookServer';
 import { APP_RELEASE_TAG, APP_VERSION } from '../src/config/version';
 import type { WebhookDeliveryJob } from '../src/webhooks/types';
 

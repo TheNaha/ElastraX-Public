@@ -21,6 +21,7 @@
  */
 
 import type { Database } from 'bun:sqlite';
+import { chatRooms } from './schema';
 import { tableExists, withImmediateTransaction } from './runtime';
 import { getDefaultDatabase, afterMigrationCallbacks } from './index';
 import { ROOM_KEY_MIGRATION_INDEX, ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN } from './migrations';
@@ -32,16 +33,59 @@ import {
 } from '../core/roomKeyFormat';
 import type { RoomKeyParts } from '../core/roomKeyFormat';
 
-/**
- * Canonical prefix of every room key (`room:`).
- *
- * The format is owned by `src/core/roomKeyFormat.ts`; this module re-exports
- * its full prefix here so the database lane never drifts out of sync with the
- * canonical format.
- */
-export const ROOM_KEY_PREFIX = ROOM_KEY_FULL_PREFIX;
+// NOTE (pass 25, D-01): this module used to also export `ROOM_KEY_PREFIX`
+// bound to the full prefix `'room:'`, while `core/roomKeyFormat.ts` exports
+// the same name as `'room'` — one name, two values by import path. The db
+// export had zero src consumers (only one test pinned it), so it is deleted;
+// import `ROOM_KEY_FULL_PREFIX` from `core/roomKeyFormat` for the `room:`
+// prefix.
 
 export { ROOM_KEY_MIGRATION_INDEX, ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN };
+
+/**
+ * The `chat_rooms` insert shape for a brand-new room: canonical key as the
+ * internal id, `en` default language, and the caller's resolved config
+ * defaults written explicitly (not left NULL) so the row reads the same
+ * however it was created.
+ *
+ * One home for "new room" (pass 25, D-05): the agent turn path and the
+ * historical-sync path previously each spelled this object out, and the
+ * copies had already diverged on defaults. `ReminderTool`'s minimal-row
+ * insert (`ReminderTool.ts:457-463`: id + room_key + platform + language +
+ * created_at, config columns left NULL for `ConfigService` to coalesce) is
+ * intentionally NOT routed through here — different shape, different
+ * reason (a reminder may race room creation); see the audit note.
+ */
+export function newChatRoomInsert(args: {
+  roomKey: string;
+  platform: string;
+  defaults: {
+    systemPrompt: string;
+    contextLimit: number;
+    temperature: number;
+    maxTokens: number;
+    allowTools: boolean;
+    autoReplyAll: boolean;
+    summarize: boolean;
+    longTermMemory: boolean;
+  };
+}): typeof chatRooms.$inferInsert {
+  return {
+    id: args.roomKey,
+    roomKey: args.roomKey,
+    platform: args.platform,
+    language: 'en',
+    systemPrompt: args.defaults.systemPrompt,
+    contextLimit: args.defaults.contextLimit,
+    temperature: args.defaults.temperature,
+    maxTokens: args.defaults.maxTokens,
+    allowTools: args.defaults.allowTools,
+    autoReplyAll: args.defaults.autoReplyAll,
+    summarize: args.defaults.summarize,
+    longTermMemory: args.defaults.longTermMemory,
+    created_at: new Date(),
+  };
+}
 
 export type { RoomKeyParts };
 

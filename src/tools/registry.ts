@@ -175,10 +175,6 @@ export const MUTABILITY_OVERRIDES: Record<string, ToolMetadata['access']['mutabi
   sticker: 'external-mutation',
 };
 
-function hasRequiredRole(roles: readonly string[] | undefined, required: string): boolean {
-  return roleSatisfies(roles, required);
-}
-
 interface ToolAdmission {
   allowed: boolean;
   cost: number;
@@ -318,7 +314,7 @@ function isToolInvocationAccessible(tool: BaseTool, args: { action?: unknown; __
   const action = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
   if (action) {
     const required = COMMAND_POLICIES[tool.name]?.[action];
-    if (required && !hasRequiredRole(context.roles, required)) return false;
+    if (required && !roleSatisfies(context.roles, required)) return false;
   }
   return isToolAccessible(tool, context);
 }

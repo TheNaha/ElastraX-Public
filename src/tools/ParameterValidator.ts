@@ -291,15 +291,9 @@ export function validateToolArguments<T = unknown>(toolOrDefinition: BaseTool | 
   return result;
 }
 
-import { ToolExecutionError, TOOL_ERROR_CODES } from './errors';
-
-export function assertValidToolArguments(toolOrDefinition: BaseTool | ToolDefinition, value: unknown, lang: string = 'en'): void {
-  const result = validateToolArguments(toolOrDefinition, value, lang);
-  if (!result.valid) {
-    const code = result.issues?.[0]?.keyword ?? TOOL_ERROR_CODES.INVALID_ARGUMENTS;
-    throw new ToolExecutionError({ code, message: t(lang, 'validation.invalid_tool_arguments', { detail: result.errors.join('; ') }), retryable: false });
-  }
-}
+// `assertValidToolArguments` (pass 25, D-03): the throwing wrapper had zero
+// callers outside its own deleted static — `validateToolArguments` +
+// `result.valid` checks at call sites carry the same contract.
 
 function getNoArgAliases(tool: BaseTool): Set<string> {
   return new Set([...tool.noArgAliases, ...defaultNoArgAliases(tool.name)]);
@@ -597,14 +591,6 @@ export class ParameterValidator {
 
   static validate<T = unknown>(tool: BaseTool, args: unknown): ValidationResult<T> {
     return validateToolArguments<T>(tool, args);
-  }
-
-  static validateArgs<T = unknown>(tool: BaseTool, args: unknown): ValidationResult<T> {
-    return validateToolArguments<T>(tool, args);
-  }
-
-  static assertValid(tool: BaseTool, args: unknown, lang: string = 'en'): void {
-    assertValidToolArguments(tool, args, lang);
   }
 
   static getUsageHelp(tool: BaseTool, lang: string = 'en'): string {

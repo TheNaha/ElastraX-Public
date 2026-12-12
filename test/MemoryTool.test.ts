@@ -7,6 +7,11 @@ import { appKv, chatRooms, memories } from '../src/db/schema';
 // every other module that imports another export (roomKnowledge needs
 // `embedInCurrentSpace`), which surfaced as an unhandled SyntaxError.
 import * as semanticMemory from '../src/utils/semanticMemory';
+// NOTE: the ConfigService stub below is deliberately self-contained (no
+// import of the real module). Both alternatives hang or self-delegate in a
+// shared-process run: importing the mocked specifier inside its factory
+// re-enters the factory forever, and delegating to a statically imported
+// binding resolves back through the mock registry (pass 25, D-05).
 let configEnabled = true;
 let dupResult: { id: string; content: string; similarity: number } | null = null;
 let embedCalls: string[] = [];
@@ -25,8 +30,25 @@ mock.module('../src/utils/semanticMemory', () => ({
   rankMemoriesForInjection: mock(async () => null),
 }));
 
+// This stub leaks across files in a full-suite run (pass 25, D-05):
+// `syncHistoricalDatabase` calls `getDefaults` directly, so the stub must
+// provide it faithfully (same field defaults as the real
+// `ConfigService.getDefaults` for the env these tests run under — no
+// DEFAULT_SYSTEM_PROMPT etc. set) in addition to the `getResolvedConfig`
+// override this file actually exercises. It does NOT delegate to the real
+// module: see the import note above.
 mock.module('../src/utils/ConfigService', () => ({
   ConfigService: {
+    getDefaults: (isGroup: boolean = false) => ({
+      systemPrompt: '',
+      contextLimit: 10,
+      temperature: 0.7,
+      maxTokens: 2048,
+      allowTools: true,
+      autoReplyAll: false,
+      summarize: true,
+      longTermMemory: !isGroup,
+    }),
     getResolvedConfig: () => ({ longTermMemory: configEnabled }),
   },
 }));

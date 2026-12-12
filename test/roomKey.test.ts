@@ -166,7 +166,7 @@ const messageProbe = sqliteTable('message_probe', {
 describe('roomIdentityCondition', () => {
   const sqlite = new Database(':memory:');
   const db = drizzle(sqlite);
-  const roomColumns: RoomColumns = { legacy: messageProbe.chatRoomId, canonical: messageProbe.roomKey, platform: messageProbe.platform };
+  const roomColumns: RoomColumns = { canonical: messageProbe.roomKey };
   const identity: RoomIdentity = { platform: 'whatsapp', roomKey: 'room:whatsapp:shared', roomId: 'shared' };
 
   beforeEach(() => {
@@ -223,7 +223,10 @@ describe('column detection against the live schema', () => {
   });
 
   test('detects a room_key column on an injected table', () => {
-    expect(subscriptionRoomColumns(messageProbe).canonical).toBe(notificationSubscriptions.roomKey);
+    // The probe table is not a substitute for the real column — the
+    // constructor always returns the live schema column (pass 25, D-02:
+    // the ignored `_table` probe param was removed).
+    expect(subscriptionRoomColumns().canonical).toBe(notificationSubscriptions.roomKey);
   });
 
   test('never degrades to a legacy-only condition', () => {

@@ -12,7 +12,6 @@ import { Database } from 'bun:sqlite';
 import {
   ROOM_KEY_MIGRATION_TAG,
   ROOM_KEY_MIGRATION_WHEN,
-  ROOM_KEY_PREFIX,
   RoomKeyMismatchError,
   assertRoomKeyMatches,
   findRoomKeyCollisions,
@@ -26,6 +25,7 @@ import {
   toRoomKey,
 } from '../src/db/rooms';
 import { roomKeyForContext, remoteRoomIdFromRoomKey } from '../src/messaging/roomKeys';
+import { ROOM_KEY_FULL_PREFIX } from '../src/core/roomKeyFormat';
 import { createTempDatabase, type TempDatabase } from './helpers/database';
 
 const WA_ROOM = '6281234567890@s.whatsapp.net';
@@ -64,7 +64,7 @@ afterEach(() => {
 
 describe('room key format', () => {
   test('builds deterministic transparent keys', () => {
-    expect(ROOM_KEY_PREFIX).toBe('room:');
+    expect(ROOM_KEY_FULL_PREFIX).toBe('room:');
     expect(toRoomKey('whatsapp', WA_ROOM)).toBe(`room:whatsapp:${WA_ROOM}`);
     expect(toRoomKey('discord', DISCORD_ROOM)).toBe(`room:discord:${DISCORD_ROOM}`);
     expect(toRoomKey('whatsapp', WA_ROOM)).toBe(toRoomKey('whatsapp', WA_ROOM));
