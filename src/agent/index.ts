@@ -90,7 +90,6 @@ import { OutboxService, DIRECT_SEND_GRACE_MS } from '../messaging/OutboxService'
 import { ToolProgressTracker, formatToolAction } from './toolProgress';
 import { getInlineMediaEligibility } from '../providers/media';
 import {
-  chatRoomKeyInsertValues,
   chatRoomsRoomColumns,
   messageRoomKeyInsertValues,
   messagesRoomColumns,
@@ -98,6 +97,7 @@ import {
   resolveRoomIdentity,
   roomIdentityCondition,
 } from './roomKey';
+import { newChatRoomInsert } from '../db/rooms';
 
 const modelRouter = getModelRouter();
 const persistentSummaryService = createPersistentSummaryService();
@@ -222,13 +222,23 @@ function clampStreamPreview(text: string): string {
  */
 async function deliverDurableText(ctx: MessageContext, text: string, source: string, mentions?: string[]): Promise<boolean> {
   if (!text.trim()) return false;
-  const deliveryId = OutboxService.enqueueDirectText(
-    ctx.platform,
-    ctx.chatId,
-    text,
-    outboxKeyParts(ctx.messageId, source, ctx.chatId),
-    { mentions },
-  );
+  let deliveryId: string;
+  try {
+    deliveryId = OutboxService.enqueueDirectText(
+      ctx.platform,
+      ctx.chatId,
+      text,
+      outboxKeyParts(ctx.messageId, source, ctx.chatId),
+      { mentions },
+    );
+  } catch (error) {
+    // A DB failure here (busy/full) must not escape as a handler error: the
+    // callers re-invoke this on error paths, so a throwing enqueue would
+    // replace the original error and bypass the outbox entirely. The row
+    // simply does not exist; report undelivered like the send-failure branch.
+    log.warn({ err: error, source }, 'Durable enqueue failed; reply not delivered');
+    return false;
+  }
   try {
     const replyOptions = {
       ...(mentions?.length ? { mentions } : {}),
@@ -754,21 +764,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     const defaults = ConfigService.getDefaults(isGroup);
     const internalRoomId = roomIdentity.roomKey;
     log.info({ chatId, roomKey: roomIdentity.roomKey, platform }, 'New chat room created');
-    const newRoom: typeof chatRooms.$inferInsert = {
-      id: internalRoomId,
-      ...chatRoomKeyInsertValues(roomIdentity.roomKey),
-      platform,
-      language: 'en',
-      systemPrompt: defaults.systemPrompt,
-      contextLimit: defaults.contextLimit,
-      temperature: defaults.temperature,
-      maxTokens: defaults.maxTokens,
-      allowTools: defaults.allowTools,
-      autoReplyAll: defaults.autoReplyAll,
-      summarize: defaults.summarize,
-      longTermMemory: defaults.longTermMemory,
-      created_at: new Date(),
-    };
+    const newRoom = newChatRoomInsert({ roomKey: roomIdentity.roomKey, platform, defaults });
     await db.insert(chatRooms).values(newRoom).onConflictDoNothing();
     room = (pickPreferredRoomRow(
       await db.select().from(chatRooms).where(roomIdentityCondition(chatRoomsRoomColumns(), roomIdentity)),

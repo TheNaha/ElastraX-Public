@@ -9,7 +9,7 @@ import type {
   TokenUsage,
   ToolCall,
 } from '../types/ai';
-import { getAIRequestConfig } from '../config/runtime';
+import { getAIRequestConfig, type AIRequestConfig } from '../config/runtime';
 import { resolveLLMProviders } from '../config/llm';
 import { AIHttpError, AIProtocolError, AINoChoiceError } from './errors';
 import { SSEDecoder, type SSEDecoderOptions } from './sse';
@@ -179,12 +179,15 @@ export class AIClient {
     maxTokens?: number,
     stream: boolean = false,
   ): Record<string, unknown> {
-    const aiRequestConfig = getAIRequestConfig(process.env, stream);
+    // `maxTokens` always arrives resolved from `prepareRequest` (the single
+    // `getAIRequestConfig` call for this request, pass 25 CB-7). The
+    // `?? 2048` mirrors that resolver's own default and is unreachable in
+    // practice; it keeps this helper total if ever called directly.
     const payload: Record<string, unknown> = {
       model: this.modelName,
       messages,
       temperature,
-      [this.maxTokensParam]: maxTokens ?? aiRequestConfig.maxTokens,
+      [this.maxTokensParam]: maxTokens ?? 2048,
     };
     if (tools && tools.length > 0) {
       payload.tools = tools;
@@ -206,8 +209,12 @@ export class AIClient {
     temperature: number = 0.7,
     maxTokens?: number,
     stream: boolean = false,
-  ): { endpoint: string; payload: Record<string, unknown>; requestId: string } {
-    const resolvedMaxTokens = maxTokens ?? getAIRequestConfig(process.env, stream).maxTokens;
+  ): { endpoint: string; payload: Record<string, unknown>; requestId: string; config: AIRequestConfig } {
+    // Resolve the request config exactly once per request: timeout, byte
+    // cap and token default must agree with each other, and re-parsing
+    // strict integers 3–4× per call was pure waste (pass 25, CB-7).
+    const config = getAIRequestConfig(process.env, stream);
+    const resolvedMaxTokens = maxTokens ?? config.maxTokens;
     if (!this.baseUrl || !isValidUrl(this.baseUrl)) {
       throw new Error('AI_API_BASE_URL is not configured properly or is invalid.');
     }
@@ -218,6 +225,7 @@ export class AIClient {
       endpoint: this.resolveEndpoint(),
       payload: this.buildPayload(messages, tools, temperature, resolvedMaxTokens, stream),
       requestId: randomUUID(),
+      config,
     };
   }
 
@@ -289,7 +297,7 @@ export class AIClient {
     temperature: number = 0.7,
     maxTokens?: number,
   ): Promise<ChatCompletionEnvelope> {
-    const { endpoint, payload, requestId } = this.prepareRequest(
+    const { endpoint, payload, requestId, config } = this.prepareRequest(
       messages,
       tools,
       temperature,
@@ -303,7 +311,7 @@ export class AIClient {
       'Sending chat completion request',
     );
     const response = await this.fetchWithErrorHandling(endpoint, payload, requestId, {
-      timeoutMs: getAIRequestConfig().timeoutMs,
+      timeoutMs: config.timeoutMs,
       errorLabel: 'Error response from LLM',
       startTime,
       warn429: 'LLM API rate limited; deferring to circuit breaker',
@@ -319,7 +327,7 @@ export class AIClient {
     // the cap as bytes arrive and keeps the `response_too_large` diagnostic.
     let bodyText: string;
     try {
-      bodyText = await readResponseTextBounded(response, getAIRequestConfig().maxResponseBytes, 'LLM response');
+      bodyText = await readResponseTextBounded(response, config.maxResponseBytes, 'LLM response');
     } catch (error: unknown) {
       if (error instanceof ResponseBodyTooLargeError) {
         throw new AIProtocolError('response_too_large', 'LLM response exceeded the maximum allowed size.');
@@ -544,7 +552,7 @@ export class AIClient {
     temperature: number = 0.7,
     maxTokens?: number,
   ): AsyncGenerator<AIStreamChunk> {
-    const { endpoint, payload, requestId } = this.prepareRequest(
+    const { endpoint, payload, requestId, config } = this.prepareRequest(
       messages,
       tools,
       temperature,
@@ -552,7 +560,7 @@ export class AIClient {
       true,
     );
     const response = await this.fetchWithErrorHandling(endpoint, payload, requestId, {
-      timeoutMs: getAIRequestConfig(process.env, true).timeoutMs,
+      timeoutMs: config.timeoutMs,
       errorLabel: 'Streaming LLM request failed',
       warn429: 'Streaming LLM API rate limited; deferring to circuit breaker',
     });
@@ -568,7 +576,7 @@ export class AIClient {
     // had just the per-event SSE cap (1 MiB), so a runaway provider could keep
     // the turn alive and the accumulator growing indefinitely. Count the raw
     // bytes, which also bounds the decoded text they turn into.
-    const maxStreamBytes = getAIRequestConfig(process.env, true).maxResponseBytes;
+    const maxStreamBytes = config.maxResponseBytes;
     let receivedBytes = 0;
     let previous: AIStreamChunk | undefined;
     let sawChunk = false;

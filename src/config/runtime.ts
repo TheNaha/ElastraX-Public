@@ -131,7 +131,13 @@ export function readStringEnv(rawValue: string | undefined, fallback: string = '
 
 export const MAX_AI_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MB guard against runaway LLM responses
 
-export function getAIRequestConfig(env: RuntimeEnv = process.env, streaming: boolean = false) {
+export interface AIRequestConfig {
+  maxTokens: number;
+  timeoutMs: number;
+  maxResponseBytes: number;
+}
+
+export function getAIRequestConfig(env: RuntimeEnv = process.env, streaming: boolean = false): AIRequestConfig {
   return {
     maxTokens: readIntegerEnv(env.AI_MAX_TOKENS, 2048, { min: 1 }),
     timeoutMs: readIntegerEnv(env.AI_TIMEOUT_MS, streaming ? 120000 : 60000, { min: 1 }),

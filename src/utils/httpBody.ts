@@ -75,6 +75,19 @@ export async function readResponseBytesBounded(
   }
 
   if (!response.body) {
+    // A bodyless Response (test doubles, polyfills) cannot be read
+    // incrementally, so `response.text()` buffers the whole payload before
+    // the cap can run. Real fetch Responses essentially always have a
+    // body, so this branch is a contract backstop, not the hot path:
+    // a declared over-cap length refuses before buffering; otherwise the
+    // buffered result is returned, prefix-truncated in truncate mode
+    // (preserving the documented truncate contract — pass 25 reviewer
+    // catch) and refused in normal mode.
+    const header = response.headers?.get?.('content-length') ?? null;
+    const declared = header === null ? null : Number(header);
+    if (declared !== null && Number.isFinite(declared) && declared > maxBytes) {
+      throw tooLarge();
+    }
     const text = await response.text();
     const bytes = Buffer.from(text, 'utf8');
     if (bytes.byteLength <= maxBytes) return bytes;
