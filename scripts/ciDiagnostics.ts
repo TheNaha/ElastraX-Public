@@ -186,13 +186,6 @@ export const EXTERNAL_SCHEDULING_SIGNATURES: readonly RegExp[] = [
   /self-hosted runner/i,
 ];
 
-export const READ_ONLY_GH_FORMS: readonly string[] = [
-  'gh --version',
-  'gh run list --json ...',
-  'gh run view <id> --json ...',
-  'gh api /repos/<owner>/<repo>/actions/... (GET only)',
-];
-
 const API_REQUEST_BLOCKING_FLAGS = new Set([
   '--method',
   '-X',
@@ -604,10 +597,6 @@ export async function probeGh(runner: CommandRunner = defaultCommandRunner): Pro
   } catch (error) {
     return { available: false, version: null, error: error instanceof Error ? error.message : String(error) };
   }
-}
-
-export async function isGhAvailable(runner: CommandRunner = defaultCommandRunner): Promise<boolean> {
-  return (await probeGh(runner)).available;
 }
 
 export function parseJsonPayload<T>(stdout: string, context: string): T {

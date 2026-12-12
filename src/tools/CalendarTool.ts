@@ -139,15 +139,19 @@ export class CalendarTool extends BaseTool<CalendarArgs> {
       .where(and(eq(calendarItems.roomKey, roomKey), eq(calendarItems.id, id))).limit(1))[0];
     if (!row) return t(lang, 'calendar.not_found', { n: String(id) });
 
+    // Writes re-assert `roomKey` (pass 25 optional hardening): reads are
+    // already room-scoped above, but scoping the mutation too means a
+    // future read-side refactor cannot silently widen done/remove to
+    // other rooms' items by id.
     if (action === 'done' || action === 'reopen') {
       const doneAt = action === 'done' ? new Date() : null;
       await db.update(calendarItems)
         .set({ doneAt, updatedAt: new Date() })
-        .where(eq(calendarItems.id, id));
+        .where(and(eq(calendarItems.roomKey, roomKey), eq(calendarItems.id, id)));
       return t(lang, action === 'done' ? 'calendar.done' : 'calendar.reopened', { n: String(id), title: row.title });
     }
     if (action === 'remove') {
-      await db.delete(calendarItems).where(eq(calendarItems.id, id));
+      await db.delete(calendarItems).where(and(eq(calendarItems.roomKey, roomKey), eq(calendarItems.id, id)));
       return t(lang, 'calendar.removed', { n: String(id) });
     }
     return t(lang, 'calendar.usage');

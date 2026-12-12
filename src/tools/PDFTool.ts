@@ -16,6 +16,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { readOcrConfig, transcribeImage } from '../utils/ocr';
 import { join } from 'path';
 import { getTempRoot } from '../utils/mediaShared';
+import { parseStrictInteger } from '../config/runtime';
 
 const log = logger.child({ module: 'PDFTool' });
 
@@ -426,11 +427,13 @@ export class PDFTool extends BaseTool<PDFArgs> {
       try {
         // `PDF_RASTER_MAX_PAGES` lowers the 200-page ceiling (never
         // raises it): rasterising is a memory/CPU multiplier per page,
-        // so an operator may tighten but not loosen. Invalid/absent
-        // values fall back to the ceiling, matching the previous
-        // `Math.min(Number(...) || 200, 200)` behaviour exactly.
+        // so an operator may tighten but not loosen. Strict-integer
+        // syntax (shared with `env.ts` validation): hex/float/junk forms
+        // fall back to the ceiling instead of being silently coerced by
+        // `Number()`. Values above the ceiling clamp down as before.
+        const requestedPages = parseStrictInteger(process.env.PDF_RASTER_MAX_PAGES ?? '');
         const maxPages = Math.min(
-          Math.floor(Number(process.env.PDF_RASTER_MAX_PAGES)) || PDF_RASTER_MAX_PAGES,
+          requestedPages !== null && requestedPages > 0 ? requestedPages : PDF_RASTER_MAX_PAGES,
           PDF_RASTER_MAX_PAGES,
         );
         const info = await parser.getInfo();

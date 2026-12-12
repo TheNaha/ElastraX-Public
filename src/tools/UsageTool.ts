@@ -9,7 +9,7 @@
 import { BaseTool, type ToolArgs, type ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
-import { getRoomBudgetUsage, sumRoomTokens, sumRoomTokensByModel } from '../db/tokenUsage';
+import { getRoomBudgetUsage, sumRoomTokensByModel } from '../db/tokenUsage';
 import { t, normalizeLocale } from '../utils/i18n';
 
 type UsageArgs = ToolArgs & {
@@ -63,15 +63,18 @@ export class UsageTool extends BaseTool<UsageArgs> {
     // percent previously re-SUMmed the same window).
     const { budget, used: todayUsed, percent } = getRoomBudgetUsage(roomKey, now);
 
+    // The window total is the sum of the per-model rows over the same
+    // window — one grouped SUM instead of a second window SUM plus (when
+    // days=1) a duplicate of today's (pass 25, IG-4).
+    const byModel = sumRoomTokensByModel(roomKey, since);
+    const windowUsed = byModel.reduce((total, row) => total + row.tokens, 0);
     const lines = [
       t(lang, 'usage.today', { tokens: String(todayUsed) }),
-      t(lang, 'usage.window', { days: String(days), tokens: String(sumRoomTokens(roomKey, since)) }),
+      t(lang, 'usage.window', { days: String(days), tokens: String(windowUsed) }),
       budget > 0
         ? t(lang, 'usage.budget', { budget: String(budget), percent: String(percent) })
         : t(lang, 'usage.unlimited'),
     ];
-
-    const byModel = sumRoomTokensByModel(roomKey, since);
     if (byModel.length > 0) {
       lines.push(t(lang, 'usage.by_model', {
         lines: byModel

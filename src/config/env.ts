@@ -303,6 +303,16 @@ export function validateEnv(env: Env = process.env): void {
   // which accepted trailing junk the strict validator rejects; the reader
   // was switched to the shared parser so the two agree (pass 24, CB-7).
   validateInteger(env.EMBEDDING_TIMEOUT_MS, 'EMBEDDING_TIMEOUT_MS', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  // Reader is `parseStrictInteger` + `> 0` (`EmbeddingService.ts`
+  // `readDimension`): strict syntax. The previous `parseInt` reader
+  // accepted trailing junk that silently forked the embedding-space id;
+  // reader and validator now share the strict syntax (pass 25, CB-5).
+  validateInteger(env.EMBEDDING_DIMENSION, 'EMBEDDING_DIMENSION', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  // Reader is `parseStrictInteger` + `> 0`, clamped to the 200 ceiling
+  // (`PDFTool.ts` rasterise path). Strict syntax; previously `Number()`
+  // accepted hex/floats. Values above 200 are clamped by the reader, so
+  // only the lower bound is validated here (pass 25, CB-6).
+  validateInteger(env.PDF_RASTER_MAX_PAGES, 'PDF_RASTER_MAX_PAGES', errors, { min: 1, max: Number.MAX_SAFE_INTEGER });
   validateInteger(env.SCHEDULED_TASKS_TIMEOUT_MS, 'SCHEDULED_TASKS_TIMEOUT_MS', errors, { min: 5_000, max: 900_000 });
   validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_DAY', errors, { min: 0, max: 10_000 });
   validateInteger(env.SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY, 'SCHEDULED_TASKS_MAX_RUNS_PER_ROOM_PER_DAY', errors, { min: 0, max: 1_000 });

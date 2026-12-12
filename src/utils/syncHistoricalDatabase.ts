@@ -8,7 +8,6 @@ import { sanitizeRawMessage } from './rawMessage';
 import { exponentialBackoff } from './backoff';
 import { clampTextEnd } from './textUtils';
 import {
-  chatRoomKeyInsertValues,
   chatRoomsRoomColumns,
   getCanonicalRoomKey,
   messageRoomKeyInsertValues,
@@ -16,40 +15,18 @@ import {
   resolveRoomIdentity,
   roomIdentityCondition,
 } from '../agent/roomKey';
+import { newChatRoomInsert } from '../db/rooms';
 
 const ROOM_BATCH_SIZE = 100;
 const MESSAGE_BATCH_SIZE = 100;
 const MAX_BATCHES = 50;
 const MAX_HISTORICAL_MESSAGES = 5_000;
 
-type RoomDefaults = {
-  systemPrompt: string;
-  contextLimit: number;
-  temperature: number;
-  maxTokens: number;
-  allowTools: boolean;
-  autoReplyAll: boolean;
-  summarize: boolean;
-  longTermMemory: boolean;
-};
-
-function roomDefaults(isGroup: boolean): RoomDefaults {
-  const getDefaults = (ConfigService as unknown as {
-    getDefaults?: (group: boolean) => RoomDefaults;
-  }).getDefaults;
-  return getDefaults
-    ? getDefaults(isGroup)
-    : {
-        systemPrompt: '',
-        contextLimit: 20,
-        temperature: 0.7,
-        maxTokens: 2_048,
-        allowTools: true,
-        autoReplyAll: false,
-        summarize: true,
-        longTermMemory: !isGroup,
-      };
-}
+// Room defaults come straight from `ConfigService.getDefaults` (pass 25,
+// D-05): the previous local copy probed for the method via an `unknown`
+// cast and fell back to hardcoded values that had already diverged
+// (contextLimit 20 vs 10, empty system prompt). The method exists and is
+// the live path everywhere else, so the fallback was unreachable.
 
 export type HistoricalSyncResult = {
   received: number;
@@ -139,23 +116,9 @@ export async function syncHistoricalDatabase(
       continue;
     }
 
-    const defaults = roomDefaults(ctx.isGroup);
+    const defaults = ConfigService.getDefaults(ctx.isGroup);
     const internalRoomId = roomKey;
-    const room: typeof chatRooms.$inferInsert = {
-      id: internalRoomId,
-      ...chatRoomKeyInsertValues(roomKey),
-      platform: identity.platform,
-      language: 'en',
-      systemPrompt: defaults.systemPrompt,
-      contextLimit: defaults.contextLimit,
-      temperature: defaults.temperature,
-      maxTokens: defaults.maxTokens,
-      allowTools: defaults.allowTools,
-      autoReplyAll: defaults.autoReplyAll,
-      summarize: defaults.summarize,
-      longTermMemory: defaults.longTermMemory,
-      created_at: new Date(),
-    };
+    const room = newChatRoomInsert({ roomKey, platform: identity.platform, defaults });
     knownRooms.set(roomKey, room);
     internalRoomIds.set(roomKey, internalRoomId);
   }

@@ -2,7 +2,12 @@ import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import { isLoopbackHost } from '../utils/netAddress';
 import { normalizeLocale } from '../utils/i18n';
 import { clampTextEnd } from '../utils/textUtils';
-import type { WebhookBody } from './types';
+import { redactSecrets } from '../utils/errorUtils';
+import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
+import { getRoomLanguage } from '../db/roomLanguage';
+import { getWebhookTemplate } from '../db/webhookTemplates';
+import { renderWebhookTemplate } from './template';
+import type { WebhookBody, WebhookDeliveryJob, WebhookDestination } from './types';
 
 export class WebhookRequestError extends Error {
   readonly status: number;
@@ -495,4 +500,39 @@ export function pickWebhookText(
 ): string {
   const wanted = normalizeLocale(lang);
   return job.textVariants?.[wanted] ?? job.text;
+}
+
+/** Cap for template-rendered webhook text; mirrors the webhook parser's upper bound. */
+export const WEBHOOK_TEMPLATE_MAX_TEXT = 20_000;
+
+/**
+ * Render the final room text for one webhook destination: the room's
+ * template (substituted against the raw payload) when one is stored,
+ * otherwise the adapter text variant for the room's language.
+ *
+ * Single home for the render policy shared by the queued
+ * (`AppRuntime.enqueueWebhook`), direct-send, and webhook-rule fallback
+ * paths — the copies had drifted on the clamp literal and on the
+ * platform-unset fallback (pass 25, IG-2).
+ *
+ * Template output passes through `redactSecrets`: a template can dump a
+ * whole payload subtree (`{{user}}`), and adapter text redaction exists
+ * precisely so a sender-controlled payload cannot ship a credential into a
+ * room. A template referencing a secret *value* renders `[redacted]` —
+ * intended; the secret itself never belongs in a room message (CB-2).
+ * The preview path (`admin/data.ts`) renders against a sample payload and
+ * stays unredacted by construction.
+ */
+export function renderWebhookText(
+  job: WebhookDeliveryJob,
+  destination: WebhookDestination,
+): string {
+  const roomKey = destination.roomKey?.trim()
+    || (destination.platform ? resolveCanonicalRoomKey(destination.platform, destination.chatRoomId) : '');
+  const language = destination.language ?? (roomKey ? getRoomLanguage(roomKey) : null);
+  const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
+  if (template && job.payload) {
+    return clampTextEnd(redactSecrets(renderWebhookTemplate(template, job.payload)), WEBHOOK_TEMPLATE_MAX_TEXT);
+  }
+  return pickWebhookText(job, language);
 }

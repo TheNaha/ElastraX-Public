@@ -274,18 +274,6 @@ export class AuthService {
     return { roles, privileges };
   }
 
-  /**
-   * Whether a single role satisfies a requirement.
-   *
-   * This used to use a weighted ladder under which `premium` satisfied
-   * `admin` — a rule that disagreed with every other implementation of the
-   * same question in the codebase. It now delegates to the single canonical
-   * predicate in `src/core/roleAccess.ts`.
-   */
-  static meetsRequirement(role: RoleName, required: RoleName): boolean {
-    return roleSatisfies([role], required);
-  }
-
   static async setRole(
     userId: string,
     role: string,

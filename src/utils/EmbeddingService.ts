@@ -3,7 +3,7 @@ import { logger } from './logger';
 import { getErrorMessage } from './errorUtils';
 import { clampTextEnd } from './textUtils';
 import { readResponseTextBounded } from './httpBody';
-import { readIntegerEnv } from '../config/runtime';
+import { parseStrictInteger, readIntegerEnv } from '../config/runtime';
 
 /** One embedding response: 32 inputs x 1536 floats is ~1 MB of JSON at most. */
 const MAX_EMBEDDING_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -86,8 +86,12 @@ export function parseEmbeddingSpaceId(value: string): EmbeddingSpace | null {
 
 function readDimension(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined;
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  // Shared strict parser, not `parseInt`: `parseInt` accepts trailing junk
+  // ("1536abc") and floats ("1.9"), silently forking the embedding-space id.
+  // `env.ts` validates this key with `parseStrictInteger`; reader and
+  // validator must agree on syntax (pass-24 CB-7 pattern, this pass CB-5).
+  const parsed = parseStrictInteger(raw);
+  return parsed !== null && parsed > 0 ? parsed : undefined;
 }
 
 export class EmbeddingService {

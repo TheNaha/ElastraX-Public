@@ -37,15 +37,11 @@ import {
 } from './utils';
 import { adaptJellyfin, adaptSeerr, buildWebhookMessage } from './adapters';
 import { resolveSubscriptionDestination, resolveWebhookDestinations } from './rooms';
-import { pickWebhookText } from './utils';
-import { renderWebhookTemplate } from './template';
-import { getWebhookTemplate } from '../db/webhookTemplates';
+import { renderWebhookText } from './utils';
 import { matchWebhookRule, runWebhookAgentRule } from './agentRules';
 import type { WebhookRule } from '../db/webhookRules';
 import { getRoomLanguage } from '../db/roomLanguage';
-import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { Scheduler } from '../utils/Scheduler';
-import { clampTextEnd } from '../utils/textUtils';
 import { isLoopbackHost } from '../utils/netAddress';
 
 const log = logger.child({ module: 'WebhookServer' });
@@ -300,6 +296,16 @@ export class WebhookServer {
     replay: ReplayContext,
   ): Promise<Response> {
     const config = this.requireConfig();
+    // One cap for every route and both delivery paths (pass 25, IG-1): the
+    // media routes already drop extras during subscription fan-out and the
+    // generic handler rejects over-cap lists, but `dispatch()` itself —
+    // what a direct-send fan-out iterates — enforced nothing, so a
+    // valid-secret sender could force unbounded concurrent sends. The
+    // thrown 400 is caught by `handlePost`, which releases the replay
+    // reservation, so a corrected retry re-processes normally.
+    if (job.destinations.length > config.maxDestinations) {
+      throw new WebhookRequestError(400, 'Too many webhook destinations');
+    }
     // Webhook → agent rules are evaluated once per destination, here, before
     // either delivery path runs, so the direct and queued routes cannot diverge.
     // Matched destinations never hold the HTTP response: a model turn can run
@@ -391,21 +397,12 @@ export class WebhookServer {
       }, 202);
     }
 
+    // Shared renderer mirrors the queued path's fallbacks (canonical key
+    // derivation, room-language read, template substitution) — previously
+    // copy-pasted here, and the copies had drifted (pass 25, IG-2).
     const results = await Promise.allSettled(
-      delivery.destinations.map(destination => {
-        // Mirror the queued path's fallbacks (`AppRuntime.enqueueWebhook`):
-        // derive the canonical key when resolution left it unset, and read
-        // the room language at dispatch when the destination did not carry
-        // one — otherwise templates and language pins silently vanish here.
-        const roomKey = destination.roomKey?.trim()
-          || (destination.platform ? resolveCanonicalRoomKey(destination.platform, destination.chatRoomId) : '');
-        const language = destination.language ?? (roomKey ? getRoomLanguage(roomKey) : null);
-        const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
-        const text = template && job.payload
-          ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-          : pickWebhookText(job, language);
-        return this.send(destination.chatRoomId, text, destination.platform);
-      }),
+      delivery.destinations.map(destination =>
+        this.send(destination.chatRoomId, renderWebhookText(delivery, destination), destination.platform)),
     );
     const failed = results.flatMap((result, index) => {
       if (result.status !== 'rejected') return [];
@@ -535,10 +532,7 @@ export class WebhookServer {
         completeReplay?.();
         return;
       }
-      const template = job.payload ? getWebhookTemplate(target.roomKey) : null;
-      const text = template && job.payload
-        ? clampTextEnd(renderWebhookTemplate(template, job.payload), 20_000)
-        : pickWebhookText(job, target.destination.language ?? getRoomLanguage(target.roomKey));
+      const text = renderWebhookText(job, { ...target.destination, roomKey: target.roomKey });
       await this.send(target.destination.chatRoomId, text, target.destination.platform);
     } catch (error) {
       log.error(

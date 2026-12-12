@@ -25,8 +25,6 @@ for (const [ext, mime] of Object.entries(EXT_MIME)) {
   if (!(mime in MIME_EXT)) MIME_EXT[mime] = ext;
 }
 
-export function mimeToExt(mime: string): string {
+export function extensionFor(mime: string): string {
   return MIME_EXT[mime] || mime.split('/')[1] || 'bin';
 }
-
-export const extensionFor = mimeToExt;

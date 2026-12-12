@@ -1,7 +1,7 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
 import { withEnvironment } from './helpers/env';
 
-import { WebhookServer } from '../src/webhookServer';
+import { WebhookServer } from '../src/webhooks/WebhookServer';
 import { ServiceBindingService } from '../src/utils/ServiceBindingService';
 import { NotificationSubscriptionService } from '../src/utils/NotificationSubscriptionService';
 

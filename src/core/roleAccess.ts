@@ -5,12 +5,15 @@
  *
  * The rule used to be written out in seven places:
  *
- *  - `src/utils/AuthService.ts` — `hasPermission` and a *dead* `meetsRequirement`
- *    that used a completely different rule (a weighted comparison under which
- *    `premium` satisfied `admin`);
- *  - `src/runtime/AppRuntime.ts` — `hasRequiredRoleFor`;
- *  - `src/tools/registry.ts` — `hasRole` and `hasRequiredRole` (two copies that
- *    differed only in the fallback set used when no roles were supplied);
+ *  - `src/utils/AuthService.ts` — `hasPermission` (and formerly a
+ *    `meetsRequirement` delegate with a completely different rule — a
+ *    weighted comparison under which `premium` satisfied `admin`; the
+ *    delegate was deleted in pass 25, its tests re-asserted against this
+ *    predicate);
+ *  - `src/runtime/AppRuntime.ts` — formerly `hasRequiredRoleFor` (one-line
+ *    delegate, inlined pass 25);
+ *  - `src/tools/registry.ts` — formerly `hasRequiredRole` (one-line
+ *    delegate, inlined pass 25);
  *  - `src/providers/telegram.ts` and `src/providers/discord.ts` — inline copies.
  *
  * They agreed on the happy path, but a rule that exists seven times is a rule

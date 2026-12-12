@@ -5,6 +5,7 @@ import { userRoles, rolePrivileges, userIdentities } from '../src/db/schema';
 import { eq } from 'drizzle-orm';
 import { AuthService, BUILTIN_ROLES } from '../src/utils/AuthService';
 import { IdentityService } from '../src/utils/IdentityService';
+import { roleSatisfies } from '../src/core/roleAccess';
 
 describe('AuthService', () => {
   let sqlite: Database;
@@ -258,12 +259,13 @@ describe('AuthService', () => {
     expect(result).toBe(true);
   });
 
-  // ─── meetsRequirement ───────────────────────────────────────────────
+  // ─── roleSatisfies (the canonical predicate; the deleted
+  // `AuthService.meetsRequirement` delegate asserted the same cases) ────
 
-  test('meetsRequirement works correctly', () => {
-    expect(AuthService.meetsRequirement('owner', 'admin')).toBe(true);
-    expect(AuthService.meetsRequirement('admin', 'owner')).toBe(false);
-    expect(AuthService.meetsRequirement('premium', 'premium')).toBe(true);
-    expect(AuthService.meetsRequirement('user', 'admin')).toBe(false);
+  test('roleSatisfies works correctly', () => {
+    expect(roleSatisfies(['owner'], 'admin')).toBe(true);
+    expect(roleSatisfies(['admin'], 'owner')).toBe(false);
+    expect(roleSatisfies(['premium'], 'premium')).toBe(true);
+    expect(roleSatisfies(['user'], 'admin')).toBe(false);
   });
 });

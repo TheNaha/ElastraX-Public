@@ -70,19 +70,6 @@ export class FlowHandler {
   /** Consecutive processor failures per (session, flow, step). */
   private static stepFailures = new Map<string, number>();
 
-  static resetForTesting(): void {
-    this.dbLoaded = false;
-    this.initPromise = null;
-    this.memorySessions.clear();
-    this.sessionCreationTime.clear();
-    this.stepFailures.clear();
-    this.locks.clear();
-    if (this.sessionCleanupTimer !== null) {
-      clearInterval(this.sessionCleanupTimer);
-      this.sessionCleanupTimer = null;
-    }
-  }
-
   static register(flowName: string, processor: FlowProcessor): void {
     if (!flowName || typeof processor !== 'function') return;
     this.flows[flowName] = processor;
