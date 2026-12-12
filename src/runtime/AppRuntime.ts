@@ -22,7 +22,7 @@ import { DigestService } from '../utils/DigestService';
 import { normalizeLocale } from '../utils/i18n';
 import { healthMetrics } from '../utils/HealthMetrics';
 import { logger } from '../utils/logger';
-import { WebhookServer } from '../webhookServer';
+import { WebhookServer } from '../webhooks/WebhookServer';
 import { parseWebhookConfig } from '../webhooks/config';
 import { healthMonitor, type HealthMonitor } from '../utils/HealthMonitor';
 import { getMediaCleanupIntervalMs, getMediaRetentionHours, getQueueConfig } from '../config/runtime';
@@ -40,17 +40,13 @@ import type {
   WebhookEnqueuer,
   WebhookReadinessCheck,
 } from '../webhooks/types';
-import { pickWebhookText } from '../webhooks/utils';
-import { renderWebhookTemplate } from '../webhooks/template';
-import { getWebhookTemplate } from '../db/webhookTemplates';
+import { renderWebhookText } from '../webhooks/utils';
+import { redactSecrets } from '../utils/errorUtils';
 import { clampTextEnd } from '../utils/textUtils';
-import { getRoomLanguage } from '../db/roomLanguage';
 import { withCancellableTimeout } from '../utils/withTimeout.js';
 import { nowISO } from '../utils/date.js';
 import { hashCompositeKey } from '../utils/compositeKey';
 import { randomUUID } from 'node:crypto';
-/** Cap for template-rendered webhook text; mirrors the webhook parser's upper bound. */
-const WEBHOOK_TEMPLATE_MAX_TEXT = 20_000;
 
 type SenderFn = (chatId: string, text: string, signal?: AbortSignal) => Promise<void>;
 
@@ -110,11 +106,6 @@ export class ScheduledTaskCapabilityError extends Error {
   }
 }
 
-/** Same ownership rule the registry applies: `owner` satisfies every level. */
-function hasRequiredRoleFor(roles: readonly string[], required: string): boolean {
-  return roleSatisfies(roles, required);
-}
-
 /**
  * Human-readable reason a provider is not operational. Prefers the provider's own
  * `lastError` (set on login failure, shard error and unrecoverable close) and
@@ -134,23 +125,7 @@ function describeProviderState(provider: BotProvider): string {
   return `${status}: ${clampTextEnd(redactSecrets(message), 200)}`;
 }
 
-const SECRET_PATTERNS: readonly RegExp[] = [
-  // `key=value` / `key: value` for anything that smells like a credential.
-  /\b(token|api[_-]?key|secret|password|authorization|bearer)\b(\s*[:=]\s*)\S+/gi,
-  // Bare JWTs.
-  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-];
-
-/** Replace anything credential-shaped with a marker. */
-export function redactSecrets(input: string): string {
-  let output = input;
-  for (const pattern of SECRET_PATTERNS) {
-    output = output.replace(pattern, (_match, label: string | undefined, separator: string | undefined) =>
-      label !== undefined ? `${label}${separator ?? '='}[redacted]` : '[redacted]',
-    );
-  }
-  return output;
-}
+export { redactSecrets };
 
 /**
  * Stable, non-placeholder id for one synthetic scheduled run.
@@ -809,12 +784,10 @@ export class AppRuntime {
     for (const { destination, platform, roomKey } of resolved) {
       // Each destination gets its own rendering: one webhook fans out to rooms
       // that may be set to different languages. A room template (if stored)
-      // wins over the adapter text for that room only.
-      const language = destination.language ?? getRoomLanguage(roomKey);
-      const template = job.payload ? getWebhookTemplate(roomKey) : null;
-      const text = template && job.payload
-        ? clampTextEnd(renderWebhookTemplate(template, job.payload), WEBHOOK_TEMPLATE_MAX_TEXT)
-        : pickWebhookText(job, language);
+      // wins over the adapter text for that room only. The already-resolved
+      // canonical key rides along on the destination copy so the shared
+      // renderer does not re-derive (or diverge from) it.
+      const text = renderWebhookText(job, { ...destination, roomKey });
       deliveryIds.push(OutboxService.enqueueText(
         platform,
         destination.chatRoomId,
@@ -1001,7 +974,7 @@ export class AppRuntime {
       deleteMessage: refuse('deleteMessage'),
       forwardMessage: refuse('forwardMessage'),
       resolveRoles: async () => [...roles],
-      checkPermissions: async required => hasRequiredRoleFor(roles, required),
+      checkPermissions: async required => roleSatisfies(roles, required),
     };
   }
 

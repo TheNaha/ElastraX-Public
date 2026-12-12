@@ -24,7 +24,7 @@ import {
 } from '../db/schema';
 import { healthMetrics } from '../utils/HealthMetrics';
 import { nowISO } from '../utils/date';
-import { getRoomKeyStats } from '../db/rooms';
+import { getRoomKeyStats, type RoomKeyStats } from '../db/rooms';
 import { getToolCatalog, getPluginLoadReports, getAlwaysLoadedDefinitions, getTriggeredTools } from '../tools/registry';
 import { reloadRegistry } from '../tools/registry';
 import type { ToolDefinition } from '../tools/BaseTool';
@@ -181,6 +181,27 @@ export type RoomRow = {
   };
 };
 
+// `getRoomKeyStats()` runs ~14 full-table `COUNT(*)` scans (incl. the
+// message tables) — on every Rooms-tab load it stalled the same event loop
+// that serves messages (pass 25, IG-3). The Rooms tab only displays
+// coverage-complete + registered-count, so a 60 s memo is invisible to the
+// operator beyond ≤60 s staleness on those two numbers. Errors are not
+// memoized: a fixed transient failure shows on the next load. The memo is
+// keyed to the live DB handle identity (reviewer catch): a reseed that
+// swaps the handle invalidates it, so tests cannot inherit stale stats.
+let roomKeyStatsCache: { db: unknown; at: number; stats: RoomKeyStats } | null = null;
+const ROOM_KEY_STATS_TTL_MS = 60_000;
+
+function cachedRoomKeyStats(): unknown {
+  const now = Date.now();
+  if (roomKeyStatsCache?.db === db && now - roomKeyStatsCache.at < ROOM_KEY_STATS_TTL_MS) {
+    return roomKeyStatsCache.stats;
+  }
+  const stats = getRoomKeyStats();
+  roomKeyStatsCache = { db, at: now, stats };
+  return stats;
+}
+
 export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total: number; keyStats: unknown } {
   const rows = db.select().from(chatRooms).orderBy(desc(chatRooms.created_at)).limit(limit).all();
   // The document and reminder counts used to be computed with one query per
@@ -254,7 +275,7 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
   const total = db.select({ n: count() }).from(chatRooms).all()[0]?.n ?? 0;
   let keyStats: unknown;
   try {
-    keyStats = getRoomKeyStats();
+    keyStats = cachedRoomKeyStats();
   } catch (error) {
     keyStats = { error: getErrorMessage(error) };
   }

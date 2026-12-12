@@ -1,6 +1,8 @@
 import { describe, expect, test, beforeEach, afterEach } from 'bun:test';
 import { renderWebhookTemplate, isValidTemplate } from '../src/webhooks/template';
+import { renderWebhookText } from '../src/webhooks/utils';
 import { getWebhookTemplate, setWebhookTemplate, deleteWebhookTemplate } from '../src/db/webhookTemplates';
+import type { WebhookDeliveryJob } from '../src/webhooks/types';
 
 const ROOM = 'room:whatsapp:template-test-1';
 
@@ -43,6 +45,39 @@ describe('webhook template store', () => {
     setWebhookTemplate(ROOM, 'one');
     setWebhookTemplate(ROOM, 'two');
     expect(getWebhookTemplate(ROOM)).toBe('two');
+  });
+
+  // ─── renderWebhookText (pass 25, IG-2/CB-2): the shared dispatch renderer ─
+
+  const jobWithPayload = (payload: Record<string, unknown>): WebhookDeliveryJob => ({
+    eventId: null,
+    route: 'generic',
+    source: 'test',
+    text: 'adapter text',
+    payload,
+    destinations: [{ chatRoomId: 'room-1', platform: 'whatsapp', roomKey: ROOM }],
+    receivedAt: new Date().toISOString(),
+  });
+
+  test('template output is secret-redacted before delivery', () => {
+    setWebhookTemplate(ROOM, 'deploy by {{user}}');
+    const job = jobWithPayload({ user: { name: 'ops', token: 'supersecretvalue' } });
+    const out = renderWebhookText(job, job.destinations[0]!);
+    expect(out).not.toContain('supersecretvalue');
+    expect(out).toContain('[redacted]');
+  });
+
+  test('a stored template wins over adapter text; no template falls back to it', () => {
+    const job = jobWithPayload({ name: 'ci' });
+    expect(renderWebhookText(job, job.destinations[0]!)).toBe('adapter text');
+    setWebhookTemplate(ROOM, 'hi {{name}}');
+    expect(renderWebhookText(job, job.destinations[0]!)).toBe('hi ci');
+  });
+
+  test('destination without platform or roomKey renders adapter text', () => {
+    const job = jobWithPayload({ name: 'ci' });
+    setWebhookTemplate(ROOM, 'hi {{name}}');
+    expect(renderWebhookText(job, { chatRoomId: 'nowhere' })).toBe('adapter text');
   });
 
   test('invalid templates are rejected', () => {
