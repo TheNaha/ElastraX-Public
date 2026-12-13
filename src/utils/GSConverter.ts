@@ -15,7 +15,7 @@ import { logger } from './logger';
 import { HARD_MEDIA_MAX_BYTES } from '../providers/media';
 import { runBoundedProcess, type BoundedProcessOptions, type BoundedProcessResult } from '../providers/process';
 import { safeErrorMessage } from '../utils/errorUtils';
-import { createJobDir } from './mediaShared';
+import { createJobDir, resolveToolTempRoot } from './mediaShared';
 
 const log = logger.child({ module: 'GSConverter' });
 
@@ -72,9 +72,7 @@ export class GSConverter {
     const maxOutputBytes = normalizeOutputLimit(options.maxOutputBytes);
     const timeoutMs = options.timeoutMs ?? 120_000;
     const parentDir = path.resolve(
-      process.env.ELASTRAX_GS_DIR
-      || process.env.ELASTRAX_TEST_GS_DIR
-      || path.join(os.tmpdir(), 'elastrax-gs'),
+      resolveToolTempRoot('ELASTRAX_GS_DIR', 'ELASTRAX_TEST_GS_DIR', 'elastrax-gs', path.join(os.tmpdir(), 'elastrax-gs')),
     );
     const jobId = crypto.randomBytes(16).toString('hex');
     const jobDir = path.join(parentDir, jobId);

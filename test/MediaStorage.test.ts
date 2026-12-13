@@ -8,6 +8,8 @@ import {
   saveMediaStream,
 } from '../src/utils/MediaStorage';
 import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../src/providers/media';
+import { resolveToolTempRoot, TEMP_DIR } from '../src/utils/mediaShared';
+import { join } from 'node:path';
 
 const original = { ...mediaStorageDeps };
 const mocks = {
@@ -19,6 +21,66 @@ const mocks = {
   unlink: mock(async () => {}),
   rename: mock(async () => {}),
 };
+
+describe('resolveToolTempRoot (pass 26, IG-2)', () => {
+  const KEYS = ['ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'ELASTRAX_TEMP_DIR'] as const;
+  const saved = new Map<string, string | undefined>();
+  beforeEach(() => {
+    for (const key of KEYS) {
+      saved.set(key, process.env[key]);
+      delete process.env[key];
+    }
+  });
+  afterEach(() => {
+    for (const key of KEYS) {
+      const value = saved.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  test('specific var wins over test var and shared root', () => {
+    process.env.ELASTRAX_TEMP_DIR = '/shared';
+    process.env.ELASTRAX_TEST_FFMPEG_DIR = '/testroot';
+    process.env.ELASTRAX_FFMPEG_DIR = '/specific';
+    expect(resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', '/fallback')).toBe('/specific');
+  });
+
+  test('test var wins over shared root', () => {
+    process.env.ELASTRAX_TEMP_DIR = '/shared';
+    process.env.ELASTRAX_TEST_FFMPEG_DIR = '/testroot';
+    expect(resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', '/fallback')).toBe('/testroot');
+  });
+
+  // The harness pins ELASTRAX_TEST_FFMPEG_DIR (and other ELASTRAX_* keys)
+  // behind its env guard, so the shared-root and fallback cases use var
+  // names nothing else sets — the resolver is generic over the key names.
+  test('falls back to the shared TEMP_DIR subdir when only ELASTRAX_TEMP_DIR is set', () => {
+    const prior = process.env.ELASTRAX_TEMP_DIR;
+    try {
+      process.env.ELASTRAX_TEMP_DIR = '/shared';
+      // TEMP_DIR is resolved at module load; expect the join against it, not /shared.
+      expect(resolveToolTempRoot('ELASTRAX_UNIT_SPECIFIC', 'ELASTRAX_UNIT_TEST', 'unit-sub', '/fallback'))
+        .toBe(join(TEMP_DIR, 'unit-sub'));
+    } finally {
+      if (prior === undefined) delete process.env.ELASTRAX_TEMP_DIR;
+      else process.env.ELASTRAX_TEMP_DIR = prior;
+    }
+  });
+
+  test('returns the historical fallback when nothing is set', () => {
+    const prior = process.env.ELASTRAX_TEMP_DIR;
+    try {
+      delete process.env.ELASTRAX_UNIT_SPECIFIC;
+      delete process.env.ELASTRAX_UNIT_TEST;
+      delete process.env.ELASTRAX_TEMP_DIR;
+      expect(resolveToolTempRoot('ELASTRAX_UNIT_SPECIFIC', 'ELASTRAX_UNIT_TEST', 'unit-sub', '/fallback')).toBe('/fallback');
+    } finally {
+      if (prior === undefined) delete process.env.ELASTRAX_TEMP_DIR;
+      else process.env.ELASTRAX_TEMP_DIR = prior;
+    }
+  });
+});
 
 describe('MediaStorage', () => {
   beforeEach(() => {
