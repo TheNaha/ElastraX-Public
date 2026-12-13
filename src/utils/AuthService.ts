@@ -11,8 +11,6 @@ import { IdentityService } from './IdentityService';
 import { roleSatisfies } from '../core/roleAccess';
 import { toRoomKey, ROOM_KEY_FULL_PREFIX } from '../core/roomKeyFormat';
 
-export type RoleName = 'user' | 'premium' | 'admin' | 'owner';
-
 export const BUILTIN_ROLES: readonly string[] = ['user', 'premium', 'admin', 'owner'] as const;
 
 export interface RolePrivileges {
