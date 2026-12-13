@@ -21,7 +21,7 @@ export function resolveToolTempRoot(specificVar: string, testVar: string, subdir
   if (specific) return specific;
   const test = process.env[testVar];
   if (test) return test;
-  if (process.env.ELASTRAX_TEMP_DIR) return join(TEMP_DIR, subdir);
+  if (process.env.ELASTRAX_TEMP_DIR) return join(resolve(process.env.ELASTRAX_TEMP_DIR), subdir);
   return fallback;
 }
 export const TYPE_DETECTION_BYTES = 4100;

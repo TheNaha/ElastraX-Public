@@ -8,7 +8,7 @@ import {
   saveMediaStream,
 } from '../src/utils/MediaStorage';
 import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../src/providers/media';
-import { resolveToolTempRoot, TEMP_DIR } from '../src/utils/mediaShared';
+import { resolveToolTempRoot } from '../src/utils/mediaShared';
 import { join } from 'node:path';
 
 const original = { ...mediaStorageDeps };
@@ -59,9 +59,8 @@ describe('resolveToolTempRoot (pass 26, IG-2)', () => {
     const prior = process.env.ELASTRAX_TEMP_DIR;
     try {
       process.env.ELASTRAX_TEMP_DIR = '/shared';
-      // TEMP_DIR is resolved at module load; expect the join against it, not /shared.
       expect(resolveToolTempRoot('ELASTRAX_UNIT_SPECIFIC', 'ELASTRAX_UNIT_TEST', 'unit-sub', '/fallback'))
-        .toBe(join(TEMP_DIR, 'unit-sub'));
+        .toBe(join('/shared', 'unit-sub'));
     } finally {
       if (prior === undefined) delete process.env.ELASTRAX_TEMP_DIR;
       else process.env.ELASTRAX_TEMP_DIR = prior;
