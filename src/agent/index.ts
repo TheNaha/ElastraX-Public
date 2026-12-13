@@ -582,7 +582,18 @@ async function executeRequestedToolCalls(
           });
           continue;
         }
-        const outcome = await outcomePromises.get(item)!;
+        // Registration-before-await is guaranteed by the worker (budget
+        // claim inside its try, synthesized outcome otherwise), but a miss
+        // here would await `undefined` and then dereference it. Synthesize
+        // the same error shape the worker uses instead (pass 26, IG-1).
+        const outcomePromise = outcomePromises.get(item);
+        const outcome = outcomePromise
+          ? await outcomePromise
+          : {
+            content: `Error executing tool ${item.toolName}: Internal error: parallel outcome missing.`,
+            resultTier: undefined,
+            stepFailed: true,
+          };
         const stepIndex = stepIndexesForParallel.get(item);
         if (stepIndex !== undefined) {
           options.progressTracker?.completeStep(stepIndex, outcome.stepFailed);

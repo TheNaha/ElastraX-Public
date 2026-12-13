@@ -3,6 +3,7 @@ import {
   stripControlChars,
   sanitizeErrorMessage,
   safeErrorMessage,
+  redactSecrets,
   toError,
   getErrorMessage,
 } from '../src/utils/errorUtils';
@@ -34,6 +35,42 @@ describe('stripControlChars', () => {
 
   test('returns empty string for empty input', () => {
     expect(stripControlChars('')).toBe('');
+  });
+});
+
+describe('redactSecrets', () => {
+  // Pass 26, CB-1: the key match is a substring rule. Requiring the key to
+  // equal the label shipped `access_token` et al. verbatim on the
+  // webhook-template path, which renders the raw payload.
+  test('redacts JSON string values under prefixed secret keys', () => {
+    expect(redactSecrets('{"access_token":"supersecret"}')).toBe('{"access_token":"[redacted]"}');
+    expect(redactSecrets('{"client_secret":"supersecret"}')).toBe('{"client_secret":"[redacted]"}');
+    expect(redactSecrets('{"refresh_token":"supersecret"}')).toBe('{"refresh_token":"[redacted]"}');
+    expect(redactSecrets('{"x-api-key":"supersecret"}')).toBe('{"x-api-key":"[redacted]"}');
+    expect(redactSecrets('{"token":"supersecret"}')).toBe('{"token":"[redacted]"}');
+  });
+
+  test('redacts JSON non-string values and escaped-quote tails', () => {
+    expect(redactSecrets('{"token":12345678}')).toBe('{"token":"[redacted]"}');
+    expect(redactSecrets('{"token":true}')).toBe('{"token":"[redacted]"}');
+    const out = redactSecrets('{"token":"abc\\"defREST"}');
+    expect(out).not.toContain('defREST');
+    expect(out).toContain('[redacted]');
+  });
+
+  test('redacts bare key=value under prefixed secret keys', () => {
+    expect(redactSecrets('access_token=supersecret')).toBe('access_token=[redacted]');
+    expect(redactSecrets('api_key: supersecret')).toBe('api_key: [redacted]');
+  });
+
+  test('redacts the credential after Bearer, not the word Bearer', () => {
+    expect(redactSecrets('Authorization: Bearer abc.def.ghi')).toBe('Authorization: Bearer [redacted]');
+    expect(redactSecrets('Bearer abcdefghij')).toBe('Bearer [redacted]');
+  });
+
+  test('leaves non-credential text untouched', () => {
+    expect(redactSecrets('deploy by ops, token count ok')).toBe('deploy by ops, token count ok');
+    expect(redactSecrets('{"name":"ci","count":3}')).toBe('{"name":"ci","count":3}');
   });
 });
 

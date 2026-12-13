@@ -8,7 +8,7 @@
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'fs';
 import { and, desc, eq, gte, isNull, or, sql, count, inArray } from 'drizzle-orm';
-import { db } from '../db';
+import { db, getDefaultDatabase } from '../db';
 import {
   calendarItems,
   chatRooms,
@@ -187,18 +187,27 @@ export type RoomRow = {
 // coverage-complete + registered-count, so a 60 s memo is invisible to the
 // operator beyond ≤60 s staleness on those two numbers. Errors are not
 // memoized: a fixed transient failure shows on the next load. The memo is
-// keyed to the live DB handle identity (reviewer catch): a reseed that
-// swaps the handle invalidates it, so tests cannot inherit stale stats.
-let roomKeyStatsCache: { db: unknown; at: number; stats: RoomKeyStats } | null = null;
+// keyed to the live handle's identity (pass-26 CB-4): `db` is a stable Proxy
+// singleton, so keying on it could never observe a reseed swapping the handle
+// behind the proxy. A closed DB throws from `getDefaultDatabase()`, so fall
+// back to computing uncached rather than breaking the Rooms tab.
+let roomKeyStatsCache: { handle: unknown; at: number; stats: RoomKeyStats } | null = null;
 const ROOM_KEY_STATS_TTL_MS = 60_000;
 
 function cachedRoomKeyStats(): unknown {
   const now = Date.now();
-  if (roomKeyStatsCache?.db === db && now - roomKeyStatsCache.at < ROOM_KEY_STATS_TTL_MS) {
-    return roomKeyStatsCache.stats;
+  let handle: unknown;
+  try {
+    handle = getDefaultDatabase();
+  } catch {
+    return getRoomKeyStats();
+  }
+  const cached = roomKeyStatsCache;
+  if (cached !== null && cached.handle === handle && now - cached.at < ROOM_KEY_STATS_TTL_MS) {
+    return cached.stats;
   }
   const stats = getRoomKeyStats();
-  roomKeyStatsCache = { db, at: now, stats };
+  roomKeyStatsCache = { handle, at: now, stats };
   return stats;
 }
 

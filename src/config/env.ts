@@ -1,7 +1,7 @@
 import { logger } from '../utils/logger';
 import { isLoopbackHost as isLoopbackHostShared, isPrivateHost } from '../utils/netAddress';
 import { buildCloudflareBaseUrl } from './llm';
-import { parseStrictInteger } from './runtime';
+import { parseStrictFloat, parseStrictInteger } from './runtime';
 
 type Env = Record<string, string | undefined>;
 
@@ -37,8 +37,8 @@ function validateFloat(
   options: { min: number; max: number },
 ): void {
   if (raw === undefined || raw.trim() === '') return;
-  const value = Number(raw.trim());
-  if (!Number.isFinite(value) || value < options.min || value > options.max) {
+  const value = parseStrictFloat(raw);
+  if (value === null || value < options.min || value > options.max) {
     errors.push(`${key} must be a number between ${options.min} and ${options.max}`);
   }
 }

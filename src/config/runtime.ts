@@ -92,6 +92,21 @@ export function readIntegerEnv(
   return parsed;
 }
 
+/**
+ * Strict decimal syntax for a float env value: optional sign, digits with an
+ * optional fractional part (or a bare fraction), optional exponent. Hex
+ * (`0x1`) and prefix parses (`0.7garbage` → 0.7) are rejected so the reader
+ * and `validateEnv`'s validator agree — previously `Number()` in the
+ * validator and `parseFloat` here forked on exactly those inputs (pass 26,
+ * CB-3). Returns null for anything else, including overflow to Infinity.
+ */
+export function parseStrictFloat(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
 export function readFloatEnv(
   rawValue: string | undefined,
   fallback: number,
@@ -100,8 +115,8 @@ export function readFloatEnv(
   const raw = (rawValue ?? '').trim();
   // Same rule as `readIntegerEnv`: empty is unset.
   if (raw === '') return fallback;
-  const parsed = Number.parseFloat(raw);
-  if (!Number.isFinite(parsed)) {
+  const parsed = parseStrictFloat(raw);
+  if (parsed === null) {
     warnOnce(`[Config] Invalid float "${rawValue ?? ''}", using fallback ${fallback}`);
     return fallback;
   }
