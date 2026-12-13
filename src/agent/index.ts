@@ -39,7 +39,7 @@ import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
 import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { runWithUsageContext } from '../utils/usageContext';
-import { claimBudgetWarning, getRoomBudgetUsage } from '../db/tokenUsage';
+import { claimBudgetWarning, getRoomBudgetUsage, getRoomDailyBudget } from '../db/tokenUsage';
 import {
   getToolByName,
   getAuthorizedTool,
@@ -582,7 +582,18 @@ async function executeRequestedToolCalls(
           });
           continue;
         }
-        const outcome = await outcomePromises.get(item)!;
+        // Registration-before-await is guaranteed by the worker (budget
+        // claim inside its try, synthesized outcome otherwise), but a miss
+        // here would await `undefined` and then dereference it. Synthesize
+        // the same error shape the worker uses instead (pass 26, IG-1).
+        const outcomePromise = outcomePromises.get(item);
+        const outcome = outcomePromise
+          ? await outcomePromise
+          : {
+            content: `Error executing tool ${item.toolName}: Internal error: parallel outcome missing.`,
+            resultTier: undefined,
+            stepFailed: true,
+          };
         const stepIndex = stepIndexesForParallel.get(item);
         if (stepIndex !== undefined) {
           options.progressTracker?.completeStep(stepIndex, outcome.stepFailed);
@@ -1102,14 +1113,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // return so passive group chatter the bot was never addressed in can
     // never produce an unsolicited warning reply.
     try {
-      // One SUM for budget+used+percent: the warning path previously
-      // re-SUMmed the same window for the message after claiming.
-      const { budget, used, percent } = getRoomBudgetUsage(roomIdentity.roomKey);
-      if (budget > 0 && percent >= 80) {
-        const band = claimBudgetWarning(roomIdentity.roomKey, percent);
-        if (band !== null) {
-          const values = { percent: String(percent), used: String(used), budget: String(budget) };
-          await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+      // Budget first: with no budget configured (the common case) the
+      // warning path needs nothing — skip the token_usage SUM entirely
+      // (pass 26, IG-3). When a budget exists, one snapshot serves both
+      // the band claim and the warning text.
+      const budget = getRoomDailyBudget();
+      if (budget > 0) {
+        const { used, percent } = getRoomBudgetUsage(roomIdentity.roomKey);
+        if (percent >= 80) {
+          const band = claimBudgetWarning(roomIdentity.roomKey, percent);
+          if (band !== null) {
+            const values = { percent: String(percent), used: String(used), budget: String(budget) };
+            await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+          }
         }
       }
     } catch (error) {

@@ -3,6 +3,7 @@ import {
   stripControlChars,
   sanitizeErrorMessage,
   safeErrorMessage,
+  redactSecrets,
   toError,
   getErrorMessage,
 } from '../src/utils/errorUtils';
@@ -34,6 +35,80 @@ describe('stripControlChars', () => {
 
   test('returns empty string for empty input', () => {
     expect(stripControlChars('')).toBe('');
+  });
+});
+
+describe('redactSecrets', () => {
+  // Pass 26, CB-1: the key match is a substring rule. Requiring the key to
+  // equal the label shipped `access_token` et al. verbatim on the
+  // webhook-template path, which renders the raw payload.
+  test('redacts JSON string values under prefixed secret keys', () => {
+    expect(redactSecrets('{"access_token":"supersecret"}')).toBe('{"access_token":"[redacted]"}');
+    expect(redactSecrets('{"client_secret":"supersecret"}')).toBe('{"client_secret":"[redacted]"}');
+    expect(redactSecrets('{"refresh_token":"supersecret"}')).toBe('{"refresh_token":"[redacted]"}');
+    expect(redactSecrets('{"x-api-key":"supersecret"}')).toBe('{"x-api-key":"[redacted]"}');
+    expect(redactSecrets('{"token":"supersecret"}')).toBe('{"token":"[redacted]"}');
+  });
+
+  test('redacts JSON non-string values and escaped-quote tails', () => {
+    expect(redactSecrets('{"token":12345678}')).toBe('{"token":"[redacted]"}');
+    expect(redactSecrets('{"token":true}')).toBe('{"token":"[redacted]"}');
+    const out = redactSecrets('{"token":"abc\\"defREST"}');
+    expect(out).not.toContain('defREST');
+    expect(out).toContain('[redacted]');
+  });
+
+  test('redacts bare key=value under prefixed secret keys', () => {
+    expect(redactSecrets('access_token=supersecret')).toBe('access_token=[redacted]');
+    expect(redactSecrets('api_key: supersecret')).toBe('api_key: [redacted]');
+  });
+
+  test('redacts the credential after Bearer, not the word Bearer', () => {
+    expect(redactSecrets('Authorization: Bearer abc.def.ghi')).toBe('Authorization: Bearer [redacted]');
+    expect(redactSecrets('Bearer abcdefghij')).toBe('Bearer [redacted]');
+  });
+
+  test('redacts array and object JSON values whole (no tail leak)', () => {
+    expect(redactSecrets('{"token":["abcLEAK","defLEAK"]}')).toBe('{"token":"[redacted]"}');
+    expect(redactSecrets('{"tokens":["LEAK1","LEAK2"]}')).toBe('{"tokens":"[redacted]"}');
+    expect(redactSecrets('{"token":{"nested":"LEAK"}}')).toBe('{"token":"[redacted]"}');
+    expect(redactSecrets('{"token":null}')).toBe('{"token":"[redacted]"}');
+  });
+
+  test('redacts dotted and spaced secret keys', () => {
+    expect(redactSecrets('{"db.password":"LEAK"}')).toBe('{"db.password":"[redacted]"}');
+    expect(redactSecrets('{"api key":"LEAK"}')).toBe('{"api key":"[redacted]"}');
+  });
+
+  test('redacts Basic and Digest authorization credentials', () => {
+    expect(redactSecrets('Authorization: Basic dXNlcjpwYXNz')).toBe('Authorization: Basic [redacted]');
+    const digest = redactSecrets('Authorization: Digest username=u, response=LEAK99');
+    expect(digest).not.toContain('LEAK99');
+    expect(digest).toContain('[redacted]');
+  });
+
+  test('stays linear on long adversarial inputs (no backtracking)', () => {
+    // The regex version took >20 s on 100 k chars; the scan must stay fast.
+    const runs = [
+      'a'.repeat(100_000) + '=x',
+      '{"x": "' + 'a'.repeat(100_000) + '"}',
+      'token'.repeat(20_000) + '=x',
+    ];
+    for (const run of runs) {
+      const start = performance.now();
+      redactSecrets(run);
+      expect(performance.now() - start).toBeLessThan(2_000);
+    }
+  });
+
+  test('redacts a bare JWT whole', () => {
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3AAAAA';
+    expect(redactSecrets(`leaked ${jwt} end`)).toBe('leaked [redacted] end');
+  });
+
+  test('leaves non-credential text untouched', () => {
+    expect(redactSecrets('deploy by ops, token count ok')).toBe('deploy by ops, token count ok');
+    expect(redactSecrets('{"name":"ci","count":3}')).toBe('{"name":"ci","count":3}');
   });
 });
 

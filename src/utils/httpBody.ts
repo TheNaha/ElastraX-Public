@@ -85,7 +85,7 @@ export async function readResponseBytesBounded(
     // catch) and refused in normal mode.
     const header = response.headers?.get?.('content-length') ?? null;
     const declared = header === null ? null : Number(header);
-    if (declared !== null && Number.isFinite(declared) && declared > maxBytes) {
+    if (!options.truncate && declared !== null && Number.isFinite(declared) && declared > maxBytes) {
       throw tooLarge();
     }
     const text = await response.text();

@@ -125,8 +125,6 @@ function describeProviderState(provider: BotProvider): string {
   return `${status}: ${clampTextEnd(redactSecrets(message), 200)}`;
 }
 
-export { redactSecrets };
-
 /**
  * Stable, non-placeholder id for one synthetic scheduled run.
  *

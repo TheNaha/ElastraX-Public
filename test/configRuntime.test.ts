@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { logger } from '../src/utils/logger';
-import { readBooleanEnv, readFloatEnv, readIntegerEnv } from '../src/config/runtime';
+import { parseStrictFloat, readBooleanEnv, readFloatEnv, readIntegerEnv } from '../src/config/runtime';
 
 describe('readIntegerEnv', () => {
   test('treats an undefined or empty value as unset and returns the fallback', () => {
@@ -70,6 +70,33 @@ describe('readFloatEnv', () => {
     expect(readFloatEnv('', 0.5)).toBe(0.5);
     expect(readFloatEnv('nope', 0.5)).toBe(0.5);
     expect(readFloatEnv('-1', 0.5, { min: 0 })).toBe(0.5);
+  });
+
+  // Pass 26, CB-3: `parseFloat` prefix-parsed junk and read hex as 0, while
+  // `validateEnv`'s `Number()` validator read `0x1` as 1 — the two disagreed.
+  test('rejects hex and trailing-junk forms instead of prefix-parsing them', () => {
+    expect(readFloatEnv('0x1', 0.5)).toBe(0.5);
+    expect(readFloatEnv('0.7garbage', 0.5)).toBe(0.5);
+    expect(readFloatEnv('1e999', 0.5)).toBe(0.5);
+  });
+
+  test('accepts scientific notation and bare fractions', () => {
+    expect(readFloatEnv('1e0', 0.5)).toBe(1);
+    expect(readFloatEnv('.5', 0.9)).toBe(0.5);
+    expect(readFloatEnv('2.', 0.5)).toBe(2);
+  });
+});
+
+describe('parseStrictFloat', () => {
+  test('parses strict decimals and rejects everything else', () => {
+    expect(parseStrictFloat(' 0.7 ')).toBe(0.7);
+    expect(parseStrictFloat('-2')).toBe(-2);
+    expect(parseStrictFloat('1.5e2')).toBe(150);
+    expect(parseStrictFloat('0x1')).toBeNull();
+    expect(parseStrictFloat('0.7garbage')).toBeNull();
+    expect(parseStrictFloat('Infinity')).toBeNull();
+    expect(parseStrictFloat('1e999')).toBeNull();
+    expect(parseStrictFloat('')).toBeNull();
   });
 });
 

@@ -98,7 +98,7 @@ The pattern is required in `src/utils/transcription.ts`, `src/utils/MediaStorage
 
 ## Logging of errors
 
-All modules log via Pino (`src/utils/logger.ts`). Errors are logged with structured context (`{ err, module, ... }`). `getErrorMessage` / `safeErrorMessage` (`src/utils/errorUtils.ts`) extract a safe message for user-facing responses; `redactSecrets` (`src/runtime/AppRuntime.ts`) strips credential-shaped strings before they leave the process (readiness bodies must never leak secrets).
+All modules log via Pino (`src/utils/logger.ts`). Errors are logged with structured context (`{ err, module, ... }`). `getErrorMessage` / `safeErrorMessage` (`src/utils/errorUtils.ts`) extract a safe message for user-facing responses; `redactSecrets` (`src/utils/errorUtils.ts`) strips credential-shaped strings before they leave the process (readiness bodies must never leak secrets).
 
 ## Verification
 

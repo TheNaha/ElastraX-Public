@@ -7,7 +7,7 @@ import { logger } from './logger';
 import { HARD_MEDIA_MAX_BYTES, NORMAL_MEDIA_MAX_BYTES } from '../providers/media';
 import { runBoundedProcess, type BoundedProcessOptions } from '../providers/process';
 import { safeErrorMessage } from '../utils/errorUtils';
-import { createJobDir } from './mediaShared';
+import { createJobDir, resolveToolTempRoot } from './mediaShared';
 
 const log = logger.child({ module: 'FFmpegConverter' });
 const ALLOWED_FLAGS = new Set([
@@ -74,9 +74,7 @@ export class FFmpegConverter {
     const maxOutputBytes = normalizeOutputLimit(options.maxOutputBytes);
     const timeoutMs = options.timeoutMs ?? 120_000;
     const parentDir = path.resolve(
-      process.env.ELASTRAX_FFMPEG_DIR
-      || process.env.ELASTRAX_TEST_FFMPEG_DIR
-      || path.join(os.tmpdir(), 'elastrax-ffmpeg'),
+      resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', path.join(os.tmpdir(), 'elastrax-ffmpeg')),
     );
     const jobId = crypto.randomBytes(16).toString('hex');
     const jobDir = path.join(parentDir, jobId);
@@ -133,9 +131,7 @@ export class FFmpegConverter {
     const maxOutputBytes = normalizeOutputLimit(options.maxOutputBytes);
     const timeoutMs = options.timeoutMs ?? 120_000;
     const parentDir = path.resolve(
-      process.env.ELASTRAX_FFMPEG_DIR
-      || process.env.ELASTRAX_TEST_FFMPEG_DIR
-      || path.join(os.tmpdir(), 'elastrax-ffmpeg'),
+      resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', path.join(os.tmpdir(), 'elastrax-ffmpeg')),
     );
     const jobId = crypto.randomBytes(16).toString('hex');
     const jobDir = path.join(parentDir, jobId);

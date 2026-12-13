@@ -8,7 +8,7 @@ import { MessageContext } from '../core/MessageContext';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
-import { createJobDir } from '../utils/mediaShared';
+import { createJobDir, resolveToolTempRoot } from '../utils/mediaShared';
 import { getDownloadMaxMb, getYtDlpPath } from '../config/runtime';
 import { AuthService } from '../utils/AuthService';
 import { HARD_MEDIA_MAX_BYTES, MIB } from '../providers/media';
@@ -262,9 +262,7 @@ export async function downloadViaYtDlp(
     maxMb === Infinity ? HARD_MEDIA_MAX_BYTES : Math.max(1, Math.floor(maxMb * MIB)),
   );
   const parentDir = downloadToolDeps.path.resolve(
-    process.env.ELASTRAX_DOWNLOAD_DIR
-      || process.env.ELASTRAX_TEST_DOWNLOAD_DIR
-      || downloadToolDeps.path.join(downloadToolDeps.os.tmpdir(), 'elastrax-downloads'),
+    resolveToolTempRoot('ELASTRAX_DOWNLOAD_DIR', 'ELASTRAX_TEST_DOWNLOAD_DIR', 'elastrax-downloads', downloadToolDeps.path.join(downloadToolDeps.os.tmpdir(), 'elastrax-downloads')),
   );
   const jobId = downloadToolDeps.crypto.randomBytes(16).toString('hex');
   const workDir = downloadToolDeps.path.join(parentDir, jobId);

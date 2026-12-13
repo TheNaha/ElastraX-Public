@@ -85,6 +85,18 @@ describe('readResponseTextBounded truncation', () => {
     expect(produced).toBeLessThanOrEqual(3);
   });
 
+  test('bodyless fallback honours truncate against an over-cap declared length', async () => {
+    // Pass 26, CB-2: the no-body pre-check used to throw unconditionally,
+    // disagreeing with the streaming truncate gate above it.
+    const truncated = new Response('0123456789ABCDEF', { headers: { 'content-length': '999999' } });
+    Object.defineProperty(truncated, 'body', { value: null });
+    expect(await readResponseTextBounded(truncated, 10, 'Page', { truncate: true })).toBe('0123456789');
+
+    const refused = new Response('0123456789ABCDEF', { headers: { 'content-length': '999999' } });
+    Object.defineProperty(refused, 'body', { value: null });
+    await expect(readResponseTextBounded(refused, 10, 'Page')).rejects.toThrow(/exceeds 10 bytes/);
+  });
+
   test('still throws when truncate is not set', async () => {
     const response = new Response(streamOf('a'.repeat(64), 'b'.repeat(64)));
     await expect(readResponseTextBounded(response, 100)).rejects.toThrow(/exceeds 100 bytes/);

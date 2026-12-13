@@ -6,6 +6,24 @@ import { fileTypeFromBuffer } from 'file-type';
 export const MEDIA_DIR = resolve(process.env.ELASTRAX_MEDIA_DIR || join(process.cwd(), 'data/media'));
 export const TEMP_DIR = resolve(process.env.ELASTRAX_TEMP_DIR || join(process.cwd(), 'data/tmp'));
 export function getTempRoot(): string { return TEMP_DIR; }
+
+/**
+ * Resolve a converter/download job parent dir (pass 26, IG-2). Precedence:
+ * the tool-specific var, then its test var, then `<ELASTRAX_TEMP_DIR>/<subdir>`
+ * when the operator set the shared root, then the historical `tmpdir()`
+ * fallback — so with nothing set the behaviour is byte-identical to the
+ * per-tool `os.tmpdir()` chains this replaced (they silently ignored
+ * `ELASTRAX_TEMP_DIR`). Resolution is already absolute (`resolve`); callers
+ * keep their own `path.resolve()`.
+ */
+export function resolveToolTempRoot(specificVar: string, testVar: string, subdir: string, fallback: string): string {
+  const specific = process.env[specificVar];
+  if (specific) return specific;
+  const test = process.env[testVar];
+  if (test) return test;
+  if (process.env.ELASTRAX_TEMP_DIR) return join(resolve(process.env.ELASTRAX_TEMP_DIR), subdir);
+  return fallback;
+}
 export const TYPE_DETECTION_BYTES = 4100;
 const DEFAULT_STORAGE_QUOTA_BYTES = 2048 * 1024 * 1024;
 export const DEFAULT_STORAGE_MAX_FILES = 10_000;
