@@ -25,9 +25,16 @@ export interface LLMTarget {
   modelName: string;
   /** Provider tier for routing */
   tier: ModelTier;
-  /** Whether model supports video_url content blocks */
+  /**
+   * Whether model supports video_url content blocks. Deliberately
+   * fail-closed here (unlike image/tools/stream-usage on
+   * `ModelRouter.ProviderConfig`, which default true): video/audio
+   * support is not near-universal in hosted APIs, so a text-only default
+   * model must get placeholder stripping instead of video/audio parts it
+   * would 400 on. See `ModelRouter.loadProviders`.
+   */
   supportsVideo: boolean;
-  /** Whether model supports audio_url content blocks */
+  /** Whether model supports audio_url content blocks (fail-closed default, same rationale as `supportsVideo`). */
   supportsAudio: boolean;
   /** Original provider name (for logging) */
   name: string;

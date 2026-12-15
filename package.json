@@ -32,7 +32,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test --no-env-file test/",
     "test:isolated": "bun test --no-env-file --isolate test/",
-    "test:random": "bun test --no-env-file --isolate --randomize test/",
+    "test:random": "bun run test:hermetic",
     "test:hermetic": "bun test --no-env-file --isolate --randomize test/",
     "test:coverage": "bun test --no-env-file --coverage test/",
     "test:webhooks": "bun test --no-env-file test/WebhookServer.test.ts test/WebhookServer.security.test.ts test/WebhookServer.media.test.ts test/WebhookConfig.test.ts test/HealthMonitor.test.ts",
