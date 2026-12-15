@@ -327,6 +327,18 @@ export class DiscordProvider implements BotProvider {
       this.providerStatus = 'error';
       this.providerError = new Error(`Discord gateway closed unrecoverably (code ${event?.code ?? 'unknown'}): ${event?.reason ?? 'no reason given'}`);
       log.error({ code: event?.code, reason: event?.reason }, 'Gateway disconnected unrecoverably');
+      // Terminal was the old behaviour: nothing ever called start() again
+      // (AppRuntime reconciles only once operational), so one unrecoverable
+      // close killed Discord until a process restart. The close codes are
+      // config-level (token/intents), so a retry only succeeds after an
+      // operator fix + restart of the config — but the backoff loop is still
+      // strictly better: it recovers automatically if the cause was
+      // transient, and `scheduleReconnect` already no-ops when stopped.
+      // Drop the dead client so the retry builds a fresh one, like the
+      // ready-guard expiry does.
+      this.client = null;
+      void destroyQuietly(client);
+      this.scheduleReconnect(generation);
     });
     // Reactions on the bot's own replies are the cheapest quality signal
     // available. The recorder drops anything that is not a recent bot message,
@@ -371,7 +383,11 @@ export class DiscordProvider implements BotProvider {
       }
     });
     try {
-      await client.login(token);
+      // Deadline the login itself: a login that never resolves left the
+      // provider `starting` forever (the ready-guard below arms only after
+      // login resolves, and boot's `allSettled` hung on it). The bound is the
+      // same ready window; on expiry the catch schedules the usual reconnect.
+      await withTimeout(client.login(token), discordProviderDeps.readyTimeoutMs, 'discord login');
       if (this.client !== client || generation !== this.generation) {
         await destroyQuietly(client);
         return;

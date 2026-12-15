@@ -416,7 +416,9 @@ export type ReplayReservation = 'reserved' | 'duplicate' | 'in_flight' | 'capaci
 
 export class WebhookReplayCache {
   private readonly completed = new Map<string, number>();
-  private readonly pending = new Set<string>();
+  /** key → reserved-at timestamp. A reservation whose run never settles must
+   *  expire too (see `prune`); a bare Set leaked the slot forever. */
+  private readonly pending = new Map<string, number>();
 
   constructor(
     private readonly ttlMs: number,
@@ -433,6 +435,7 @@ export class WebhookReplayCache {
     // its reservation, the sender never retried and the event was lost.
     if (this.pending.has(key)) return 'in_flight';
     if (this.completed.size + this.pending.size >= this.maxEntries) {
+      // (prune() above already dropped expired entries when near capacity.)
       // At capacity, forget the oldest *completed* id and keep accepting. The
       // previous `return 'capacity'` turned the cap into a hard wall: finished
       // ids live for the whole TTL (24 h by default) and nothing was ever
@@ -446,7 +449,7 @@ export class WebhookReplayCache {
       if (oldest.done) return 'capacity'; // every slot is an in-flight request
       this.completed.delete(oldest.value);
     }
-    this.pending.add(key);
+    this.pending.set(key, now);
     return 'reserved';
   }
 
@@ -477,12 +480,26 @@ export class WebhookReplayCache {
    * every webhook request walked the whole cache (measured at 257 µs/request once
    * a 10 000-entry default cache was full — linear in cache size, on the one path
    * that must be cheap). Eviction also only *needs* to happen at capacity, since
-   * an expired entry is otherwise treated as absent by `reserve()`.
+   * an expired completed entry is otherwise treated as absent by `reserve()`.
+   *
+   * Pending reservations expire too. A reservation normally settles via
+   * `complete`/`release`, but a rule run whose agent turn hangs never settles —
+   * and its slot, answering `in_flight` to every retry, was previously held
+   * forever: enough distinct hung ids reached `capacity` and refused all
+   * further webhooks with 503. A reservation older than the TTL is abandoned:
+   * the key returns to `reserved` on the next retry, which may re-run the
+   * event — the accepted cost of a bounded cache (a run hung past the whole
+   * replay TTL is not a live duplicate risk worth wedging intake for).
+   * Stale-pending eviction rides the same capacity gate as expired-completed,
+   * so the common path stays O(1).
    */
   private prune(now: number): void {
     if (this.completed.size + this.pending.size < this.maxEntries) return;
     for (const [key, expiresAt] of this.completed) {
       if (expiresAt <= now) this.completed.delete(key);
+    }
+    for (const [key, reservedAt] of this.pending) {
+      if (reservedAt + this.ttlMs <= now) this.pending.delete(key);
     }
   }
 }

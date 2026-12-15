@@ -707,7 +707,7 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'flow.stale_cleared'));
+    await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
   const files = (flowData.data.files ?? []) as string[];
@@ -717,23 +717,23 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     const tool = new PDFTool();
     const result = await tool['doImgToPdf'](ctx, lang, files, mimes);
-    await ctx.reply(result);
+    await FlowHandler.notify(ctx, result);
     return;
   }
 
   if (isDone(ctx.text) && files.length === 0) {
-    await ctx.reply(t(lang, 'pdf.img_collect_empty'));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_empty'));
     return;
   }
 
   const media = await resolveTargetMedia(ctx);
   if (!media?.path || !isImage(media.mime, media.path)) {
-    await ctx.reply(t(lang, 'pdf.img_collect_hint', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_hint', { count: String(files.length) }));
     return;
   }
 
   if (files.length >= MAX_COLLECT_FILES) {
-    await ctx.reply(t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
     return;
   }
 
@@ -748,7 +748,7 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     ctx.chatId,
   );
   await ctx.react?.('📄');
-  await ctx.reply(t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
+  await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
 };
 
 export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
@@ -756,7 +756,7 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'flow.stale_cleared'));
+    await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
   const files = (flowData.data.files ?? []) as string[];
@@ -765,23 +765,23 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     const tool = new PDFTool();
     const result = await tool['doMerge'](ctx, lang, files);
-    await ctx.reply(result);
+    await FlowHandler.notify(ctx, result);
     return;
   }
 
   if (isDone(ctx.text)) {
-    await ctx.reply(t(lang, 'pdf.merge_collect_need_more', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_need_more', { count: String(files.length) }));
     return;
   }
 
   const media = await resolveTargetMedia(ctx);
   if (!media?.path || !isPdf(media.mime, media.path)) {
-    await ctx.reply(t(lang, 'pdf.merge_collect_hint', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_hint', { count: String(files.length) }));
     return;
   }
 
   if (files.length >= MAX_COLLECT_FILES) {
-    await ctx.reply(t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
     return;
   }
 
@@ -792,7 +792,7 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     currentTotal += s?.size ?? 0;
   }
   if (info && currentTotal + info.size > MAX_MERGE_TOTAL_BYTES) {
-    await ctx.reply(t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }));
     return;
   }
 
@@ -806,5 +806,5 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     ctx.chatId,
   );
   await ctx.react?.('📄');
-  await ctx.reply(t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
+  await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
 };

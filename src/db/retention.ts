@@ -23,6 +23,8 @@ export interface RetentionResult {
   calendar: number;
   webhookTemplates: number;
   tokenUsage: number;
+  /** `budget-warned:*` markers in `app_kv` past their same-day usefulness. */
+  budgetWarnings: number;
   dryRun: boolean;
 }
 export interface RetentionOptions {
@@ -51,6 +53,7 @@ const ALLOWED_TABLES = new Set([
   'calendar_items',
   'webhook_templates',
   'token_usage',
+  'app_kv',
 ]);
 function dayCount(value: number | undefined, fallback: number): number {
   return value === undefined ? fallback : validateDays(value);
@@ -285,6 +288,23 @@ export function applyRetentionPolicy(
       'token_usage',
       olderThan('created_at'),
       cutoffParams(nowMs - policy.tokenUsageDays * dayMs),
+      batchSize,
+      dryRun,
+    ),
+    // `budget-warned:<room>:<day>` markers are read only on the UTC day they
+    // name (`claimBudgetWarning`), so any marker older than a day is dead
+    // weight — one row per budgeted room per day, previously never pruned.
+    // 7 days keeps a comfortable margin over the same-day read. The PK range
+    // (`'budget-warned;'` is the next string after the prefix) seeks instead
+    // of scanning `app_kv`, mirroring `pruneDigestMarkers`. Only this one key
+    // family is touched: `memory_consent:` rows are consent state (deleting
+    // them silently revokes consent) and `conversation-summary:` rows are
+    // watermark state — neither belongs to a generic retention pass.
+    budgetWarnings: deleteBatches(
+      sqlite,
+      'app_kv',
+      `id >= 'budget-warned:' AND id < 'budget-warned;' AND ${olderThan('updated_at')}`,
+      cutoffParams(nowMs - 7 * dayMs),
       batchSize,
       dryRun,
     ),

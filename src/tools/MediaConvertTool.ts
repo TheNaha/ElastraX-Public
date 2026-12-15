@@ -20,7 +20,7 @@
 
 import { BaseTool, type ToolArgs, ToolDefinition } from './BaseTool';
 import { MessageContext } from '../core/MessageContext';
-import { FFmpegConverter } from '../utils/FFmpegConverter';
+import { FFmpegConverter, FFMPEG_PRESETS } from '../utils/FFmpegConverter';
 import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { safeErrorMessage } from '../utils/errorUtils';
@@ -47,7 +47,9 @@ type MediaConvertArgs = ToolArgs & {
   preset?: string;
 };
 
-const VALID_PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'];
+// The preset list lives in FFmpegConverter next to its allowlist
+// (`FFMPEG_PRESETS`): a second copy here drifted risk-free only until the two
+// disagreed, at which point the schema accepted values the converter rejected.
 
 const FORMAT_ARGS: Record<ConvertFormat, string[]> = {
   mp3: ['-vn', '-acodec', 'libmp3lame', '-q:a', '2'],
@@ -127,6 +129,12 @@ function buildConvertArgs(
   }
 
   if (preset && ['mp4', 'mkv', 'webm'].includes(fmt)) {
+    // The schema enum constrains a conforming model; check here too so a
+    // direct execute() fails with this message instead of the converter's
+    // generic allowlist rejection.
+    if (!(FFMPEG_PRESETS as readonly string[]).includes(preset)) {
+      throw new Error(`preset must be one of: ${FFMPEG_PRESETS.join(', ')}.`);
+    }
     extraArgs.push('-preset', preset);
   }
 
@@ -201,7 +209,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
             },
             preset: {
               type: 'string',
-              enum: VALID_PRESETS,
+              enum: [...FFMPEG_PRESETS],
               description: 'Encoding speed preset. Slower = better compression. Only for video codecs that support it.',
             },
           },

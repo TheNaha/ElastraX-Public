@@ -20,11 +20,18 @@ const ALLOWED_FLAGS = new Set([
   // failed validation and surfaced as a generic "convert.error".
   '-crf', '-b:a',
 ]);
-const ALLOWED_VALUES = new Set([
+/**
+ * x264/x265 encoder presets — the only `-preset` values `MediaConvertTool`
+ * forwards. Single source of truth: it lives beside the allowlist that
+ * accepts these values (like {@link STICKER_WEBP_FILTER} below), so the
+ * schema enum, the execute-time check, and the allowlist cannot drift apart.
+ */
+export const FFMPEG_PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'] as const;
+
+const ALLOWED_VALUES = new Set<string>([
   'libmp3lame', 'libvorbis', 'aac', 'libopus', 'pcm_s16le', 'libx264', 'faststart',
   'libvpx-vp9', 'copy', 'fps=10,scale=320:-1:flags=lanczos', '0', '1', '2', '80', 'libwebp',
-  // x264/x265 encoder presets, the only values `MediaConvertTool` forwards.
-  'ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow',
+  ...FFMPEG_PRESETS,
 ]);
 
 /**

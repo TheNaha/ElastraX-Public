@@ -98,12 +98,12 @@ export const menfessConfirmFlowProcessor = async (ctx: MessageContext, flowData:
 
   if (!isMenfessFlowData(flowData.data)) {
     await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'flow.error', { msg: t(lang, 'menfess.invalid_state') }));
+    await FlowHandler.notify(ctx, t(lang, 'flow.error', { msg: t(lang, 'menfess.invalid_state') }));
     return;
   }
   if (flowData.data.sourceRoomId !== ctx.chatId || flowData.data.platform !== ctx.platform) {
     await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'menfess.error', { msg: t(lang, 'menfess.confirm_wrong_chat') }));
+    await FlowHandler.notify(ctx, t(lang, 'menfess.error', { msg: t(lang, 'menfess.confirm_wrong_chat') }));
     return;
   }
 
@@ -112,27 +112,27 @@ export const menfessConfirmFlowProcessor = async (ctx: MessageContext, flowData:
     const resolvedTarget = resolveTarget(targetLabel);
     if (!resolvedTarget || resolvedTarget !== targetChatId) {
       await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
-      await ctx.reply(t(lang, 'menfess.error', { msg: t(lang, 'menfess.target_not_allowlisted') }));
+      await FlowHandler.notify(ctx, t(lang, 'menfess.error', { msg: t(lang, 'menfess.target_not_allowlisted') }));
       return;
     }
     if (!ctx.forwardMessage) {
       await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
-      await ctx.reply(t(lang, 'menfess.not_supported'));
+      await FlowHandler.notify(ctx, t(lang, 'menfess.not_supported'));
       return;
     }
     try {
       await ctx.forwardMessage(targetChatId, `${t(lang, 'menfess.forward_prefix')}\n\n${message}`);
       await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
       log.info({ targetChatId, senderId: ctx.senderId }, 'Anonymous message sent');
-      await ctx.reply(`${t(lang, 'menfess.sent')}${t(lang, 'menfess.sent_detail', { chatId: targetChatId })}`);
+      await FlowHandler.notify(ctx, `${t(lang, 'menfess.sent')}${t(lang, 'menfess.sent_detail', { chatId: targetChatId })}`);
     } catch (err: unknown) {
       await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
       log.error({ err, targetChatId }, 'Failed to send anonymous message');
-      await ctx.reply(t(lang, 'menfess.error', { msg: getErrorMessage(err) }));
+      await FlowHandler.notify(ctx, t(lang, 'menfess.error', { msg: getErrorMessage(err) }));
     }
   } else {
     await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'menfess.cancelled'));
+    await FlowHandler.notify(ctx, t(lang, 'menfess.cancelled'));
   }
 };
 
