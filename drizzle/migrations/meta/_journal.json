@@ -189,6 +189,13 @@
       "when": 33,
       "tag": "0032_memory_search",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 34,
+      "tag": "0034_retention_indexes",
+      "breakpoints": true
     }
   ]
 }

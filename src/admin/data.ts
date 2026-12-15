@@ -684,7 +684,12 @@ function redactUrlCredentials(value: string): string {
       url.password = '';
     }
     for (const key of [...url.searchParams.keys()]) {
-      if (SECRET_PATTERN.test(key)) url.searchParams.set(key, '[redacted]');
+      const lowered = key.toLowerCase();
+      // A bare `key`/`auth` param (Gemini-style `?key=AIza…`) carries a
+      // credential even though SECRET_PATTERN requires a compound name.
+      if (SECRET_PATTERN.test(key) || lowered === 'key' || lowered === 'auth') {
+        url.searchParams.set(key, '[redacted]');
+      }
     }
     return url.toString();
   } catch {

@@ -1,6 +1,6 @@
 import { db } from '../db';
 import { calendarItems, reminders } from '../db/schema';
-import { asc, eq, gt, lte, and, or, isNull, isNotNull, sql } from 'drizzle-orm';
+import { asc, eq, gt, inArray, lte, and, or, isNull, isNotNull, sql } from 'drizzle-orm';
 import { logger } from './logger';
 import { getRoomLanguage } from '../db/roomLanguage';
 import { t, normalizeLocale } from './i18n';
@@ -644,15 +644,27 @@ export class Scheduler {
     // Prune counters for items completed/deleted out-of-band: they are never
     // selected again, so without this the maps grow without bound.
     if (calendarAttempts.size > 0 || calendarDeferrals.size > 0) {
-      const live = new Set(
-        db.select({ id: calendarItems.id })
-          .from(calendarItems)
-          .where(and(isNull(calendarItems.doneAt), isNull(calendarItems.notifiedAt)))
-          .all()
-          .map(row => row.id),
-      );
-      for (const id of [...calendarAttempts.keys()]) if (!live.has(id)) calendarAttempts.delete(id);
-      for (const id of [...calendarDeferrals.keys()]) if (!live.has(id)) calendarDeferrals.delete(id);
+      // Probe only the tracked ids: materialising every open calendar id
+      // each tick turns one permanently unroutable item into a full-table
+      // scan per tick for process life.
+      const tracked = [
+        ...new Set([...calendarAttempts.keys(), ...calendarDeferrals.keys()]),
+      ];
+      if (tracked.length > 0) {
+        const live = new Set(
+          db.select({ id: calendarItems.id })
+            .from(calendarItems)
+            .where(and(
+              inArray(calendarItems.id, tracked),
+              isNull(calendarItems.doneAt),
+              isNull(calendarItems.notifiedAt),
+            ))
+            .all()
+            .map(row => row.id),
+        );
+        for (const id of [...calendarAttempts.keys()]) if (!live.has(id)) calendarAttempts.delete(id);
+        for (const id of [...calendarDeferrals.keys()]) if (!live.has(id)) calendarDeferrals.delete(id);
+      }
     }
     const now = new Date();
     // Oldest-due first: without an order, a backlog larger than the batch

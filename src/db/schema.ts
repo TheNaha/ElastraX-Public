@@ -73,7 +73,6 @@ export const messages = sqliteTable('messages', {
   roomKey: text('room_key'),
   created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
 }, (table) => ({
-  chatRoomIdIdx: index('messages_chat_room_id_idx').on(table.chatRoomId),
   // Retention prunes by age alone, and the composite indexes above lead with
   // the room id, so the CASE/COALESCE age predicate could only scan the whole
   // table. A standalone index lets SQLite scan a narrow covering index instead
@@ -109,7 +108,9 @@ export const memories = sqliteTable('memories', {
   embeddedAt: integer('embedded_at', { mode: 'timestamp' }),
 }, (table) => ({
   ownerIdx: index('memories_owner_idx').on(table.ownerId),
-  // Additional indexes for performance optimization
+  // Recall filters by owner then orders by created_at DESC LIMIT n; the
+  // composite lets SQLite seek+scan in order instead of a temp B-tree sort.
+  ownerCreatedIdx: index('memories_owner_created_idx').on(table.ownerId, table.created_at),
   categoryIdx: index('memories_category_idx').on(table.category),
 }));
 
@@ -536,6 +537,8 @@ export const calendarItems = sqliteTable('calendar_items', {
 }, (table) => ({
   roomKeyDueIdx: index('calendar_items_room_key_due_idx').on(table.roomKey, table.dueAt, table.doneAt),
   pendingDueIdx: index('calendar_items_pending_due_idx').on(table.dueAt, table.doneAt, table.notifiedAt),
+  // Retention prunes completed items by done_at alone; this leads with it.
+  doneAtIdx: index('calendar_items_done_at_idx').on(table.doneAt),
 }));
 
 /**
@@ -586,6 +589,8 @@ export const tokenUsage = sqliteTable('token_usage', {
   created_at: integer('created_at', { mode: 'timestamp' }).notNull(),
 }, (table) => ({
   roomCreatedIdx: index('token_usage_room_key_created_at_idx').on(table.roomKey, table.created_at),
+  // Retention prunes by created_at alone over a 365-day table.
+  createdAtIdx: index('token_usage_created_at_idx').on(table.created_at),
 }));
 
 
