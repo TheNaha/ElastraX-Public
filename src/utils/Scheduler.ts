@@ -651,17 +651,22 @@ export class Scheduler {
         ...new Set([...calendarAttempts.keys(), ...calendarDeferrals.keys()]),
       ];
       if (tracked.length > 0) {
-        const live = new Set(
-          db.select({ id: calendarItems.id })
+        // Chunked: an unbounded IN list can exceed SQLite's bound-variable
+        // limit and throw out of the tick before due items are processed.
+        const live = new Set<number>();
+        for (let offset = 0; offset < tracked.length; offset += 500) {
+          const chunk = tracked.slice(offset, offset + 500);
+          for (const row of db.select({ id: calendarItems.id })
             .from(calendarItems)
             .where(and(
-              inArray(calendarItems.id, tracked),
+              inArray(calendarItems.id, chunk),
               isNull(calendarItems.doneAt),
               isNull(calendarItems.notifiedAt),
             ))
-            .all()
-            .map(row => row.id),
-        );
+            .all()) {
+            live.add(row.id);
+          }
+        }
         for (const id of [...calendarAttempts.keys()]) if (!live.has(id)) calendarAttempts.delete(id);
         for (const id of [...calendarDeferrals.keys()]) if (!live.has(id)) calendarDeferrals.delete(id);
       }

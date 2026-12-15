@@ -97,9 +97,10 @@ const EXPIRED_MEDIA_BATCH = 500;
 /** Delete expired rows and their files. Returns count deleted. */
 export function deleteExpiredMedia(): number {
   // One clock for both passes: a second `new Date()` could delete rows that
-  // expired in between without unlinking their files. Batch by id so a
-  // large backlog cannot block the event loop in one `.all()`/sync sweep,
-  // and delete by id so the count reflects what was actually removed.
+  // expired in between without unlinking their files. Batch by id so the
+  // result set stays bounded (the sweep is still synchronous — retention
+  // runs on a timer, not the message path), and delete by id so the count
+  // reflects the scanned batch.
   const now = new Date();
   let deleted = 0;
   for (;;) {
