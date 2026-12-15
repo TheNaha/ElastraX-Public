@@ -137,6 +137,11 @@ function loadProviders(): ResolvedProvider[] {
       apiKey: target.apiKey || 'dummy',
       modelName: target.modelName,
       tier: target.tier,
+      // Capability defaults are split on purpose (pass 27, IG-8): image,
+      // tools and stream-usage default true (near-universal in hosted
+      // APIs — a false default would silently disable `look`/tool calls
+      // for misconfigured providers), while video/audio come from the
+      // fail-closed `LLMTarget` defaults (see `config/llm.ts`).
       supportsImage: readCapability('SUPPORTS_IMAGE', true),
       supportsVideo: target.supportsVideo,
       supportsAudio: target.supportsAudio,

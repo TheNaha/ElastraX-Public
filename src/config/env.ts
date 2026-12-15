@@ -468,4 +468,26 @@ export function validateEnv(env: Env = process.env): void {
       + 'TRANSCRIBE_ENDPOINT, EMBEDDING_API_URL and TTS_BASE_URL, so those API keys are sent in cleartext. Keep those hosts on a trusted private network.',
     );
   }
+
+  // Owner ids are warn-only (pass 27 review, F-04): resolution is
+  // per-platform with specific-id-wins fallback
+  // (`AuthService.resolveOwnerIdForPlatform`), and there is no
+  // WhatsApp enable/disable flag, so an unconditional requirement would
+  // break supported Telegram/Discord-only deploys. A malformed id
+  // silently matches nobody — name it once instead.
+  const ownerWarnings: string[] = [];
+  const ownerJid = env.BOT_OWNER_JID?.trim();
+  if (ownerJid && !/^\d+@s\.whatsapp\.net$/i.test(ownerJid) && !/^[^@\s]+@lid$/i.test(ownerJid)) {
+    ownerWarnings.push('BOT_OWNER_JID does not look like a WhatsApp JID (expected <number>@s.whatsapp.net or <id>@lid); owner tools on WhatsApp will match nobody');
+  }
+  for (const key of ['BOT_OWNER_TELEGRAM_ID', 'BOT_OWNER_DISCORD_ID'] as const) {
+    const raw = env[key]?.trim();
+    if (raw && !/^\d+$/.test(raw)) {
+      ownerWarnings.push(`${key} does not look like a numeric id; owner tools on that platform will match nobody`);
+    }
+  }
+  if (!ownerJid && !env.BOT_OWNER_TELEGRAM_ID?.trim() && !env.BOT_OWNER_DISCORD_ID?.trim()) {
+    ownerWarnings.push('No owner id configured (BOT_OWNER_JID / BOT_OWNER_TELEGRAM_ID / BOT_OWNER_DISCORD_ID); owner-only tools will be unusable');
+  }
+  for (const warning of ownerWarnings) logger.warn(warning);
 }
