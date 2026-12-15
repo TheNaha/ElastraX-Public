@@ -397,9 +397,11 @@ export class PDFTool extends BaseTool<PDFArgs> {
             return t(lang, 'pdf.metadata_missing');
           }
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-          if (args.title) doc.setTitle(args.title);
-          if (args.author) doc.setAuthor(args.author);
-          if (args.subject) doc.setSubject(args.subject);
+          // Enforce the declared 256-char cap in execute too: the schema only
+          // constrains a conforming model, and watermark_text already clamps.
+          if (args.title) doc.setTitle(clampTextEnd(args.title, 256));
+          if (args.author) doc.setAuthor(clampTextEnd(args.author, 256));
+          if (args.subject) doc.setSubject(clampTextEnd(args.subject, 256));
           const updated = await doc.save();
           await this.sendPdf(ctx, updated, 'metadata_updated.pdf');
           return t(lang, 'pdf.metadata_done');

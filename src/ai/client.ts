@@ -261,6 +261,10 @@ export class AIClient {
       method: 'POST',
       headers: this.headers(requestId),
       body: JSON.stringify(payload),
+      // The signal stays live during body reads: the absolute timeout bounds
+      // both the header wait and a stalled/trickling body (reader.read()
+      // rejects when it fires), so slow-drip bodies cannot hold the turn
+      // past `opts.timeoutMs`.
       signal: timeoutSignal(opts.timeoutMs),
     });
 

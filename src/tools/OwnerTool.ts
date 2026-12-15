@@ -75,6 +75,7 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
             },
             message: {
               type: 'string',
+              maxLength: 4000,
               description: 'The broadcast message text. Required for action=broadcast.',
             },
           },
@@ -117,10 +118,13 @@ export class OwnerTool extends BaseTool<OwnerArgs> {
     }
   }
 
-    private async handleBroadcast(message: string | undefined, ctx: MessageContext, lang: string, signal?: AbortSignal): Promise<string> {
-    if (!message?.trim()) {
+    private async handleBroadcast(rawMessage: string | undefined, ctx: MessageContext, lang: string, signal?: AbortSignal): Promise<string> {
+    if (!rawMessage?.trim()) {
       return t(lang, 'owner.broadcast_no_message');
     }
+    // One call fans out to every room; cap the body so a single invocation
+    // cannot push megabytes per room (slash path included).
+    const message = clampTextEnd(rawMessage, 4000);
 
     // Projected columns: the only fields the loop needs are the identity and the
     // language. Selecting whole rows also read every room's `systemPrompt` (up to

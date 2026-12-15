@@ -40,8 +40,8 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
         parameters: {
           type: 'object',
           properties: {
-            url: { type: 'string', description: 'The absolute URL to read' },
-            query: { type: 'string', description: 'Optional search query context for the scrape' },
+            url: { type: 'string', maxLength: 2000, description: 'The absolute URL to read' },
+            query: { type: 'string', maxLength: 500, description: 'Optional search query context for the scrape' },
             prompt: { type: 'string', description: 'Optional instructions for extracting/summarizing content' },
           },
           required: ['url'],
@@ -51,11 +51,12 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
   }
 
   async execute(args: WebScrapeArgs, ctx: MessageContext): Promise<string> {
-    const query = args.query;
+    const query = args.query ? clampTextEnd(args.query, 500) : args.query;
     const lang = normalizeLocale(ctx.language);
     if (!args.url) return t(lang, 'web_scrape.url_required');
+    const urlArg = clampTextEnd(args.url, 2000);
     try {
-      const url = new URL(args.url);
+      const url = new URL(urlArg);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') {
          return t(lang, 'web_scrape.http_only');
       }
@@ -66,7 +67,7 @@ export class WebScrapeTool extends BaseTool<WebScrapeArgs> {
       } catch {
         return t(lang, 'web_scrape.blocked');
       }
-      log.info({ url: redactUrl(args.url) }, 'Scraping URL via jina.ai reader');
+      log.info({ url: redactUrl(urlArg) }, 'Scraping URL via jina.ai reader');
       const headers: Record<string, string> = {
         'X-Return-Format': 'markdown'
       };
