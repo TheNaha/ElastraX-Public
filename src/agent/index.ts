@@ -167,6 +167,15 @@ class TurnAbortedError extends Error {
 const DIRECT_SEND_TIMEOUT_MS = Math.max(1_000, DIRECT_SEND_GRACE_MS - 10_000);
 
 /**
+ * Bound on one awaited provider edit/reaction in the streaming and announce
+ * paths. `editMessage`/`react` take no signal, so the bound is a race (the
+ * underlying call is abandoned, not cancelled); every site already degrades
+ * on throw, and a timeout now degrades the same way instead of holding the
+ * turn open indefinitely. Matches the direct-send bound's headroom.
+ */
+const PROVIDER_EDIT_TIMEOUT_MS = 10_000;
+
+/**
  * Parts of an outbox idempotency key for one assistant reply.
  *
  * The provider message id identifies the turn, and it is only usable when the
@@ -422,6 +431,23 @@ async function executeRequestedToolCalls(
   type ReadyItem = Extract<PreparedToolCall, { kind: 'ready' }>;
   type ToolOutcome = { content: string; resultTier: ModelTier | undefined; stepFailed: boolean };
 
+  // The 🔧 reaction before execution. Bounded: this runs *before* the tool
+  // timeout clock starts, so a hung provider reaction used to stall the whole
+  // batch; a timeout degrades to the same warn-and-continue as a rejection.
+  const announceReaction = async (ctx: MessageContext, toolName: string, chatId: string): Promise<void> => {
+    if (!ctx.react) return;
+    try {
+      await withCancellableTimeout(
+        () => ctx.react!('🔧'),
+        PROVIDER_EDIT_TIMEOUT_MS,
+        'tool reaction',
+        ctx.signal,
+      );
+    } catch (err) {
+      log.warn({ err, toolName, chatId }, '[Agent] Reaction failed');
+    }
+  };
+
   // The narration half of one call: log, progress step, reaction. Kept
   // separate from execution so the parallel path can announce every call in
   // order before any tool starts. Announcing is awaited (it edits a message),
@@ -438,7 +464,7 @@ async function executeRequestedToolCalls(
       ? tool.describeAction(validArgs, options.ctx.language)
       : formatToolAction(tool.name, tool.category ?? 'utility', validArgs, options.ctx.language);
     const stepIndex = await options.progressTracker?.startStep(description);
-    await options.ctx.react?.('🔧').catch(err => log.warn({ err, toolName, chatId: options.chatId }, '[Agent] Reaction failed'));
+    await announceReaction(options.ctx, toolName, options.chatId);
     return stepIndex;
   };
 
@@ -525,8 +551,13 @@ async function executeRequestedToolCalls(
     const outcomePromises = new Map<ReadyItem, Promise<ToolOutcome>>();
     const launchPool = (): Promise<void> => {
       let nextParallel = 0;
+      // A non-budget throw rethrown by one worker ends the turn: siblings must
+      // not keep launching new tools whose results will be discarded (each
+      // costs up to the tool timeout). Already-running calls still settle —
+      // the `finally` drain below waits them out — but no new ones start.
+      let poolFailed = false;
       const worker = async (): Promise<void> => {
-        while (nextParallel < executableReadyItems.length) {
+        while (nextParallel < executableReadyItems.length && !poolFailed) {
           const item = executableReadyItems[nextParallel++]!;
           // The budget claim sits *inside* the try, mirroring
           // `TurnBudget.runToolCalls`: if it ever threw (cap reached), the
@@ -545,7 +576,10 @@ async function executeRequestedToolCalls(
             // already recorded in its promise — rethrow it so the narrator
             // observes the same non-budget failure sequential execution
             // would, instead of silently converting it to a result string.
-            if (outcomePromises.has(item)) throw error;
+            if (outcomePromises.has(item)) {
+              poolFailed = true;
+              throw error;
+            }
             outcomePromises.set(item, Promise.resolve({
               content: `Error executing tool ${item.toolName}: ${safeErrorMessage(error, 2000)}`,
               resultTier: undefined,
@@ -557,6 +591,9 @@ async function executeRequestedToolCalls(
             if (acquired) options.turnBudget.endParallelCall();
           }
         }
+        // Items never launched because of `poolFailed` get no outcome promise;
+        // the narrator's missing-outcome synthesis (below) already covers them
+        // — and the rethrown failure ends the turn before any of it matters.
       };
       const workerCount = Math.min(options.turnBudget.limits.maxParallelToolCalls, executableReadyItems.length);
       return Promise.all(Array.from({ length: workerCount }, () => worker())).then(() => undefined);
@@ -1402,7 +1439,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         keepCount: effectiveContextLimit,
         minBatch: SUMMARY_MIN_BATCH,
         callLLM: async summaryMessages => {
-          const response = await modelRouter.chatCompletion(summaryMessages, undefined, 0.2, undefined, 'fast');
+          const response = await modelRouter.chatCompletion(summaryMessages, undefined, 0.2, undefined, 'fast', { signal: ctx.signal });
           // Share the agent's extractor: some providers return an array of text
           // parts, a `refusal`, or `output_text` instead of a string `content`,
           // and returning `''` for those made the summarizer throw "empty
@@ -1619,7 +1656,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
             // ` thinking` block whose chain of thought must not ship.
             const text = stripPartialThinkTags(accumulated).trim();
             try {
-              await ctx.editMessage!(sentKey, text || '…');
+              // Bounded: this runs on the error path, which must not hang on a
+              // stuck provider edit (a caller abort races it too).
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, text || '…'),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'streamed bubble finalise',
+                ctx.signal,
+              );
             } catch (err: unknown) {
               log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise a failed streamed bubble');
             }
@@ -1640,6 +1684,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
                 accumulated = '';
                 toolCallAccumulator = new StreamingToolCallAccumulator();
               },
+              signal: ctx.signal,
             },
           )) {
             const delta = chunk.choices?.[0]?.delta;
@@ -1669,7 +1714,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
                 if (!streamingFailed) {
                   if (!sentKey) {
                     try {
-                        sentKey = await ctx.sendMessage!(displayText, ctx.signal ? { signal: ctx.signal } : undefined);
+                        sentKey = await withCancellableTimeout(
+                          signal => ctx.sendMessage!(displayText, { signal }),
+                          PROVIDER_EDIT_TIMEOUT_MS,
+                          'streaming preview send',
+                          ctx.signal,
+                        );
                       // A sender can resolve without a message key (e.g.
                       // WhatsApp returns undefined when Baileys resolves
                       // without one). Marking that as delivered would drop
@@ -1687,7 +1737,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
                     }
                   } else {
                     try {
-                      await ctx.editMessage!(sentKey, displayText);
+                      await withCancellableTimeout(
+                        () => ctx.editMessage!(sentKey, displayText),
+                        PROVIDER_EDIT_TIMEOUT_MS,
+                        'streaming edit',
+                        ctx.signal,
+                      );
                     } catch (err: unknown) {
                       log.warn({ err: getErrorMessage(err), chatId, mode: 'stream' }, '[Agent] Streaming edit failed, degrading gracefully');
                       streamingFailed = true;
@@ -1710,7 +1765,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
               // The tracker already owns an earlier bubble, so this one is never
               // edited again — and it still ends in the streaming cursor. Finalise
               // it here so the user is not left looking at a dangling "▌".
-              await ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…').catch((err: unknown) => {
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…'),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'streamed bubble finalise',
+                ctx.signal,
+              ).catch((err: unknown) => {
                 log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise an intermediate streamed bubble');
               });
             }
@@ -1771,7 +1831,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           // Final edit to remove cursor indicator
           if (sentKey && !usedFallbackError && !streamingFailed) {
             try {
-              await ctx.editMessage!(sentKey, finalAiResponseText);
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, finalAiResponseText),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'streaming final edit',
+                ctx.signal,
+              );
             } catch (err: unknown) {
               // The edit that removes the cursor is what turns the streamed
               // message into the final answer. If it fails, treating the reply as
@@ -1798,6 +1863,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // ── Non-streaming (original) path ───────────────────────────────────
         const aiMsgObj: ChatCompletionMessage = await modelRouter.chatCompletion(
           iterationMessages, iterationTools, config.temperature, config.maxTokens, preferredTier,
+          { signal: ctx.signal },
         );
 
         if (verboseAiLogs) {
@@ -1865,6 +1931,17 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // this failure, so the fallback reply does not sit under a message that
         // still looks like it is being written.
         await finalizeStreamedBubble?.();
+        // A caller abort (shutdown) mid-call now reaches here as an AbortError
+        // instead of running to timeout. It is not an internal error: route it
+        // to the aborted-turn path below so the inbox row stays retryable and
+        // no error reply is sent. (Timeouts of the request itself do not set
+        // `ctx.signal`, so they keep the internal-error handling below.)
+        if (ctx.signal?.aborted) {
+          log.info({ chatId, iteration }, '[Agent] Turn aborted during inference; stopping loop');
+          turnAborted = true;
+          isDone = true;
+          break;
+        }
         log.error({ err: getErrorMessage(e), chatId }, 'Failed to get AI completion or execute tool');
         healthMetrics.recordMessageError();
         finalAiResponseText = t(ctx.language, 'agent.internal_error');
@@ -1953,7 +2030,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // message).
       deliveredUserVisible = await deliverDurableText(ctx, finalAiResponseText, 'assistant');
     }
-    await ctx.react?.('✅').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
+    await withCancellableTimeout(
+      () => ctx.react?.('✅') ?? Promise.resolve(undefined),
+      PROVIDER_EDIT_TIMEOUT_MS,
+      'completion reaction',
+      ctx.signal,
+    ).catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
     healthMetrics.recordMessageProcessed();
 
     const duration_ms = Date.now() - startMs;
@@ -1976,6 +2058,16 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     }
 
   } catch (error) {
+    // A caller abort surfacing outside the iteration loop (e.g. during the
+    // pre-loop summary call, which the summarizer swallows and degrades) is
+    // still a teardown, not an internal error: without this it would send an
+    // "internal error" reply during shutdown and acknowledge the inbox row
+    // for an unanswered message.
+    if (ctx.signal?.aborted && !(error instanceof TurnAbortedError)) {
+      log.info({ chatId, platform }, '[Agent] Turn aborted; rethrowing for retry');
+      await ctx.stopTyping?.().catch(() => undefined);
+      throw new TurnAbortedError(ctx.chatId);
+    }
     if (error instanceof TurnAbortedError) {
       // Shutdown cancelled this turn. It is not an error, and it is not an
       // answer either: rethrow so the caller leaves the inbox row retryable.

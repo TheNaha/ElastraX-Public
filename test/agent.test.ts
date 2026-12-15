@@ -1251,6 +1251,41 @@ describe('handleIncomingMessage', () => {
       expect(rows.filter(row => row.role === 'assistant')).toHaveLength(0);
     });
 
+    test('an abort landing mid-flight ends the turn without an internal-error reply', async () => {
+      // `ctx.signal` now reaches the LLM fetch. The abort must route to the
+      // aborted-turn path (no reply, inbox row retryable), not be converted
+      // into an "internal error" answer by the iteration catch.
+      process.env.AI_STREAMING = 'false';
+      const controller = new AbortController();
+      const ctx = makeCtx({ isGroup: false, text: 'Are you there?', signal: controller.signal });
+      let releaseFetch!: () => void;
+      const gate = new Promise<void>(resolve => { releaseFetch = resolve; });
+      const abortReason = new Error('shutdown');
+      let signalSeen: AbortSignal | undefined;
+      global.fetch = (async (_url: string, init?: RequestInit) => {
+        signalSeen = init?.signal ?? undefined;
+        await gate;
+        throw abortReason;
+      }) as unknown as typeof global.fetch;
+
+      const pending = handleIncomingMessage(ctx);
+      // Wait until the fetch is actually in flight, then abort the turn.
+      for (let i = 0; i < 200 && !signalSeen; i++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      expect(signalSeen).toBeInstanceOf(AbortSignal);
+      controller.abort(abortReason);
+      releaseFetch();
+
+      await expect(pending).rejects.toThrow('Turn aborted');
+      expect(ctx.reply).not.toHaveBeenCalled();
+      const reactions = (ctx.react.mock.calls as unknown[][]).map(call => call[0]);
+      expect(reactions).not.toContain('✅');
+      expect(reactions).not.toContain('❌');
+      const rows = await db.select().from(messages).where(eq(messages.chatRoomId, ctx.chatId));
+      expect(rows.filter(row => row.role === 'assistant')).toHaveLength(0);
+    });
+
     test('an aborted turn does not block the redelivered message', async () => {
       // The abort path keeps the inbox row retryable, so the provider event is
       // redelivered. The user row the aborted turn inserted used to remain and

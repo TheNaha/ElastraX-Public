@@ -255,6 +255,8 @@ export class AIClient {
       startTime?: number;
       warn429?: string;
       warn5xx?: string;
+      /** Caller abort (e.g. turn shutdown): combined with the timeout below. */
+      signal?: AbortSignal;
     },
   ): Promise<Response> {
     const response = await fetch(endpoint, {
@@ -264,8 +266,12 @@ export class AIClient {
       // The signal stays live during body reads: the absolute timeout bounds
       // both the header wait and a stalled/trickling body (reader.read()
       // rejects when it fires), so slow-drip bodies cannot hold the turn
-      // past `opts.timeoutMs`.
-      signal: timeoutSignal(opts.timeoutMs),
+      // past `opts.timeoutMs`. A caller abort (turn shutdown) combines the
+      // same way, so an in-flight call dies with the turn instead of running
+      // to its timeout against a closing DB.
+      signal: opts.signal
+        ? AbortSignal.any([timeoutSignal(opts.timeoutMs), opts.signal])
+        : timeoutSignal(opts.timeoutMs),
     });
 
     if (!response.ok) {
@@ -300,6 +306,7 @@ export class AIClient {
     tools?: ToolDefinition[],
     temperature: number = 0.7,
     maxTokens?: number,
+    signal?: AbortSignal,
   ): Promise<ChatCompletionEnvelope> {
     const { endpoint, payload, requestId, config } = this.prepareRequest(
       messages,
@@ -320,6 +327,7 @@ export class AIClient {
       startTime,
       warn429: 'LLM API rate limited; deferring to circuit breaker',
       warn5xx: 'LLM API server error, may retry',
+      signal,
     });
     const elapsed = Date.now() - startTime;
 
@@ -336,6 +344,11 @@ export class AIClient {
       if (error instanceof ResponseBodyTooLargeError) {
         throw new AIProtocolError('response_too_large', 'LLM response exceeded the maximum allowed size.');
       }
+      // A caller abort is not a provider protocol failure: wrapping it as
+      // `invalid_response` made the router count it as a provider fault and
+      // fail over to the next provider, issuing a second request for a turn
+      // that is being torn down. Rethrow the abort reason untouched.
+      if (signal?.aborted) throw signal.reason ?? error;
       throw new AIProtocolError('invalid_response', 'Chat completion response body could not be read.', {
         cause: safeErrorMessage(error),
       });
@@ -397,8 +410,9 @@ export class AIClient {
     tools?: ToolDefinition[],
     temperature: number = 0.7,
     maxTokens?: number,
+    signal?: AbortSignal,
   ): Promise<ChatCompletionMessage> {
-    const envelope = await this.chatCompletionEnvelope(messages, tools, temperature, maxTokens);
+    const envelope = await this.chatCompletionEnvelope(messages, tools, temperature, maxTokens, signal);
     return envelope.message;
   }
 
@@ -555,6 +569,7 @@ export class AIClient {
     tools?: ToolDefinition[],
     temperature: number = 0.7,
     maxTokens?: number,
+    signal?: AbortSignal,
   ): AsyncGenerator<AIStreamChunk> {
     const { endpoint, payload, requestId, config } = this.prepareRequest(
       messages,
@@ -567,6 +582,7 @@ export class AIClient {
       timeoutMs: config.timeoutMs,
       errorLabel: 'Streaming LLM request failed',
       warn429: 'Streaming LLM API rate limited; deferring to circuit breaker',
+      signal,
     });
 
     if (!response.body) {

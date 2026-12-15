@@ -57,9 +57,15 @@ export interface ModelRouterOptions {
  * payload only works when a capability survives sanitization — `/look`'s
  * image part — must use it; without it, failover may land on a provider that
  * strips the part to placeholder text and reports that as success.
+ *
+ * `signal` is the caller's abort (turn shutdown, tool timeout). When it fires
+ * the in-flight request dies and the abort is rethrown immediately: it is
+ * never charged to a provider's circuit and never triggers failover, because
+ * the caller is tearing the turn down, not asking another provider to retry.
  */
 export interface ChatCompletionOptions {
   providerFilter?: (provider: ProviderConfig) => boolean;
+  signal?: AbortSignal;
 }
 
 interface CircuitEntry {
@@ -496,6 +502,7 @@ export class ModelRouter {
           adapted.tools,
           temperature,
           resolvedMaxTokens,
+          options?.signal,
         );
         const latency = this.now() - start;
         if (envelope.usage) {
@@ -524,6 +531,14 @@ export class ModelRouter {
       } catch (error: unknown) {
         const latency = this.now() - start;
         const err = toError(error);
+        // Caller abort: the turn is being torn down. Release the probe slot,
+        // charge nothing, record no failure, and stop — failover would issue
+        // a second request for a dead turn. (The timeout signal alone does
+        // not trip `options.signal`, so real timeouts keep provider handling.)
+        if (options?.signal?.aborted) {
+          this.releaseProviderProbe(provider.key);
+          throw options.signal.reason ?? err;
+        }
         lastError = err;
         if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
         // A request-shaped 4xx is not a provider fault, so nothing above clears
@@ -560,7 +575,7 @@ export class ModelRouter {
     temperature: number = 0.7,
     maxTokens?: number,
     tier?: ModelTier,
-    options: { onRestart?: () => void } = {},
+    options: { onRestart?: () => void; signal?: AbortSignal } = {},
   ): AsyncGenerator<AIStreamChunk> {
     let lastError: Error | null = null;
     let attempted = false;
@@ -609,6 +624,7 @@ export class ModelRouter {
           adapted.tools,
           temperature,
           resolvedMaxTokens,
+          options.signal,
         );
 
         for await (const chunk of stream) {
@@ -647,6 +663,13 @@ export class ModelRouter {
         settled = true;
         recordUsage();
         const err = toError(error);
+        // Caller abort: same rule as the envelope path — probe released, no
+        // failure charged, no failover, rethrow before the yielded-output
+        // fallback logic below can turn it into a cross-provider retry.
+        if (options.signal?.aborted) {
+          this.releaseProviderProbe(provider.key);
+          throw options.signal.reason ?? err;
+        }
         lastError = err;
         if (this.isProviderFault(err)) this.markProviderFailure(provider.key);
         // Same half-open release as the envelope path: `settled = true` above
