@@ -146,7 +146,11 @@ export async function bootstrap(env: NodeJS.ProcessEnv = process.env): Promise<B
   } catch (error) {
     removeSignalHandlers();
     await runtime?.stop().catch((err) => { log.warn({ err }, 'Runtime stop failed during bootstrap error handling'); });
-    await database?.closeDatabase?.();
+    try {
+      await database?.closeDatabase?.();
+    } catch (err) {
+      log.warn({ err }, 'Database close failed during bootstrap error handling');
+    }
     throw error;
   }
 

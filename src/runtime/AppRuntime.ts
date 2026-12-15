@@ -655,16 +655,19 @@ export class AppRuntime {
     ));
     await this.runTeardownStep('outbox drain', () => this.drainOutbox());
     await this.runTeardownStep('providers', () => Promise.allSettled(this.providers.map(async provider => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
           provider.stop(),
           new Promise<void>((_, reject) => {
-            const timer = setTimeout(() => reject(new Error(`Provider ${provider.name} stop timed out`)), 10_000);
+            timer = setTimeout(() => reject(new Error(`Provider ${provider.name} stop timed out`)), 10_000);
             timer.unref?.();
           }),
         ]);
       } catch (error) {
         logger.error({ err: error, provider: provider.name }, 'Provider stop failed during teardown');
+      } finally {
+        clearTimeout(timer);
       }
     })));
   }
@@ -1082,15 +1085,16 @@ export class AppRuntime {
   private runRetention(): void {
     if (!hasDurableStore() || this.retentionPromise) return;
     this.retentionPromise = Promise.resolve()
-      .then(() => {
+      .then(async () => {
         runRetentionMaintenance();
-        // V9.0: expire room_media rows and delete their files
-        import('../db/roomMediaRegistry')
-          .then(({ deleteExpiredMedia }) => {
-            const removed = deleteExpiredMedia();
-            if (removed > 0) logger.info({ removed }, 'Expired room media pruned');
-          })
-          .catch(error => logger.error({ err: error }, 'Room media expiry failed'));
+        // V9.0: expire room_media rows and delete their files. Returned so
+        // `stopBackgroundTasks` awaits this pass too — an untracked expiry
+        // would race the closing DB handle. Dynamic import kept from the
+        // original: lazily loads the DB registry module at retention time
+        // rather than at AppRuntime module load.
+        const { deleteExpiredMedia } = await import('../db/roomMediaRegistry');
+        const removed = deleteExpiredMedia();
+        if (removed > 0) logger.info({ removed }, 'Expired room media pruned');
       })
       .catch(error => logger.error({ err: error }, 'Retention maintenance failed'))
       .finally(() => { this.retentionPromise = null; });

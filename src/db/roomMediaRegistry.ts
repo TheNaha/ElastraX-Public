@@ -3,7 +3,7 @@
  * @description Room-scoped media registry. Writes and queries `room_media` rows.
  */
 
-import { and, desc, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { unlinkSync } from 'node:fs';
 import { db } from './index';
@@ -92,14 +92,29 @@ export function getRecentMedia(roomKey: string, opts: RecentMediaOptions = {}) {
     .all();
 }
 
+const EXPIRED_MEDIA_BATCH = 500;
+
 /** Delete expired rows and their files. Returns count deleted. */
 export function deleteExpiredMedia(): number {
-  const expired = db.select({ path: roomMedia.path }).from(roomMedia)
-    .where(lt(roomMedia.expiresAt, new Date()))
-    .all();
-  for (const row of expired) {
-    try { unlinkSync(row.path); } catch { /* file may already be gone */ }
+  // One clock for both passes: a second `new Date()` could delete rows that
+  // expired in between without unlinking their files. Batch by id so the
+  // result set stays bounded (the sweep is still synchronous — retention
+  // runs on a timer, not the message path), and delete by id so the count
+  // reflects the scanned batch.
+  const now = new Date();
+  let deleted = 0;
+  for (;;) {
+    const batch = db.select({ id: roomMedia.id, path: roomMedia.path }).from(roomMedia)
+      .where(lt(roomMedia.expiresAt, now))
+      .limit(EXPIRED_MEDIA_BATCH)
+      .all();
+    if (batch.length === 0) break;
+    for (const row of batch) {
+      try { unlinkSync(row.path); } catch { /* file may already be gone */ }
+    }
+    db.delete(roomMedia).where(inArray(roomMedia.id, batch.map(row => row.id))).run();
+    deleted += batch.length;
+    if (batch.length < EXPIRED_MEDIA_BATCH) break;
   }
-  db.delete(roomMedia).where(lt(roomMedia.expiresAt, new Date())).run();
-  return expired.length;
+  return deleted;
 }

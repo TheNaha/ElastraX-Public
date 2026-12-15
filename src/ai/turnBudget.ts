@@ -170,15 +170,17 @@ export class TurnBudget {
         // `results` was half-filled — after `claimToolCalls` had already charged
         // the whole batch. Capturing it like any task error keeps the workers
         // draining and the partial results coherent.
+        let acquired = false;
         try {
           this.beginParallelCall();
+          acquired = true;
           const result = await tasks[index]!();
           this.recordToolResult(result, options.byteLength?.(result) ?? estimateToolResultBytes(result));
           results[index] = result;
         } catch (error: unknown) {
           if (firstError === undefined) firstError = error;
         } finally {
-          this.endParallelCall();
+          if (acquired) this.endParallelCall();
         }
       }
     };

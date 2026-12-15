@@ -499,7 +499,12 @@ export function pickWebhookText(
   lang?: string | null,
 ): string {
   const wanted = normalizeLocale(lang);
-  return job.textVariants?.[wanted] ?? job.text;
+  // Adapter text is built from sender-controlled payload values; the
+  // literal-secret scrub drops only the configured secrets, so
+  // credential-shaped strings under innocuous keys ship verbatim without
+  // this pass. Same accepted over-redaction cost as the template branch
+  // (pass 26 CB-1) — this covers direct, queued, and rule-fallback sends.
+  return redactSecrets(job.textVariants?.[wanted] ?? job.text);
 }
 
 /** Cap for template-rendered webhook text; mirrors the webhook parser's upper bound. */

@@ -257,6 +257,22 @@ describe('FlowHandler', () => {
       expect(mockClearSession).toHaveBeenCalledTimes(1);
     });
 
+    test('a throwing reply still advances failure counting (pass 27, B-3)', async () => {
+      const processor = mock(async () => { throw new Error('media rejected'); });
+      FlowHandler.register('replyFailFlow', processor);
+      mockGetActiveFlow.mockReturnValue({
+        flowId: 'replyFailFlow',
+        flow: { flow: 'replyFailFlow', step: 'collect', data: {} },
+      });
+      const failReply = mock(async () => { throw new Error('provider gone'); });
+      const ctx = createMockCtx({ text: 'next file', reply: failReply });
+      await FlowHandler.handle(ctx);
+      await FlowHandler.handle(ctx);
+      expect(mockClearSession).not.toHaveBeenCalled();
+      await FlowHandler.handle(ctx);
+      expect(mockClearSession).toHaveBeenCalledTimes(1);
+    });
+
     test('should return true if no processor is registered for the active flow', async () => {
       mockGetActiveFlow.mockReturnValue({
         flowId: 'unknownFlow',

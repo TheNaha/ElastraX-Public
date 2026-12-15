@@ -532,8 +532,10 @@ async function executeRequestedToolCalls(
           // `TurnBudget.runToolCalls`: if it ever threw (cap reached), the
           // outcome promise must still be registered or the narrator loop
           // below dereferences `undefined`.
+          let acquired = false;
           try {
             options.turnBudget.beginParallelCall();
+            acquired = true;
             const outcomePromise = executeOne(item, undefined);
             outcomePromises.set(item, outcomePromise);
             await outcomePromise;
@@ -550,7 +552,9 @@ async function executeRequestedToolCalls(
               stepFailed: true,
             }));
           } finally {
-            options.turnBudget.endParallelCall();
+            // Only a successful claim holds a slot; decrementing after a
+            // failed claim would under-count a legitimate in-flight call.
+            if (acquired) options.turnBudget.endParallelCall();
           }
         }
       };
@@ -1666,7 +1670,17 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
                   if (!sentKey) {
                     try {
                         sentKey = await ctx.sendMessage!(displayText, ctx.signal ? { signal: ctx.signal } : undefined);
-                      streamedResponseSent = true;
+                      // A sender can resolve without a message key (e.g.
+                      // WhatsApp returns undefined when Baileys resolves
+                      // without one). Marking that as delivered would drop
+                      // the final text (replyAlreadyDelivered routes it to
+                      // recordTextDelivered); degrade to the normal reply
+                      // path instead, like ToolProgressTracker does.
+                      if (sentKey) {
+                        streamedResponseSent = true;
+                      } else {
+                        streamingFailed = true;
+                      }
                     } catch (err: unknown) {
                       log.warn({ err: getErrorMessage(err), chatId, mode: 'stream' }, '[Agent] Streaming send failed, falling back');
                       streamingFailed = true;

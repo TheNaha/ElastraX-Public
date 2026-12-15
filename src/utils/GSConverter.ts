@@ -32,8 +32,9 @@ const ALLOWED_FLAGS: Record<string, true> = {
   '-dBATCH': true,
   '-dFastWebView': true,
   '-sOutputFile=': true,
-  '-c': true,
-  '-f': true,
+  // `-c` (execute a PostScript string) and `-f` are deliberately absent:
+  // no caller needs them, and `-c` is code execution if user args ever
+  // reach this allowlist.
 };
 
 const ALLOWED_VALUES: Record<string, true> = {

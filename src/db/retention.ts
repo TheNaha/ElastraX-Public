@@ -219,8 +219,10 @@ export function applyRetentionPolicy(
     inbox: deleteBatches(
       sqlite,
       'message_inbox',
-      `state IN ('completed', 'dead_letter') AND COALESCE(${NORMALIZE_TS('completed_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
-      [nowMs - policy.terminalDeliveriesDays * dayMs],
+      // Plain leading term (implied by the COALESCE-normalized one in both
+      // units, same rationale as olderThan) so the state index can seek.
+      `state IN ('completed', 'dead_letter') AND COALESCE(completed_at, updated_at) < ? AND COALESCE(${NORMALIZE_TS('completed_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
+      cutoffParams(nowMs - policy.terminalDeliveriesDays * dayMs),
       batchSize,
       dryRun,
     ),
@@ -233,24 +235,24 @@ export function applyRetentionPolicy(
     inboxStale: deleteBatches(
       sqlite,
       'message_inbox',
-      `state IN ('received', 'processing', 'failed') AND COALESCE(${NORMALIZE_TS('completed_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
-      [nowMs - policy.terminalDeliveriesDays * dayMs],
+      `state IN ('received', 'processing', 'failed') AND COALESCE(completed_at, updated_at) < ? AND COALESCE(${NORMALIZE_TS('completed_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
+      cutoffParams(nowMs - policy.terminalDeliveriesDays * dayMs),
       batchSize,
       dryRun,
     ),
     outbox: deleteBatches(
       sqlite,
       'message_outbox',
-      `state IN ('sent', 'dead_letter') AND COALESCE(${NORMALIZE_TS('sent_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
-      [nowMs - policy.terminalDeliveriesDays * dayMs],
+      `state IN ('sent', 'dead_letter') AND COALESCE(sent_at, updated_at) < ? AND COALESCE(${NORMALIZE_TS('sent_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
+      cutoffParams(nowMs - policy.terminalDeliveriesDays * dayMs),
       batchSize,
       dryRun,
     ),
     outboxStale: deleteBatches(
       sqlite,
       'message_outbox',
-      `state IN ('pending', 'failed', 'leased') AND COALESCE(${NORMALIZE_TS('sent_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
-      [nowMs - policy.terminalDeliveriesDays * dayMs],
+      `state IN ('pending', 'failed', 'leased') AND COALESCE(sent_at, updated_at) < ? AND COALESCE(${NORMALIZE_TS('sent_at')}, ${NORMALIZE_TS('updated_at')}) < ?`,
+      cutoffParams(nowMs - policy.terminalDeliveriesDays * dayMs),
       batchSize,
       dryRun,
     ),
