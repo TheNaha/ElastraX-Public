@@ -48,7 +48,7 @@ The `/admin/api/*` views are read-only operator surfaces:
 
 - **Overview**: process version, release tag, provider statuses, readiness, and per-model token spend. Usage from models beyond the 50-name tracking cap (`MAX_TRACKED_MODELS`) appears under `__other__`, the same bucket `/metrics` exports.
 - **Tools**: registered tool list, permissions, mutability, plugin load reports.
-- **Rooms**: room keys, platform, language, config.
+- **Rooms**: room keys, platform, language, config. The tab's room-key coverage stats (`keyStats`) are memoized for 60 s (pass 25 IG-3, pass 26 CB-4) — ~14 full-table `COUNT(*)` scans per load would otherwise stall the message event loop; the memo is keyed on the live database handle (errors are not memoized, and a closed database computes uncached), so only the coverage-complete/registered-count numbers can lag by up to a minute.
 - **Delivery**: inbox/outbox row states, retry counts, dead-lettered rows.
 - **Reminders**: upcoming and past-due reminders, recurrence, send state.
 - **Roomkeys**: canonical room-key coverage and conflicts (`db:room-keys` report).

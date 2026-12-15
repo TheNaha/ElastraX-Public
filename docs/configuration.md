@@ -9,7 +9,7 @@ Configuration is resolved from `process.env` at startup by `src/config/env.ts` (
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
 | `ELASTRAX_DB_PATH` | string | `./data/bot.db` | no | SQLite database path. `':memory:'` disables persistence. |
-| `BOT_OWNER_JID` | string | *(none)* | no (operationally required for WhatsApp) | Full WhatsApp JID of the bot owner. Grants implicit `owner` permission everywhere. `validateEnv` does **not** require it: without it the bot starts, the WhatsApp provider seeds no owner, and every owner-only tool is unreachable with nothing logged (`WhatsAppProvider.seedOwner` returns before its log line). |
+| `BOT_OWNER_JID` | string | *(none)* | no (operationally required for WhatsApp) | Full WhatsApp JID of the bot owner. Grants implicit `owner` permission everywhere. `validateEnv` does **not** require it (pass-27 review, F-04): a malformed value (not `<digits>@s.whatsapp.net` or `<id>@lid`), a non-numeric platform owner id, or all three owner ids unset each log one startup warning naming the consequence — boot never aborts on it, so a WhatsApp-only deploy that never sets it still runs, just with no reachable owner tools on that platform. |
 | `BOT_OWNER_DISCORD_ID` | string | `BOT_OWNER_JID` if set | no | Discord-specific owner ID, because a Discord id can never match `BOT_OWNER_JID`. |
 | `BOT_OWNER_TELEGRAM_ID` | string | `BOT_OWNER_JID` if set | no | Telegram-specific owner ID, because a Telegram user id is numeric and can never match `BOT_OWNER_JID`. |
 
@@ -72,7 +72,7 @@ Global (single-provider or no-prefix) equivalents: `AI_TIER`, `AI_SUPPORTS_IMAGE
 | `STREAMING_EDIT_INTERVAL_TG` | integer | `1500` | no | Milliseconds between Telegram edits. The Bot API allows roughly one per chat per second. Range 100–30,000. |
 | `TOOL_LOADING_MODE` | string | `search` | no | `search` = essential + triggered tools only; `all` = legacy, all permitted tools in every request. |
 | `TOOL_MUTATION_COST_LIMIT` | integer | `100` | no | Max cost a single user may spend on mutating tools per 60 s window. Range 1–1,000. |
-| `AI_TEMPERATURE` | float | `0.7` | no | Default sampling temperature, 0.0–2.0. Overridable per-chat via `/config`. |
+| `AI_TEMPERATURE` | float | `0.7` | no | Default sampling temperature, 0.0–2.0. Overridable per-chat via `/config`. Reader and validator share strict decimal syntax (`parseStrictFloat`): scientific notation allowed, hex and prefix-junk rejected by both. |
 
 ## 5. Conversation Defaults
 
@@ -140,8 +140,9 @@ A permission check requires the **exact** role: `user` is implicit for everyone 
 | `MEDIA_STORAGE_MAX_FILES` | integer | `1000` | no | Max media files stored. |
 | `MEDIA_STORAGE_MAX_MB` | integer | `500` | no | Max media storage in MB. |
 | `ELASTRAX_DOWNLOAD_DIR` | string | *(unset)* | no | Binary path override. |
-| `ELASTRAX_FFMPEG_DIR` | string | *(unset)* | no | Binary path override (also the FFmpeg job directory). |
-| `ELASTRAX_GS_DIR` | string | *(unset)* | no | Ghostscript job directory. Defaults to `ELASTRAX_TEST_GS_DIR`, then `<os.tmpdir()>/elastrax-gs`. |
+| `ELASTRAX_FFMPEG_DIR` | string | *(unset)* | no | Binary path override (also the FFmpeg job directory). Falls back to `<ELASTRAX_TEMP_DIR>/elastrax-ffmpeg` when the shared root is set, then `<os.tmpdir()>/elastrax-ffmpeg` (`resolveToolTempRoot`, pass 26 IG-2). |
+| `ELASTRAX_GS_DIR` | string | *(unset)* | no | Ghostscript job directory. Defaults to `ELASTRAX_TEST_GS_DIR`, then `<ELASTRAX_TEMP_DIR>/elastrax-gs`, then `<os.tmpdir()>/elastrax-gs`. |
+| `ELASTRAX_DOWNLOAD_DIR` | string | *(unset)* | no | Download-tool job directory. Same fallback chain: test var, then `<ELASTRAX_TEMP_DIR>/elastrax-downloads`, then `<os.tmpdir()>/elastrax-downloads`. |
 
 ## 10. Voice Transcription
 
@@ -237,7 +238,7 @@ On-demand digests are always available in-chat via `/digest [hours]` (1–168).
 | `KB_OCR_MAX_BYTES` | integer | `8388608` | no | Max bytes for OCR input (8 MB). |
 | `KB_OCR_MAX_OUTPUT_TOKENS` | integer | `2048` | no | Max output tokens from the vision model. |
 | `KB_OCR_TIER` | integer | `0` | no | Model tier for OCR. |
-| `PDF_RASTER_MAX_PAGES` | integer | `200` | no | Max pages `pdf_tool compress` `raster` mode will rasterise. Capped at 200 in code, so it can only lower the limit. |
+| `PDF_RASTER_MAX_PAGES` | integer | `200` | no | Max pages `pdf_tool compress` `raster` mode will rasterise. Capped at 200 in code, so it can only lower the limit. Strict-integer syntax shared with the validator (pass 25 CB-6): hex/float/junk forms fail startup via the aggregated error instead of silently coercing through `Number()`; a valid value above 200 still clamps to the 200 ceiling. Lowering-only ops knob — deliberately absent from `.env.example`. |
 
 ## 17. Reaction Feedback
 
@@ -323,7 +324,7 @@ When `EMBEDDING_API_URL` and `EMBEDDING_MODEL` are both set, memories are embedd
 | `EMBEDDING_API_KEY` | string | *(unset)* | Bearer token for the embeddings endpoint. Unset sends no `Authorization` header. |
 | `EMBEDDING_MODEL` | string | *(unset)* | Embedding model name. Required with `EMBEDDING_API_URL`. |
 | `EMBEDDING_TIMEOUT_MS` | integer | `8000` | Per-request timeout. Reader and validator share `readIntegerEnv` strict-integer syntax (pass 24): trailing-junk forms like `8000ms` or `8000.5` fail startup with the aggregated validation error instead of being silently accepted. |
-| `EMBEDDING_DIMENSION` | integer | auto-detected | Expected vector size. Omit to detect from the first response; set it when a model's size must be pinned. |
+| `EMBEDDING_DIMENSION` | integer | auto-detected | Expected vector size. Omit to detect from the first response; set it when a model's size must be pinned. Strict-integer syntax shared with the validator (pass 25 CB-5): trailing-junk forms (`1536abc`, `1.9`) fail startup instead of silently forking the embedding-space id through the old `parseInt` reader. |
 | `EMBEDDING_CANDIDATES` | integer | `400` | Recent memories scanned for injection and dedupe. Cap 10,000. |
 | `EMBEDDING_DEDUPE_THRESHOLD` | float | `0.93` | Cosine similarity at which a new memory counts as a duplicate. Cap 1. |
 
@@ -362,6 +363,6 @@ After changing the embedding model, re-embed stored rows with `bun run db:embed`
 ## How defaults are enforced
 
 - `validateEnv` (`src/config/env.ts`) throws at startup if any required var is missing or malformed: bad booleans, non-integer bounds, weak `WEBHOOK_SECRET`/`SEERR_WEBHOOK_SECRET`/`JELLYFIN_WEBHOOK_SECRET` values (< 24 bytes), non-RFC3339 compatibility deadlines, unsafe hosts (plain-http URLs outside the loopback/self-hosted exceptions above), and credentials in URLs. `METRICS_AUTH_TOKEN` is deliberately exempt from that hard check (see below). Since pass 23 the validator also hard-fails on malformed or out-of-range values for the integer/boolean knob family the runtime readers consume with a warn-and-fallback policy (`AI_MAX_TOOL_CALLS`, `AI_MAX_PARALLEL_TOOLS`, `MESSAGE_QUEUE_*`, `STREAMING_EDIT_INTERVAL_*`, `DIGEST_*`, `SCHEDULED_TASKS_*`, `KB_OCR_*`, `TTS_*`, `ROOM_DAILY_TOKEN_BUDGET`, `RETENTION_*`, `ELASTRAX_DB_BUSY_TIMEOUT_MS`, and friends) — ranges mirror each reader exactly, aggregated into one startup error. A typo in any of these now refuses to boot instead of silently deploying with the default.
-- `readIntegerEnv` / `readFloatEnv` / `readBooleanEnv` (`src/config/runtime.ts`) remain the runtime backstop: they fall back to the documented default with a warn-once warning when a value is malformed (except in test, where no warning is logged). For validator-covered keys that path is now unreachable at startup — a bad value fails `validateEnv` first. The fallback still governs keys the validator deliberately mirrors tolerantly (below) and any reader `validateEnv` does not cover.
+- `readIntegerEnv` / `readFloatEnv` / `readBooleanEnv` (`src/config/runtime.ts`) remain the runtime backstop: they fall back to the documented default with a warn-once warning when a value is malformed (except in test, where no warning is logged). For validator-covered keys that path is now unreachable at startup — a bad value fails `validateEnv` first. The fallback still governs keys the validator deliberately mirrors tolerantly (below) and any reader `validateEnv` does not cover. The float lane shares one strict parser (`parseStrictFloat`, pass 26 CB-3): the validator (`validateFloat`) and `readFloatEnv` both reject hex and prefix-junk and both accept scientific notation, so they agree on every input (`AI_TEMPERATURE=0x1` and `0.7garbage` now both fail startup rather than one validating and the other reading a different number). `EMBEDDING_DIMENSION` and `PDF_RASTER_MAX_PAGES` joined the validator family in pass 25 (CB-5/CB-6) on the same shared strict-integer syntax. Owner-id well-formedness is the one deliberate exception (pass-27 review, F-04): malformed `BOT_OWNER_JID` / `BOT_OWNER_TELEGRAM_ID` / `BOT_OWNER_DISCORD_ID` values warn once at startup and never abort boot, because Telegram/Discord-only deploys have no WhatsApp id to require.
 - **Tolerant readers** (excluded from the strict validator batch because their readers accept wider syntax by design; only a value the reader would *ignore* fails startup): `MEDIA_STORAGE_MAX_FILES` (`Number` + safe-integer — accepts `1e3`), `MEDIA_STORAGE_MAX_MB` (fractional MB), `FEEDBACK_MAX_PER_DAY` (fractions floor; `0` floors to 1), and `ADMIN_COOKIE_INSECURE` (accepts `1|true|yes|on`, not validated at all). `EMBEDDING_TIMEOUT_MS` left this list in pass 24: its reader now uses the shared strict parser, so trailing-junk values fail startup. `DIGEST_ENABLED`/`DIGEST_MEDIA_ENABLED` are the opposite case: their reader is an exact `=== 'true'` comparison, so the validator requires exactly `true`/`false` — `TRUE`, ` true `, or `1` fail startup rather than reading as disabled. `KB_OCR_ENABLED` is validated the same way (pass 24): only `0|false|no|off` or `1|true|yes|on` boot; a typo like `fales` refuses startup instead of silently enabling paid vision calls.
 - `readSecret` / `readOptionalSharedSecret` (`src/webhooks/config.ts`) enforce the 24-byte minimum and reject whitespace-padded secrets; a too-short `METRICS_AUTH_TOKEN` disables `/metrics` and `/admin` rather than aborting boot.
