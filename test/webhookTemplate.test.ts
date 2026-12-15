@@ -26,6 +26,13 @@ describe('renderWebhookTemplate', () => {
   test('objects stringify as JSON', () => {
     expect(renderWebhookTemplate('{{meta}}', { meta: { a: 1 } })).toBe('{"a":1}');
   });
+
+  test('prototype-chain segments never walk the chain (pass 27, B-4)', () => {
+    expect(renderWebhookTemplate('{{__proto__}}', {})).toBe('');
+    expect(renderWebhookTemplate('{{a.__proto__}}', { a: {} })).toBe('');
+    expect(renderWebhookTemplate('{{a.constructor}}', { a: {} })).toBe('');
+    expect(renderWebhookTemplate('{{a.prototype}}', { a: {} })).toBe('');
+  });
 });
 
 describe('webhook template store', () => {
@@ -78,6 +85,14 @@ describe('webhook template store', () => {
     const job = jobWithPayload({ name: 'ci' });
     setWebhookTemplate(ROOM, 'hi {{name}}');
     expect(renderWebhookText(job, { chatRoomId: 'nowhere' })).toBe('adapter text');
+  });
+
+  test('adapter text without a template is secret-redacted (pass 27, B-1)', () => {
+    const job = jobWithPayload({});
+    job.text = 'deploy access_token=ghp_SECRET123 done';
+    const out = renderWebhookText(job, job.destinations[0]!);
+    expect(out).not.toContain('ghp_SECRET123');
+    expect(out).toContain('[redacted]');
   });
 
   test('invalid templates are rejected', () => {

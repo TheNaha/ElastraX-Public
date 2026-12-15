@@ -39,6 +39,10 @@ export function matchesFilter(payload: WebhookBody, filter: { field: string; equ
 export function lookupPath(payload: WebhookBody, path: string): unknown {
   let current: unknown = payload;
   for (const segment of path.split('.')) {
+    // Prototype-chain segments render the chain in a template (and must
+    // never be walked); `__proto__` cannot be a Record key reliably, so
+    // compare explicitly.
+    if (segment === '__proto__' || segment === 'constructor' || segment === 'prototype') return undefined;
     if (current === null || current === undefined) return undefined;
     if (Array.isArray(current)) {
       const index = Number(segment);
