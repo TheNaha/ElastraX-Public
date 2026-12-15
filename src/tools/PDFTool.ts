@@ -5,7 +5,7 @@ import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { readFile, stat, rm } from 'fs/promises';
-import { existsSync } from 'fs';
+import { existsSync as nodeExistsSync } from 'fs';
 import { resolveTargetMedia } from '../utils/mediaResolve';
 import { extractPdfText } from '../utils/pdfText';
 import { clampTextEnd } from '../utils/textUtils';
@@ -19,6 +19,16 @@ import { getTempRoot } from '../utils/mediaShared';
 import { parseStrictInteger } from '../config/runtime';
 
 const log = logger.child({ module: 'PDFTool' });
+
+/**
+ * Test seam for the direct `existsSync` checks in `mergePdfs`. Tests patch by
+ * plain assignment and restore in `afterEach`; never `spyOn(fs, …)` — a
+ * restored stub on the shared native module leaks into other files.
+ */
+export const pdfToolDeps = {
+  existsSync: nodeExistsSync,
+};
+const existsSync = (path: string): boolean => pdfToolDeps.existsSync(path);
 
 const ACTIONS = [
   'info', 'compress', 'merge', 'split', 'rotate',

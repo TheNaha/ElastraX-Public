@@ -431,9 +431,6 @@ function parseScalar(value: string, parameter: ToolParameter | undefined, key: s
 }
 
 export const parseExplicitCommand = (tool: BaseTool, args: string, command?: string, lang?: string): ParsedCommandArgs => ParameterValidator.parseArgs(tool, args, command, lang);
-export const parseCommand = parseExplicitCommand;
-export const validateArguments = validateToolArguments;
-export const validateJsonSchemaArguments = validateJsonSchema;
 
 export class ParameterValidator {
   static parseArgs(tool: BaseTool, argsStr: string, command?: string, lang: string = 'en'): ParsedCommandArgs {
@@ -587,10 +584,6 @@ export class ParameterValidator {
 
   static parseCommandString(commandString: string): string[] {
     return parseCommandString(commandString);
-  }
-
-  static validate<T = unknown>(tool: BaseTool, args: unknown): ValidationResult<T> {
-    return validateToolArguments<T>(tool, args);
   }
 
   static getUsageHelp(tool: BaseTool, lang: string = 'en'): string {

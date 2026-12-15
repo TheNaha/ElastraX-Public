@@ -80,14 +80,6 @@ export class NotificationSubscriptionService {
     this.deps = deps ?? { db, notificationSubscriptions };
   }
 
-  static normalizeServiceType(value: string | null | undefined): NotificationServiceType {
-    return normalizeServiceType(value);
-  }
-
-  static normalizeNotifyTypes(value: string | string[] | null | undefined): string[] | null {
-    return normalizeNotifyTypes(value);
-  }
-
   static assertRoomAccess(opts: {
     currentRoomId?: string;
     currentRoomKey?: string;

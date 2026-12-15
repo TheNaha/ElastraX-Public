@@ -1,7 +1,7 @@
-import { describe, test, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { MessageContext } from '../src/core/MessageContext';
-import { PDFTool } from '../src/tools/PDFTool';
-import * as fs from 'fs';
+import { PDFTool, pdfToolDeps } from '../src/tools/PDFTool';
+import { mediaResolveDeps } from '../src/utils/mediaResolve';
 
 const createMockCtx = (overrides: Partial<MessageContext> = {}): MessageContext => ({
   platform: 'whatsapp',
@@ -27,15 +27,26 @@ const createMockCtx = (overrides: Partial<MessageContext> = {}): MessageContext 
 
 describe('PDFTool', () => {
   const tool = new PDFTool();
-  let existsSpy: ReturnType<typeof spyOn>;
+  // Patched by plain assignment on the deps seams, never `spyOn(fs, …)`:
+  // restoring a stub on the shared native module leaks into other files.
+  const originalPdfExists = pdfToolDeps.existsSync;
+  const originalResolveExists = mediaResolveDeps.existsSync;
 
   beforeEach(() => {
-    existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
+    pdfToolDeps.existsSync = () => true;
+    mediaResolveDeps.existsSync = () => true;
   });
 
   afterEach(() => {
-    existsSpy.mockRestore();
+    pdfToolDeps.existsSync = originalPdfExists;
+    mediaResolveDeps.existsSync = originalResolveExists;
   });
+
+  /** Flip both existence seams (PDFTool's own check + mediaResolve's). */
+  function stubExists(value: boolean): void {
+    pdfToolDeps.existsSync = () => value;
+    mediaResolveDeps.existsSync = () => value;
+  }
 
   test('basic properties', () => {
     expect(tool.name).toBe('pdf_tool');
@@ -62,28 +73,28 @@ describe('PDFTool', () => {
   });
 
   test('execute without mediaPath and no quoted mediaPath returns pdf.no_file', async () => {
-    existsSpy.mockReturnValue(false);
+    stubExists(false);
     const ctx = createMockCtx({ mediaPath: undefined, mimeType: undefined });
     const result = await tool.execute({ action: 'info' }, ctx);
     expect(result).toContain('attach a PDF');
   });
 
   test('execute with mediaPath but non-PDF mime returns pdf.not_pdf', async () => {
-    existsSpy.mockReturnValue(true);
+    stubExists(true);
     const ctx = createMockCtx({ mediaPath: '/tmp/file.jpg', mimeType: 'image/jpeg' });
     const result = await tool.execute({ action: 'info' }, ctx);
     expect(result).toContain('must be a PDF');
   });
 
   test('execute with mediaPath that does not exist on disk returns pdf.no_file', async () => {
-    existsSpy.mockReturnValue(false);
+    stubExists(false);
     const ctx = createMockCtx({ mediaPath: '/tmp/missing.pdf', mimeType: 'application/pdf' });
     const result = await tool.execute({ action: 'info' }, ctx);
     expect(result).toContain('attach a PDF');
   });
 
   test('merge without two files starts collection flow', async () => {
-    existsSpy.mockReturnValue(false);
+    stubExists(false);
     const ctx = createMockCtx({ mediaPath: undefined, mimeType: undefined });
     const result = await tool.execute({ action: 'merge' }, ctx);
     // Should start collection flow (no two files available)
@@ -112,7 +123,7 @@ describe('PDFTool', () => {
   });
 
   test('img_to_pdf without image starts collection flow', async () => {
-    existsSpy.mockReturnValue(false);
+    stubExists(false);
     const ctx = createMockCtx({ mediaPath: undefined, mimeType: undefined });
     const result = await tool.execute({ action: 'img_to_pdf' }, ctx);
     expect(result).toContain('Image-to-PDF mode');
@@ -122,7 +133,7 @@ describe('PDFTool', () => {
     // edit_metadata checks args before reading PDF — but the check is inside
     // the try block after readFile. With a non-existent file path, we get a read error.
     // This test verifies the tool returns a string error gracefully.
-    existsSpy.mockReturnValue(true);
+    stubExists(true);
     const ctx = createMockCtx({ mediaPath: '/tmp/test.pdf', mimeType: 'application/pdf' });
     const result = await tool.execute({ action: 'edit_metadata' }, ctx);
     expect(typeof result).toBe('string');
@@ -131,14 +142,14 @@ describe('PDFTool', () => {
   });
 
   test('remove_pages with invalid pages returns error', async () => {
-    existsSpy.mockReturnValue(true);
+    stubExists(true);
     const ctx = createMockCtx({ mediaPath: '/tmp/test.pdf', mimeType: 'application/pdf' });
     const result = await tool.execute({ action: 'remove_pages', pages: '' }, ctx);
     expect(typeof result).toBe('string');
   });
 
   test('compress gracefully handles missing sendMedia or read errors', async () => {
-    existsSpy.mockReturnValue(true);
+    stubExists(true);
     const ctx = createMockCtx({
       mediaPath: '/tmp/test.pdf',
       mimeType: 'application/pdf',

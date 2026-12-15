@@ -45,31 +45,6 @@ export interface SeerrPagedResults<T> {
   results: T[];
 }
 
-export interface SeerrMovieDetails {
-  id: number;
-  title: string;
-  overview: string;
-  releaseDate: string;
-  runtime: number;
-  voteAverage: number;
-  genres: { id: number; name: string }[];
-  posterPath?: string;
-  mediaInfo?: { id: number; status: SeerrMediaStatus; jellyfinMediaId?: string };
-}
-
-export interface SeerrTvDetails {
-  id: number;
-  name: string;
-  overview: string;
-  firstAirDate: string;
-  numberOfSeasons: number;
-  voteAverage: number;
-  genres: { id: number; name: string }[];
-  posterPath?: string;
-  seasons: { id: number; seasonNumber: number; episodeCount: number }[];
-  mediaInfo?: { id: number; status: SeerrMediaStatus; jellyfinMediaId?: string };
-}
-
 export interface SeerrRequest {
   id: number;
   status: number; // 1=PENDING, 2=APPROVED, 3=DECLINED
@@ -86,15 +61,6 @@ export interface SeerrRequest {
   updatedAt: string;
 }
 
-export interface SeerrUser {
-  id: number;
-  email: string;
-  displayName: string;
-  jellyfinUserId?: string;
-  avatar?: string;
-  requestCount: number;
-  permissions: number;
-}
 export interface SeerrStatus {
   version: string;
   commitTag: string;
@@ -156,16 +122,6 @@ export class SeerrClient extends BaseHttpClient {
     return this.get(`/discover/trending?page=${page}`);
   }
 
-  // ── Details ─────────────────────────────────────────────────────────────
-
-  async getMovieDetails(tmdbId: number): Promise<SeerrMovieDetails> {
-    return this.get(`/movie/${tmdbId}`);
-  }
-
-  async getTvDetails(tmdbId: number): Promise<SeerrTvDetails> {
-    return this.get(`/tv/${tmdbId}`);
-  }
-
   async getMovieRecommendations(tmdbId: number, page = 1): Promise<SeerrPagedResults<SeerrSearchResult>> {
     return this.get(`/movie/${tmdbId}/recommendations?page=${page}`);
   }
@@ -206,12 +162,6 @@ export class SeerrClient extends BaseHttpClient {
 
   async getRequestById(requestId: number): Promise<SeerrRequest> {
     return this.get(`/request/${requestId}`);
-  }
-
-  // ── Users ─────────────────────────────────────────────────────────────────
-
-  async getUserById(userId: number): Promise<SeerrUser> {
-    return this.get(`/user/${userId}`);
   }
 
   // ── Status ────────────────────────────────────────────────────────────────
