@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a9187c77-f0cd-4bf9-a312-fbbd26479014",
-  "prevId": "6ce762e2-1bb3-4c3a-adf1-a1fc77ebaf93",
+  "id": "af3c9c62-a677-4796-9c5f-81c9edc7d6f0",
+  "prevId": "a9187c77-f0cd-4bf9-a312-fbbd26479014",
   "tables": {
     "app_kv": {
       "name": "app_kv",
@@ -139,6 +139,15 @@
           "name": "calendar_items_done_at_idx",
           "columns": [
             "done_at"
+          ],
+          "isUnique": false
+        },
+        "calendar_items_open_room_due_idx": {
+          "name": "calendar_items_open_room_due_idx",
+          "columns": [
+            "room_key",
+            "due_at",
+            "id"
           ],
           "isUnique": false
         }
@@ -642,13 +651,6 @@
         }
       },
       "indexes": {
-        "memories_owner_idx": {
-          "name": "memories_owner_idx",
-          "columns": [
-            "owner_id"
-          ],
-          "isUnique": false
-        },
         "memories_owner_created_idx": {
           "name": "memories_owner_created_idx",
           "columns": [
