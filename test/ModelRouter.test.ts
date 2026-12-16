@@ -536,6 +536,52 @@ describe('ModelRouter', () => {
     primarySpy.mockRestore();
     fallbackSpy.mockRestore();
   });
+
+  test('a caller abort mid-stream is not a provider fault: no failover, probe released', async () => {
+    configureTwoProviders();
+    const router = new ModelRouter();
+    const providers = providersOf(router);
+    const controller = new AbortController();
+    const abortReason = new Error('turn torn down');
+    const primarySpy = spyOn(providers[0]!.client, 'chatCompletionStream').mockImplementation(
+      async function* () {
+        yield { choices: [{ delta: { content: 'partial' } }] };
+        // The fetch died when the caller aborted (AbortSignal.any in the
+        // client): the generator surfaces the abort reason.
+        throw abortReason;
+      },
+    );
+    const fallbackSpy = spyOn(providers[1]!.client, 'chatCompletionStream').mockImplementation(
+      async function* () {
+        yield { choices: [{ delta: { content: 'fallback answer' } }] };
+        yield { choices: [{ delta: {}, finish_reason: 'stop' }] };
+      },
+    );
+
+    controller.abort(abortReason);
+    let drained = 0;
+    const consume = async (): Promise<void> => {
+      for await (const chunk of router.chatCompletionStream(
+        [{ role: 'user', content: 'hi' }],
+        undefined,
+        0.7,
+        undefined,
+        undefined,
+        { signal: controller.signal },
+      )) {
+        void chunk;
+        drained += 1;
+      }
+    };
+    await expect(consume()).rejects.toBe(abortReason);
+    expect(drained).toBe(1);
+    expect(fallbackSpy).not.toHaveBeenCalled();
+    expect(primarySpy).toHaveBeenCalledTimes(1);
+    // The signal was forwarded to the client stream (5th arg).
+    expect(primarySpy.mock.calls[0]![4]).toBe(controller.signal);
+    primarySpy.mockRestore();
+    fallbackSpy.mockRestore();
+  });
 });
 
 describe('provider request adaptation', () => {

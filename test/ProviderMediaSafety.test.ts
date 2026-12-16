@@ -166,6 +166,9 @@ describe('provider media safety helpers', () => {
     // Sending `{ text: '' }` to Baileys raised a provider error; the send loops
     // now have no chunk to send at all.
     expect(chunkWhatsAppText('')).toEqual([]);
+    // Whitespace-only is empty too: the ctx senders refuse it as UNSUPPORTED
+    // instead of delivering a blank message (pass 28 P1/verifier finding).
+    expect(chunkWhatsAppText('   ')).toEqual([]);
   });
 
   test('process environments omit unrelated secrets', () => {

@@ -103,7 +103,11 @@ export function chunkWhatsAppText(text: string, limit = WHATSAPP_TEXT_LIMIT): st
   // Empty chunks are dropped: `chunkTextFixed('')` answers `['']`, and sending an
   // empty text to Baileys raised a provider error where every other platform
   // simply sends nothing. Discord did the same thing and its API rejected the
-  // message outright (50006 "Cannot send an empty message").
+  // message outright (50006 "Cannot send an empty message"). A whitespace-only
+  // string is also dropped to zero chunks — the filter above kept it as one
+  // chunk, which WhatsApp would send as a blank message while callers believed
+  // real text was delivered (pass 28 P1, verifier finding).
+  if (text.trim().length === 0) return [];
   return chunkTextFixed(text, limit).filter(chunk => chunk.length > 0);
 }
 
