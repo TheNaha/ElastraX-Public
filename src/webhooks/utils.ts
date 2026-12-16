@@ -414,18 +414,37 @@ export class WebhookRateLimiter {
 /** `in_flight` = the same id is being processed right now, not already delivered. */
 export type ReplayReservation = 'reserved' | 'duplicate' | 'in_flight' | 'capacity';
 
+/**
+ * One reservation's identity. `reserve` returns it; `complete`/`release` take
+ * it back. Token-checked settlement matters once stale reservations can
+ * expire (pass 28, C-2): if a hung run's reservation expires and a sender
+ * retry re-reserves the same key, the original run settling later must not
+ * complete/release the *retry's* entry (that would ack `duplicate` for an
+ * event whose retry may still fail — silent loss). A mismatched token is a
+ * no-op: the stale run lost ownership when its reservation expired.
+ */
+export interface ReplayTicket {
+  readonly key: string;
+  readonly token: number;
+}
+
 export class WebhookReplayCache {
   private readonly completed = new Map<string, number>();
-  /** key → reserved-at timestamp. A reservation whose run never settles must
+  /** key → {reserved-at, token}. A reservation whose run never settles must
    *  expire too (see `prune`); a bare Set leaked the slot forever. */
-  private readonly pending = new Map<string, number>();
+  private readonly pending = new Map<string, { at: number; token: number }>();
+  private nextToken = 1;
 
   constructor(
     private readonly ttlMs: number,
     private readonly maxEntries: number,
   ) {}
 
-  reserve(key: string, now: number): ReplayReservation {
+  /**
+   * Reserve `key` for processing. Returns a {@link ReplayTicket} on success
+   * (settle with it via `complete`/`release`), or a bare outcome string.
+   */
+  reserve(key: string, now: number): ReplayTicket | 'duplicate' | 'in_flight' | 'capacity' {
     this.prune(now);
     const completedAt = this.completed.get(key);
     if (completedAt !== undefined && completedAt > now) return 'duplicate';
@@ -433,7 +452,14 @@ export class WebhookReplayCache {
     // A pending key is *in progress*, not delivered. Reporting it as a duplicate
     // acked the retry with `ok`; if the first request then failed and released
     // its reservation, the sender never retried and the event was lost.
-    if (this.pending.has(key)) return 'in_flight';
+    const existing = this.pending.get(key);
+    if (existing) {
+      // Stale reservation (its run never settled within the TTL): abandoned —
+      // fall through and re-reserve under a fresh token. The old ticket can no
+      // longer settle this entry (token check in complete/release).
+      if (existing.at + this.ttlMs > now) return 'in_flight';
+      this.pending.delete(key);
+    }
     if (this.completed.size + this.pending.size >= this.maxEntries) {
       // (prune() above already dropped expired entries when near capacity.)
       // At capacity, forget the oldest *completed* id and keep accepting. The
@@ -449,21 +475,30 @@ export class WebhookReplayCache {
       if (oldest.done) return 'capacity'; // every slot is an in-flight request
       this.completed.delete(oldest.value);
     }
-    this.pending.set(key, now);
-    return 'reserved';
+    const ticket: ReplayTicket = { key, token: this.nextToken++ };
+    this.pending.set(key, { at: now, token: ticket.token });
+    return ticket;
   }
 
-  complete(key: string, now: number): void {
-    if (!this.pending.delete(key)) return;
+  complete(ticket: ReplayTicket, now: number): void {
+    if (!this.settle(ticket)) return;
     // Delete-then-set so the Map's insertion order tracks completion order: the
     // capacity eviction above drops the least recently completed id. A plain
     // `set` on an existing key keeps its original position.
-    this.completed.delete(key);
-    this.completed.set(key, now + this.ttlMs);
+    this.completed.delete(ticket.key);
+    this.completed.set(ticket.key, now + this.ttlMs);
   }
 
-  release(key: string): void {
-    this.pending.delete(key);
+  release(ticket: ReplayTicket): void {
+    this.settle(ticket);
+  }
+
+  /** Remove the pending entry iff it is still this ticket's reservation. */
+  private settle(ticket: ReplayTicket): boolean {
+    const current = this.pending.get(ticket.key);
+    if (!current || current.token !== ticket.token) return false;
+    this.pending.delete(ticket.key);
+    return true;
   }
 
   clear(): void {
@@ -498,8 +533,8 @@ export class WebhookReplayCache {
     for (const [key, expiresAt] of this.completed) {
       if (expiresAt <= now) this.completed.delete(key);
     }
-    for (const [key, reservedAt] of this.pending) {
-      if (reservedAt + this.ttlMs <= now) this.pending.delete(key);
+    for (const [key, entry] of this.pending) {
+      if (entry.at + this.ttlMs <= now) this.pending.delete(key);
     }
   }
 }

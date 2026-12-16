@@ -542,11 +542,12 @@ export const calendarItems = sqliteTable('calendar_items', {
   // Retention prunes completed items by done_at alone; this leads with it.
   doneAtIdx: index('calendar_items_done_at_idx').on(table.doneAt),
   // The list query (`room_key = ? AND done_at IS NULL ORDER BY due_at, id`)
-  // resolves entirely through this partial index in its due order. Verified
-  // on a synthetic replica (pass 28): the planner picks it and the temp
-  // B-tree sort disappears. Partial index — kept out of the Drizzle model (a
-  // `.where()` on a table callback is not modelled here); migration 0035
-  // creates it, and `REQUIRED_INDEXES` guards its presence.
+  // resolves entirely through this index in due order. Verified on a
+  // synthetic replica (pass 28): the planner picks it and the temp B-tree
+  // sort disappears. The migration creates it as a *partial* index
+  // (`WHERE done_at IS NULL`) to stay small; Drizzle models the full index
+  // here, which is equivalent for the planner (the partial is strictly
+  // smaller) — `REQUIRED_INDEXES` guards its presence.
   openByRoomDueIdx: index('calendar_items_open_room_due_idx').on(table.roomKey, table.dueAt, table.id),
 }));
 

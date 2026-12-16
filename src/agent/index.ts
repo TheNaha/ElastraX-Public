@@ -902,7 +902,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         { senderId: ctx.senderId, waitSeconds: rl.waitSeconds, limit: privileges.maxMessagesPerWindow },
         '[Agent] Rate limited — rejecting message',
       );
-      await ctx.reply(t(ctx.language, 'agent.rate_limited', { seconds: String(rl.waitSeconds || 1) }));
+      // Guarded + bounded: a stuck provider must not stall the turn here, and
+      // a throw must not escape to the pre-reply handler for a second reply.
+      await withCancellableTimeout(
+        () => ctx.reply(t(ctx.language, 'agent.rate_limited', { seconds: String(rl.waitSeconds || 1) })),
+        PROVIDER_EDIT_TIMEOUT_MS,
+        'rate-limit reply',
+        ctx.signal,
+      ).catch(err => log.warn({ err, chatId }, '[Agent] Rate-limit reply failed'));
       return;
     }
   }
@@ -1047,6 +1054,25 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
   // answer confused the user and contradicted the reply they just read.
   let deliveredUserVisible = false;
 
+  // Rowid of the inbound user row this turn inserted, set after the insert
+  // below and read by BOTH abort paths (loop-abort and the pre-loop outer
+  // catch). Declared here, outside the `try`, precisely so the catch can see
+  // it: a pre-loop abort previously skipped the rollback (reviewer finding,
+  // pass 28) — the row stayed, the promised retry hit the duplicate guard
+  // and completed the inbox row unanswered.
+  let insertedUserRowId = 0;
+  const rollbackInboundRow = async (): Promise<void> => {
+    if (!Number.isInteger(insertedUserRowId) || insertedUserRowId <= 0) return;
+    try {
+      await db.delete(messages).where(eq(messages.id, insertedUserRowId)).run();
+    } catch (rollbackError: unknown) {
+      log.warn(
+        { err: getErrorMessage(rollbackError), chatId, messageId: ctx.messageId },
+        '[Agent] Aborted turn could not roll back its inbound row; the retry may be treated as a duplicate',
+      );
+    }
+  };
+
   try {
     // Room is already fetched above; derive the language label for the system prompt.
     const langFull = room.language === 'id' ? 'Indonesian (Bahasa Indonesia)' : 'English';
@@ -1077,9 +1103,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       return;
     }
     // Rowid of the user message this turn inserted (0/undefined when the driver
-    // does not report one). The abort path uses it to undo the insert, because a
-    // left-behind row makes the retry it promises hit the duplicate guard above.
-    const insertedUserRowId = Number(inboundInsert.lastInsertRowid ?? 0);
+    // does not report one) — recorded for the abort paths' rollback (see the
+    // declaration next to `deliveredUserVisible`): a left-behind row makes the
+    // promised retry hit the duplicate guard and complete unanswered.
+    insertedUserRowId = Number(inboundInsert.lastInsertRowid ?? 0);
 
     // 1.5 Handle Async Media Downloading 
     // WhatsApp/Discord begin their downloads in the background when the message arrives.
@@ -1165,7 +1192,14 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           const band = claimBudgetWarning(roomIdentity.roomKey, percent);
           if (band !== null) {
             const values = { percent: String(percent), used: String(used), budget: String(budget) };
-            await ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values));
+            // Guarded + bounded: the warning is best-effort — a stuck provider
+            // must not stall the turn, and a throw must not abort it.
+            await withCancellableTimeout(
+              () => ctx.reply(band >= 100 ? t(ctx.language, 'usage.warn_full', values) : t(ctx.language, 'usage.warn', values)),
+              PROVIDER_EDIT_TIMEOUT_MS,
+              'budget warning reply',
+              ctx.signal,
+            ).catch(err => log.warn({ err, chatId }, '[Agent] Budget warning reply failed'));
           }
         }
       }
@@ -1609,6 +1643,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // timeout signal, so without this check an aborted turn keeps issuing LLM
       // and tool calls (up to `maxToolIterations`) while the DB is closing.
       if (ctx.signal?.aborted) {
+        // (In-flight calls now die with the turn — `ctx.signal` is threaded
+        // into them, pass 28 B-11 — so this check guards only the *next*
+        // iteration's cheap pre-flight.)
         log.info({ chatId, iteration }, '[Agent] Turn aborted; stopping inference loop');
         turnAborted = true;
         isDone = true;
@@ -1959,20 +1996,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // durable inbox row failed-but-retryable: marking it completed would
       // acknowledge a message the user never got a reply to.
       //
-      // The user row this turn inserted has to go with it. Leaving it behind made
-      // the retry re-insert the same `providerMessageId`, hit the duplicate guard
-      // above, return *normally* and complete the inbox row — so the promised
-      // retry silently dropped the message instead of answering it.
-      if (Number.isInteger(insertedUserRowId) && insertedUserRowId > 0) {
-        try {
-          await db.delete(messages).where(eq(messages.id, insertedUserRowId)).run();
-        } catch (rollbackError: unknown) {
-          log.warn(
-            { err: getErrorMessage(rollbackError), chatId, messageId: ctx.messageId },
-            '[Agent] Aborted turn could not roll back its inbound row; the retry may be treated as a duplicate',
-          );
-        }
-      }
+      // The user row this turn inserted has to go with it (see
+      // `rollbackInboundRow` next to the insert).
+      await rollbackInboundRow();
       throw new TurnAbortedError(ctx.chatId);
     }
 
@@ -2058,14 +2084,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     }
 
   } catch (error) {
-    // A caller abort surfacing outside the iteration loop (e.g. during the
-    // pre-loop summary call, which the summarizer swallows and degrades) is
-    // still a teardown, not an internal error: without this it would send an
+    // A caller abort surfacing outside the iteration loop — a DB read between
+    // the inbound insert and the loop, or the history load — is still a
+    // teardown, not an internal error: without this it would send an
     // "internal error" reply during shutdown and acknowledge the inbox row
-    // for an unanswered message.
+    // for an unanswered message. (The pre-loop summary call itself needs no
+    // routing: the summarizer degrades aborts to a truncated history, and
+    // the loop's between-iterations check then takes the abort path.)
+    // Rollback too — the same reason as the loop path: leaving the row makes
+    // the promised retry a no-op duplicate (reviewer finding, pass 28).
     if (ctx.signal?.aborted && !(error instanceof TurnAbortedError)) {
       log.info({ chatId, platform }, '[Agent] Turn aborted; rethrowing for retry');
       await ctx.stopTyping?.().catch(() => undefined);
+      await rollbackInboundRow();
       throw new TurnAbortedError(ctx.chatId);
     }
     if (error instanceof TurnAbortedError) {
@@ -2084,8 +2115,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       log.warn({ chatId, platform }, 'Turn failed after the reply was delivered; suppressing the error reply');
       return;
     }
-    await ctx.react?.('❌').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed')); // show error
-    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
+    // Bounded: the error path must not hang on a stuck provider either.
+    await withCancellableTimeout(
+      () => ctx.react?.('❌') ?? Promise.resolve(undefined), // show error
+      PROVIDER_EDIT_TIMEOUT_MS,
+      'error reaction',
+      ctx.signal,
+    ).catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
+    await withCancellableTimeout(
+      () => ctx.stopTyping?.() ?? Promise.resolve(undefined),
+      PROVIDER_EDIT_TIMEOUT_MS,
+      'typing clear',
+      ctx.signal,
+    ).catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
     await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), 'agent:fatal');
   }
 }

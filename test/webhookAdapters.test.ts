@@ -81,18 +81,38 @@ describe('WebhookReplayCache', () => {
   test('a reservation that is still in flight is not reported as a completed duplicate', () => {
     const cache = new WebhookReplayCache(60_000, 10);
     const now = 1_000_000;
-    expect(cache.reserve('github:1', now)).toBe('reserved');
+    const ticket = cache.reserve('github:1', now);
+    expect(ticket).not.toBe('duplicate');
+    expect(typeof ticket).toBe('object');
     expect(cache.reserve('github:1', now + 1)).toBe('in_flight');
-    cache.complete('github:1', now + 2);
+    cache.complete(ticket as { key: string; token: number }, now + 2);
     expect(cache.reserve('github:1', now + 3)).toBe('duplicate');
   });
 
   test('releasing an in-flight reservation makes the id retryable again', () => {
     const cache = new WebhookReplayCache(60_000, 10);
     const now = 1_000_000;
-    expect(cache.reserve('github:2', now)).toBe('reserved');
-    cache.release('github:2');
-    expect(cache.reserve('github:2', now + 1)).toBe('reserved');
+    const ticket = cache.reserve('github:2', now);
+    expect(typeof ticket).toBe('object');
+    cache.release(ticket as { key: string; token: number });
+    expect(typeof cache.reserve('github:2', now + 1)).toBe('object');
+  });
+
+  test('a stale reservation expires so a hung run cannot wedge intake forever', () => {
+    const cache = new WebhookReplayCache(60_000, 10);
+    const now = 1_000_000;
+    const hung = cache.reserve('github:hung', now);
+    expect(cache.reserve('github:hung', now + 30_000)).toBe('in_flight');
+    // Past the TTL the reservation is abandoned: the retry re-reserves.
+    const retry = cache.reserve('github:hung', now + 61_000);
+    expect(typeof retry).toBe('object');
+    // The stale (hung) ticket can no longer settle the retry's entry: its
+    // complete is a no-op, so the event is not acked `duplicate` early.
+    cache.complete(hung as { key: string; token: number }, now + 62_000);
+    expect(cache.reserve('github:hung', now + 63_000)).toBe('in_flight');
+    // The retry's own ticket settles normally.
+    cache.complete(retry as { key: string; token: number }, now + 64_000);
+    expect(cache.reserve('github:hung', now + 65_000)).toBe('duplicate');
   });
 
   test('a full cache evicts the oldest completed id instead of refusing every event', () => {
@@ -101,13 +121,10 @@ describe('WebhookReplayCache', () => {
     // reached. Eviction keeps the newest ids deduplicated and the intake open.
     const cache = new WebhookReplayCache(24 * 60 * 60_000, 2);
     const now = 1_000_000;
-    expect(cache.reserve('github:a', now)).toBe('reserved');
-    cache.complete('github:a', now);
-    expect(cache.reserve('github:b', now + 1)).toBe('reserved');
-    cache.complete('github:b', now + 1);
+    cache.complete(cache.reserve('github:a', now) as { key: string; token: number }, now);
+    cache.complete(cache.reserve('github:b', now + 1) as { key: string; token: number }, now + 1);
 
-    expect(cache.reserve('github:c', now + 2)).toBe('reserved');
-    cache.complete('github:c', now + 2);
+    cache.complete(cache.reserve('github:c', now + 2) as { key: string; token: number }, now + 2);
     // The newest ids are still deduplicated.
     expect(cache.reserve('github:b', now + 3)).toBe('duplicate');
     expect(cache.reserve('github:c', now + 4)).toBe('duplicate');
@@ -116,8 +133,8 @@ describe('WebhookReplayCache', () => {
   test('reports capacity only when every slot is an in-flight request', () => {
     const cache = new WebhookReplayCache(60_000, 2);
     const now = 1_000_000;
-    expect(cache.reserve('github:a', now)).toBe('reserved');
-    expect(cache.reserve('github:b', now)).toBe('reserved');
+    expect(typeof cache.reserve('github:a', now)).toBe('object');
+    expect(typeof cache.reserve('github:b', now)).toBe('object');
     // Nothing completed, so there is no entry that could be evicted.
     expect(cache.reserve('github:c', now)).toBe('capacity');
   });

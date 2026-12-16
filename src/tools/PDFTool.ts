@@ -757,7 +757,7 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     COLLECT_TTL,
     ctx.chatId,
   );
-  await ctx.react?.('📄');
+  await ctx.react?.('📄').catch(err => log.debug({ err }, '[PDFTool] Collect reaction failed'));
   await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
 };
 
@@ -815,6 +815,6 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     COLLECT_TTL,
     ctx.chatId,
   );
-  await ctx.react?.('📄');
+  await ctx.react?.('📄').catch(err => log.debug({ err }, '[PDFTool] Collect reaction failed'));
   await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
 };

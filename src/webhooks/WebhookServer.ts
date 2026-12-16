@@ -34,6 +34,7 @@ import {
   WebhookRateLimiter,
   WebhookReplayCache,
   WebhookRequestError,
+  type ReplayTicket,
 } from './utils';
 import { adaptJellyfin, adaptSeerr, buildWebhookMessage } from './adapters';
 import { resolveSubscriptionDestination, resolveWebhookDestinations } from './rooms';
@@ -83,7 +84,10 @@ const MAX_READINESS_CHECKS = 32;
 type ReplayContext = {
   key: string | null;
   eventId: string | null;
-  reservation: 'reserved' | 'duplicate' | 'in_flight' | 'capacity' | null;
+  /** The reservation ticket when this request reserved the key (settle with
+   * it — token-checked, so a stale run cannot settle a retry's entry);
+   * otherwise the bare outcome (`duplicate`/`in_flight`/`capacity`). */
+  reservation: ReplayTicket | 'duplicate' | 'in_flight' | 'capacity' | null;
   /**
    * Set by `dispatch` when settlement (complete/release) has been deferred
    * until in-flight webhook-rule runs settle. The outer error handler checks
@@ -266,21 +270,23 @@ export class WebhookServer {
     return { key, eventId: id, reservation };
   }
 
-  private replayCacheReservation(key: string, now: number): 'reserved' | 'duplicate' | 'in_flight' | 'capacity' {
+  private replayCacheReservation(key: string, now: number): ReplayTicket | 'duplicate' | 'in_flight' | 'capacity' {
     if (!this.replayCache) throw new Error('Replay cache is not initialized');
     return this.replayCache.reserve(key, now);
   }
 
   private completeReplay(context: ReplayContext): void {
-    if (context.key && context.reservation === 'reserved') {
+    const ticket = context.reservation;
+    if (ticket && typeof ticket === 'object') {
       if (!this.replayCache) throw new Error('Replay cache is not initialized');
-      this.replayCache.complete(context.key, this.now());
+      this.replayCache.complete(ticket, this.now());
     }
   }
 
   private releaseReplay(context: ReplayContext): void {
-    if (context.key && context.reservation === 'reserved') {
-      this.replayCache?.release(context.key);
+    const ticket = context.reservation;
+    if (ticket && typeof ticket === 'object') {
+      this.replayCache?.release(ticket);
     }
   }
 
