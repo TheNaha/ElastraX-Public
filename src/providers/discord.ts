@@ -24,6 +24,7 @@ import { IdentityService } from '../utils/IdentityService';
 import { chunkTextDiscord, splitTextAtUtf16Limit } from '../utils/textChunking';
 import { clampTextEnd } from '../utils/textUtils';
 import { readResponseBytesBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
+import { withTimeout } from '../utils/withTimeout';
 
 const log = logger.child({ module: 'Discord' });
 
@@ -104,7 +105,11 @@ export function chunkDiscordText(text: string, limit = DISCORD_TEXT_LIMIT): stri
  */
 async function destroyQuietly(client: { destroy(): unknown }): Promise<void> {
   try {
-    await client.destroy();
+    // Bounded: a half-open gateway's destroy() may never settle, and every
+    // caller here (stop, stale-generation cleanup, ready-guard) is teardown —
+    // a stuck close must not hang shutdown. AppRuntime's 10 s race only
+    // abandons, so the bound belongs here too.
+    await withTimeout(Promise.resolve(client.destroy()), 10_000, 'discord client destroy');
   } catch (error) {
     log.debug({ err: error }, 'Client destroy failed');
   }
@@ -227,9 +232,13 @@ export class DiscordProvider implements BotProvider {
   }
 
   private async seedOwner(generation: number): Promise<void> {
-    const ownerId = AuthService.resolveOwnerId('discord')?.trim();
-    if (!ownerId) return;
+    // `resolveOwnerId` reads the DB too: keep it inside the try, or a throw
+    // there escapes as an unhandled rejection on the floating `void` call in
+    // `markReady` (Telegram awaits this in onStart; WhatsApp wraps everything).
+    let ownerId: string | undefined;
     try {
+      ownerId = AuthService.resolveOwnerId('discord')?.trim();
+      if (!ownerId) return;
       await IdentityService.upsertIdentity(ownerId, ownerId, undefined, 'discord');
       if (generation !== this.generation) return;
       await AuthService.setRole(ownerId, 'owner', 'global', 'discord', 'system:startup');
@@ -318,6 +327,18 @@ export class DiscordProvider implements BotProvider {
       this.providerStatus = 'error';
       this.providerError = new Error(`Discord gateway closed unrecoverably (code ${event?.code ?? 'unknown'}): ${event?.reason ?? 'no reason given'}`);
       log.error({ code: event?.code, reason: event?.reason }, 'Gateway disconnected unrecoverably');
+      // Terminal was the old behaviour: nothing ever called start() again
+      // (AppRuntime reconciles only once operational), so one unrecoverable
+      // close killed Discord until a process restart. The close codes are
+      // config-level (token/intents), so a retry only succeeds after an
+      // operator fix + restart of the config — but the backoff loop is still
+      // strictly better: it recovers automatically if the cause was
+      // transient, and `scheduleReconnect` already no-ops when stopped.
+      // Drop the dead client so the retry builds a fresh one, like the
+      // ready-guard expiry does.
+      this.client = null;
+      void destroyQuietly(client);
+      this.scheduleReconnect(generation);
     });
     // Reactions on the bot's own replies are the cheapest quality signal
     // available. The recorder drops anything that is not a recent bot message,
@@ -362,7 +383,11 @@ export class DiscordProvider implements BotProvider {
       }
     });
     try {
-      await client.login(token);
+      // Deadline the login itself: a login that never resolves left the
+      // provider `starting` forever (the ready-guard below arms only after
+      // login resolves, and boot's `allSettled` hung on it). The bound is the
+      // same ready window; on expiry the catch schedules the usual reconnect.
+      await withTimeout(client.login(token), discordProviderDeps.readyTimeoutMs, 'discord login');
       if (this.client !== client || generation !== this.generation) {
         await destroyQuietly(client);
         return;
@@ -742,6 +767,11 @@ export class DiscordProvider implements BotProvider {
       reply: async (replyText: string, options?: ReplyOptions) => {
         ensureCurrentGeneration();
         const chunks = chunkDiscordText(replyText);
+        // Mirror the top-level sender: refuse empty/whitespace text instead of
+        // sending a whitespace chunk (Discord 50006) or resolving as delivered.
+        if (chunks.length === 0 || replyText.trim().length === 0) {
+          throw new ProviderOperationError('discord', 'reply', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+        }
         for (let index = 0; index < chunks.length; index++) {
           // Honour the caller's abort signal between chunks, as WhatsApp and
           // Telegram do. The agent delivers its final answer under a
@@ -767,6 +797,9 @@ export class DiscordProvider implements BotProvider {
           throw new ProviderOperationError('discord', 'sendMessage', 'Discord channel does not support sending messages.');
         }
         const chunks = chunkDiscordText(text);
+        if (chunks.length === 0 || text.trim().length === 0) {
+          throw new ProviderOperationError('discord', 'sendMessage', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+        }
         let sent: unknown;
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();

@@ -103,7 +103,11 @@ export function chunkWhatsAppText(text: string, limit = WHATSAPP_TEXT_LIMIT): st
   // Empty chunks are dropped: `chunkTextFixed('')` answers `['']`, and sending an
   // empty text to Baileys raised a provider error where every other platform
   // simply sends nothing. Discord did the same thing and its API rejected the
-  // message outright (50006 "Cannot send an empty message").
+  // message outright (50006 "Cannot send an empty message"). A whitespace-only
+  // string is also dropped to zero chunks — the filter above kept it as one
+  // chunk, which WhatsApp would send as a blank message while callers believed
+  // real text was delivered (pass 28 P1, verifier finding).
+  if (text.trim().length === 0) return [];
   return chunkTextFixed(text, limit).filter(chunk => chunk.length > 0);
 }
 
@@ -307,13 +311,19 @@ export class WhatsAppProvider implements BotProvider {
     const sock = this.sock;
     this.sock = null;
     this.botLid = null;
+    // A stopped provider must not keep serving the last pairing QR either.
+    this.latestQr = null;
+    this.latestQrAt = 0;
     // Await the close so the runtime's provider-stop race actually waits for the
     // websocket, its retry timers and its listeners to go away. The floating
     // promise this used to launch resolved teardown instantly, so those kept
     // running after the database had been closed. `AppRuntime.teardown` bounds
     // this call to 10 s, so a hung socket cannot block shutdown.
     try {
-      await sock?.end(new Error('Stop called'));
+      // Bounded internally too, mirroring the restart path: AppRuntime's race
+      // abandons rather than cancels, so an unbounded end() could keep the
+      // socket closing after teardown finished.
+      if (sock) await withTimeout(sock.end(new Error('Stop called')), 10_000, 'whatsapp socket close');
     } catch (error) {
       logger.debug({ err: error }, '[WhatsApp] Stop socket end failed');
     }
@@ -495,6 +505,11 @@ export class WhatsAppProvider implements BotProvider {
           }
           this.sock = null;
           this.botLid = null;
+          // A disconnect retires the last QR too: `getPairingQr()` must not
+          // keep serving a code from a dead socket (the PairTool 45 s age gate
+          // is the backstop, not the only line of defence).
+          this.latestQr = null;
+          this.latestQrAt = 0;
           this.providerError = lastDisconnect?.error instanceof Error ? lastDisconnect.error : null;
           this.providerStatus = shouldReconnect ? 'backoff' : statusCode === DisconnectReason.loggedOut ? 'error' : 'stopped';
           if (shouldReconnect) this.scheduleReconnect(generation);
@@ -949,6 +964,12 @@ export class WhatsAppProvider implements BotProvider {
       reply: async (replyText: string, options?: ReplyOptions) => {
         assertSocket();
         const chunks = chunkWhatsAppText(replyText);
+        // Mirror the top-level sender: an empty/whitespace reply must refuse,
+        // not silently resolve having sent nothing (callers cannot tell
+        // delivered from dropped otherwise).
+        if (chunks.length === 0) {
+          throw new ProviderOperationError('whatsapp', 'reply', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+        }
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();
           const sent = await socket.sendMessage(jid, { text: chunks[index], mentions: index === 0 ? options?.mentions : undefined }, { quoted: message });
@@ -968,6 +989,9 @@ export class WhatsAppProvider implements BotProvider {
       sendMessage: async (text: string, options?: ReplyOptions) => {
         assertSocket();
         const chunks = chunkWhatsAppText(text);
+        if (chunks.length === 0) {
+          throw new ProviderOperationError('whatsapp', 'sendMessage', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+        }
         let sent: WAMessage | undefined;
         for (let index = 0; index < chunks.length; index++) {
           // The streaming preview and the tool-progress footer send through this
@@ -984,6 +1008,9 @@ export class WhatsAppProvider implements BotProvider {
       sendToChat: async (targetChatId: string, text: string, options?: ReplyOptions) => {
         assertSocket();
         const chunks = chunkWhatsAppText(text);
+        if (chunks.length === 0) {
+          throw new ProviderOperationError('whatsapp', 'sendToChat', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+        }
         let sent: WAMessage | undefined;
         for (let index = 0; index < chunks.length; index++) {
           options?.signal?.throwIfAborted();

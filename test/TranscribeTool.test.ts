@@ -1,8 +1,8 @@
-import { expect, test, describe, mock, spyOn, beforeEach, afterEach } from 'bun:test';
+import { expect, test, describe, mock, beforeEach, afterEach } from 'bun:test';
 import { MessageContext } from '../src/core/MessageContext';
 import { TranscribeTool } from '../src/tools/TranscribeTool';
-import * as fs from 'fs';
 import { mediaStorageDeps } from '../src/utils/MediaStorage';
+import { mediaResolveDeps } from '../src/utils/mediaResolve';
 
 // Captured from the seam itself. The deps are patched by plain assignment, not
 // `spyOn`: spying on Bun's native `fs/promises` function and restoring it left
@@ -16,14 +16,14 @@ describe('TranscribeTool', () => {
   const originalFetch = global.fetch;
   const savedEndpoint = process.env.TRANSCRIBE_ENDPOINT;
   const savedApiKey = process.env.TRANSCRIBE_API_KEY;
-  let existsSpy: ReturnType<typeof spyOn>;
+  const originalResolveExists = mediaResolveDeps.existsSync;
   let mediaReadCount: number;
 
   beforeEach(() => {
     global.fetch = originalFetch;
     process.env.TRANSCRIBE_ENDPOINT = savedEndpoint;
     process.env.TRANSCRIBE_API_KEY = savedApiKey;
-    existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
+    mediaResolveDeps.existsSync = () => true;
     mediaStorageDeps.stat = (async () => ({ isFile: () => true, size: 8 })) as never;
     mediaReadCount = 0;
     mediaStorageDeps.open = (async () => ({
@@ -40,7 +40,7 @@ describe('TranscribeTool', () => {
     global.fetch = originalFetch;
     process.env.TRANSCRIBE_ENDPOINT = savedEndpoint;
     process.env.TRANSCRIBE_API_KEY = savedApiKey;
-    existsSpy.mockRestore();
+    mediaResolveDeps.existsSync = originalResolveExists;
     mediaStorageDeps.stat = originalMediaStorageStat;
     mediaStorageDeps.open = originalMediaStorageOpen;
   });
@@ -125,7 +125,7 @@ describe('TranscribeTool', () => {
 
   test('should return no_media when no media path is available', async () => {
     process.env.TRANSCRIBE_ENDPOINT = 'https://api.example.com/transcribe';
-    existsSpy.mockReturnValue(false);
+    mediaResolveDeps.existsSync = () => false;
 
     const tool = new TranscribeTool();
     const ctx = createMockCtx({

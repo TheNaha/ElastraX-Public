@@ -47,7 +47,7 @@ Keep `.env` outside source control and out of Docker build context.
 
 Start the bot and scan the QR code with `BOT_OWNER_JID`. The Baileys authentication state is stored in the SQLite database (`src/utils/useDBAuthState.ts`), so the writable data volume holds it; back up that volume before moving hosts. To migrate from a legacy file-based auth directory, set `WA_AUTH_IMPORT_DIR` once on the first start with no stored credentials.
 
-`BOT_OWNER_JID` is not checked by startup validation: without it the bot starts normally but seeds no owner, so owner-only tools (`/owner`, `/broadcast`, `/pinout`, `/reload`) and owner-gated actions such as granting the `owner` role are unreachable, and nothing is logged about it. Set it before the first start.
+`BOT_OWNER_JID` is not *required* by startup validation: without it the bot starts normally but seeds no owner, so owner-only tools (`/owner`, `/broadcast`, `/pinout`, `/reload`) and owner-gated actions such as granting the `owner` role are unreachable on WhatsApp. A malformed value, or all three owner ids (`BOT_OWNER_JID` / `BOT_OWNER_TELEGRAM_ID` / `BOT_OWNER_DISCORD_ID`) unset, logs one startup warning naming the gap — it never aborts boot (pass-27 review, F-04). Set it before the first start.
 
 ### Discord
 

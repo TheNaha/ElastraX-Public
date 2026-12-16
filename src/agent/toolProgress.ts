@@ -2,6 +2,15 @@ import type { MessageContext } from '../core/MessageContext';
 import { t } from '../utils/i18n';
 import { stripControlChars } from '../utils/errorUtils';
 import { clampTextEnd } from '../utils/textUtils';
+import { withCancellableTimeout } from '../utils/withTimeout';
+
+/**
+ * Bound on one provider edit/send for the progress bubble. The narration path
+ * must never hold a turn hostage to a hung provider call; a timeout degrades
+ * exactly like a thrown error (the tracker disables itself below). 10 s
+ * mirrors the direct-send bound in the agent (`deliverDurableText`).
+ */
+const PROGRESS_EDIT_TIMEOUT_MS = 10_000;
 
 export type ToolStepState = 'running' | 'completed' | 'failed';
 
@@ -251,14 +260,21 @@ export class ToolProgressTracker {
         // undefined value made the next sync call `editMessage(undefined, …)`,
         // throw, and disable the tracker. Disable it here instead of sending a
         // second, equally uneditable status message.
-        const sent = (await this.ctx.sendMessage!(
-          text,
-          this.ctx.signal ? { signal: this.ctx.signal } : undefined,
+        const sent = (await withCancellableTimeout(
+          signal => this.ctx.sendMessage!(text, { signal }),
+          PROGRESS_EDIT_TIMEOUT_MS,
+          'tool progress send',
+          this.ctx.signal,
         )) ?? null;
         this.statusMessageKey = sent;
         if (sent === null) this.disabled = true;
       } else {
-        await this.ctx.editMessage!(this.statusMessageKey, text);
+        await withCancellableTimeout(
+          () => this.ctx.editMessage!(this.statusMessageKey, text),
+          PROGRESS_EDIT_TIMEOUT_MS,
+          'tool progress edit',
+          this.ctx.signal,
+        );
       }
     } catch (err: unknown) {
       this.logWarn?.(err, phase);

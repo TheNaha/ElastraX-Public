@@ -39,7 +39,7 @@ import { readMediaBuffer, saveMediaResponse, type SavedMedia } from '../utils/Me
 import { noteBotMessageSent, recordReactionFeedback } from '../utils/feedback';
 import { safeErrorMessage, toError } from '../utils/errorUtils';
 import { exponentialBackoff } from '../utils/backoff';
-import { abortable } from '../utils/withTimeout';
+import { abortable, withTimeout } from '../utils/withTimeout';
 import { roleSatisfies } from '../core/roleAccess';
 
 const log = logger.child({ module: 'Telegram' });
@@ -401,17 +401,20 @@ export class TelegramProvider implements BotProvider {
         // it matters: the runtime removed its unhandledRejection handler at the
         // start of shutdown, so a floating rejection here would turn a graceful
         // SIGTERM into a nonzero exit, and it also means polling has actually
-        // stopped when stop() resolves.
-        await bot.stop();
+        // stopped when stop() resolves. Bounded: the confirming getUpdates can
+        // hang, and AppRuntime's race abandons rather than cancels.
+        await withTimeout(bot.stop(), 10_000, 'telegram bot stop');
       } catch (error) {
         log.debug({ err: error }, '[Telegram] stop threw');
       }
     }
     // A bot abandoned by the boot-settle guard is already closing; wait for that
-    // close too so no poller outlives shutdown.
+    // close too so no poller outlives shutdown. Bounded for the same reason.
     const pendingStop = this.botStopPromise;
     this.botStopPromise = null;
-    if (pendingStop) await pendingStop;
+    if (pendingStop) {
+      await withTimeout(pendingStop, 10_000, 'telegram abandoned bot stop').catch(() => undefined);
+    }
   }
 
   private scheduleReconnect(generation: number): void {
@@ -470,9 +473,13 @@ export class TelegramProvider implements BotProvider {
    * global role management are unreachable there.
    */
   private async seedOwner(generation: number): Promise<void> {
-    const ownerId = AuthService.resolveOwnerId('telegram')?.trim();
-    if (!ownerId) return;
+    // `resolveOwnerId` reads the DB: keep it inside the try, or a throw rejects
+    // `onStart` and the polling-failure handler loops reconnects forever
+    // without ever reaching `running` (Discord floats this call; WhatsApp wraps).
+    let ownerId: string | undefined;
     try {
+      ownerId = AuthService.resolveOwnerId('telegram')?.trim();
+      if (!ownerId) return;
       await IdentityService.upsertIdentity(ownerId, ownerId, undefined, 'telegram');
       if (!this.isCurrent(this.bot as GrammyBot, generation)) return;
       await AuthService.setRole(ownerId, 'owner', 'global', 'telegram', 'system:startup');
@@ -813,6 +820,11 @@ export class TelegramProvider implements BotProvider {
       const activeBot = ensureCurrent();
       options?.signal?.throwIfAborted();
       const chunks = chunkTelegramText(replyText);
+      // Mirror the top-level sender: refuse empty/whitespace text instead of
+      // looping zero chunks and resolving as if delivered.
+      if (chunks.length === 0) {
+        throw new ProviderOperationError('telegram', 'sendMessage', 'Refusing to send an empty message.', undefined, 'UNSUPPORTED');
+      }
       const replyTo = targetChatId === String(chatId) ? msg.message_id : undefined;
       let last: unknown = null;
       for (let i = 0; i < chunks.length; i++) {

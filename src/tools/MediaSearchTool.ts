@@ -9,6 +9,7 @@ import { type SeerrSearchResult, type SeerrMediaStatus } from '../providers/seer
 import { MediaService } from '../utils/MediaService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
+import { clampTextEnd } from '../utils/textUtils';
 import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'MediaSearchTool' });
@@ -79,6 +80,7 @@ export class MediaSearchTool extends BaseTool {
             },
             query: {
               type: 'string',
+              maxLength: 500,
               description: 'Search query text. Required for search action.',
             },
             media_type: {
@@ -126,7 +128,9 @@ export class MediaSearchTool extends BaseTool {
       switch (action) {
         case 'search': {
           if (!args.query?.trim()) return t(lang, 'media_search.no_query');
-          const results = await seerr.search(args.query.trim(), page);
+          // Clamp before the external call: the schema cap constrains a
+          // conforming model, but direct execute() must not forward unbounded text.
+          const results = await seerr.search(clampTextEnd(args.query.trim(), 500), page);
           if (results.results.length === 0) return t(lang, 'media_search.no_results', { query: args.query });
 
           const filtered = mediaType === 'all'

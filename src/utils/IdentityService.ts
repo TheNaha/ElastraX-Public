@@ -187,10 +187,6 @@ export const IdentityService = {
     };
   },
 
-  async getCanonicalId(jid: string, platform?: string): Promise<string | null> {
-    return (await this.getIdentity(jid, platform))?.canonicalId ?? null;
-  },
-
   async getAllJids(jid: string, platform?: string): Promise<string[]> {
     const identity = await this.getIdentity(jid, platform);
     if (!identity) return jid ? [jid] : [];

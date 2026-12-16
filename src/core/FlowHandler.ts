@@ -500,7 +500,7 @@ export class FlowHandler {
 
   /** Notify without letting a provider failure skip the bookkeeping that must
    * follow (failure counting, session clearing). */
-  private static async notify(ctx: MessageContext, text: string): Promise<void> {
+  static async notify(ctx: MessageContext, text: string): Promise<void> {
     try {
       await ctx.reply(text);
     } catch (error: unknown) {

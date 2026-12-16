@@ -10,6 +10,7 @@ import { MAX_LISTED_MEMORIES, MEMORY_DOCUMENT_CATEGORY } from '../core/constants
 import { findSemanticDuplicate, updateMemoryEmbedding } from '../utils/semanticMemory';
 import { chatRoomsRoomColumns, getCanonicalRoomKey, pickPreferredRoomRow, resolveRoomIdentity, roomIdentityCondition } from '../agent/roomKey';
 import { t, normalizeLocale } from '../utils/i18n';
+import { clampTextEnd } from '../utils/textUtils';
 import { searchMemories } from '../db/memorySearch';
 
 const log = logger.child({ module: 'MemoryTool' });
@@ -174,7 +175,7 @@ export class MemoryTool extends BaseTool {
             id: { type: 'string', description: 'The memory ID to forget (required for forget).' },
             scope: { type: 'string', enum: ['private', 'group'], description: 'Storage scope. Private is the default; group requires admin authorization.' },
             consent: { type: 'boolean', description: 'Explicitly consent to private long-term memory storage.' },
-            query: { type: 'string', description: 'Keywords to search stored memories for (required for search).' },
+            query: { type: 'string', maxLength: 500, description: 'Keywords to search stored memories for (required for search).' },
           },
           required: ['action'],
           additionalProperties: false,
@@ -244,7 +245,9 @@ export class MemoryTool extends BaseTool {
       });
     }
     if (args.action === 'search') {
-      const query = String(args.query ?? '').trim();
+      // Match the schema cap: a direct execute() must not hand an unbounded
+      // string to the FTS query builder.
+      const query = clampTextEnd(String(args.query ?? '').trim(), 500);
       if (!query) return t(lang, 'memory.search_empty_query');
       const hits = searchMemories(ownerId, legacyRoomId, query, MAX_LISTED_MEMORIES);
       if (hits.length === 0) return t(lang, 'memory.search_empty', { query });

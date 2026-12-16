@@ -64,14 +64,14 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
 
   if (ctx.isGroup) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await ctx.reply(t(ctx.language, 'media.only_dm'));
+    await FlowHandler.notify(ctx, t(ctx.language, 'media.only_dm'));
     return;
   }
 
   if (step === 'username') {
     const username = ctx.text.trim();
     if (!username) {
-      await ctx.reply(t(ctx.language, 'media.username_prompt'));
+      await FlowHandler.notify(ctx, t(ctx.language, 'media.username_prompt'));
       return;
     }
     await FlowHandler.setSession(
@@ -82,20 +82,23 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
       120,
       ctx.chatId,
     );
-    await ctx.reply(t(ctx.language, 'media.password_prompt'));
+    await FlowHandler.notify(ctx, t(ctx.language, 'media.password_prompt'));
     return;
   }
 
   if (step === 'password') {
     const password = ctx.text.trim();
     if (!password) {
-      await ctx.reply(t(ctx.language, 'media.password_prompt'));
+      await FlowHandler.notify(ctx, t(ctx.language, 'media.password_prompt'));
       return;
     }
 
     const username = data.username as string;
 
-    await ctx.reply(t(ctx.language, 'media.authenticating'));
+    // Guarded: this reply precedes the try below, and the password has already
+    // been consumed — an unguarded throw here trapped the session at the
+    // `password` step with the credential spent.
+    await FlowHandler.notify(ctx, t(ctx.language, 'media.authenticating'));
 
     try {
       const seerrClient = MediaService.createSeerrClient();
@@ -128,7 +131,7 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
         isAdmin = authResult.User.Policy?.IsAdministrator === true;
       } else {
         await FlowHandler.clearSession(ctx.senderId, 'media_connect', ctx.platform, ctx.chatId);
-        await ctx.reply(t(ctx.language, 'media.not_configured'));
+        await FlowHandler.notify(ctx, t(ctx.language, 'media.not_configured'));
         return;
       }
 
@@ -148,7 +151,7 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
       await FlowHandler.clearSession(ctx.senderId, 'media_connect', ctx.platform, ctx.chatId);
 
     const adminText = isAdmin ? t(ctx.language, 'media.admin_label') + ' 👑 ' : '';
-    await ctx.reply(
+    await FlowHandler.notify(ctx,
       `${t(ctx.language, 'media.connected')}${adminText}\n` +
       `${t(ctx.language, 'media.connected_username')} ${jellyfinUsername ?? username}\n\n` +
       `${t(ctx.language, 'media.notify_hint')}`,
@@ -157,7 +160,7 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
       await FlowHandler.clearSession(ctx.senderId, 'media_connect', ctx.platform, ctx.chatId);
       const msg = getErrorMessage(err);
       log.error({ err, username }, 'Media connect authentication failed');
-      await ctx.reply(`${t(ctx.language, 'media.auth_failed')} ${msg}\n${t(ctx.language, 'media.auth_retry')}`);
+      await FlowHandler.notify(ctx, `${t(ctx.language, 'media.auth_failed')} ${msg}\n${t(ctx.language, 'media.auth_retry')}`);
     }
     return;
   }

@@ -27,7 +27,7 @@ All scripts run with Bun. Most are invoked via `package.json` scripts; some are 
 | `bun run typecheck` | tsc | Type check only. |
 | `bun run test` | bun test | Full suite (use `--no-env-file`). |
 | `bun run test:isolated` | bun test | `--isolate`: each test file runs in its own process. |
-| `bun run test:random` / `test:hermetic` | bun test | `--isolate --randomize`; the two scripts are currently the same invocation. `test:hermetic` is what CI runs. |
+| `bun run test:random` / `test:hermetic` | bun test | `--isolate --randomize`; `test:random` now delegates to `test:hermetic` (`bun run test:hermetic`), so the two are the same by construction. `test:hermetic` is what CI runs. |
 | `bun run test:webhooks` | bun test | Webhook + health subset. |
 | `bun run test:coverage` | bun test | Coverage report. |
 | `bun run ci:diagnose` | `scripts/ciDiagnostics.ts` | Read-only GitHub Actions triage (classifies runs). |

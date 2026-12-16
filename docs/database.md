@@ -61,7 +61,10 @@ contract.
 into `AppRuntime.runRetention` (startup and every 24 h), alongside the retention
 pass, so a file is removed by the registry's own expiry rather than by the
 message-retention knobs. Deletes are idempotent; a file that is already gone is
-ignored.
+ignored. The sweep is batched (500 rows per pass, delete-by-id) under one clock
+for both the unlink and the delete, so a row expiring between the two steps
+cannot lose its file unlink and a large backlog cannot block the event loop
+indefinitely (pass 27 P-7).
 
 ## Feature-bundle tables (migrations 0028–0032)
 
@@ -79,12 +82,13 @@ only and have no Drizzle handle in `schema.ts`.
 | `0030_message_search` | `message_search` (FTS5) | Keyword index over `messages.content`, kept in sync by triggers. Backs the `chat_search` tool; room-scoped through `room_key` with legacy `chat_room_id` fallback. |
 | `0031_webhook_rules` | `webhook_rules` | Per-room webhook → agent rules: a matching inbound webhook runs a read-only agent turn instead of posting template text (see [API §Webhook agent rules](./api.md#webhook-agent-rules)). |
 | `0032_memory_search` | `memory_search` (FTS5) | Keyword index over `memories.content`, trigger-synced. Backs `/memory search` and per-turn recall augmentation; room-knowledge rows (`category='document'`) are excluded by the query, not the index. |
+| `0034_retention_indexes` | indexes only | Drops the strict-prefix `messages_chat_room_id_idx` (pass 27 P-4; the `(chat_room_id, created_at)` composite already serves its queries) and adds the three retention/recall seeks: `calendar_items_done_at_idx (done_at)`, `memories_owner_created_idx (owner_id, created_at)`, `token_usage_created_at_idx (created_at)` — all three in `REQUIRED_INDEXES`. Index-only, no data change. |
 
 ## Retention
 
 `src/db/retention.ts` deletes terminal and stale inbox/outbox rows, sent one-off reminders, flow sessions, old messages, completed calendar items, and old token-usage rows according to the `RETENTION_*` knobs, and sweeps orphaned `webhook_templates` (template rows whose room no longer exists) with no day knob. Independently of those knobs, it clears `messages.raw_message`, `media_path`, and `mime_type` for rows older than 7 days. It defaults to dry-run. `scripts/runRetention.ts` exposes `--apply`. Retention runs on startup and every 24 h via AppRuntime (only when a durable messaging store is present), and overlaps with the hourly outbox prune; deletes are idempotent. The exported `applyRetentionPolicy` validates its own day counts and throws a `TypeError` for a non-finite or negative value, because the CLI and tests call it directly while only the env path was validated: `NaN` would bind as NULL and delete nothing while logging success, and a negative value would put the cutoff in the future and delete everything.
 
-Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 100000000000 THEN ts ELSE ts * 1000 END`), because rows written before the unit clean-up are still stored in seconds. A cutoff wrapped in that expression cannot be range-seeked, so each predicate also carries the plain `column < ?` comparison the normalised form implies in both units (seconds are always below a millisecond cutoff), and the cutoff is bound twice. Together with migration `0026_retention_indexes` (`messages(created_at)`, `reminders(created_at)`, both in `REQUIRED_INDEXES`) this turns a full scan into an index range seek for `messages`, `raw_message`, `reminders` and `flow_sessions`. `message_inbox`/`message_outbox` still evaluate their cutoff as a filter rather than a range seek, because `COALESCE(completed_at|sent_at, updated_at)` spans two columns; changing that would change which timestamp decides expiry.
+Timestamps are read through a mixed-unit normalisation (`CASE WHEN ts > 100000000000 THEN ts ELSE ts * 1000 END`), because rows written before the unit clean-up are still stored in seconds. A cutoff wrapped in that expression cannot be range-seeked, so each predicate also carries the plain `column < ?` comparison the normalised form implies in both units (seconds are always below a millisecond cutoff), and the cutoff is bound twice. Together with migration `0026_retention_indexes` (`messages(created_at)`, `reminders(created_at)`, both in `REQUIRED_INDEXES`) this turns a full scan into an index range seek for `messages`, `raw_message`, `reminders` and `flow_sessions`. The inbox/outbox predicates carry the same plain leading term (`COALESCE(completed_at, updated_at) < ?`, pass 27 P-2) so the `state` index can seek the state set before the normalised filter runs; the exact deciding timestamp is unchanged. A residual full scan remains possible on the COALESCE itself (no expression index serves it) — bounded by the 90-day backlog on a daily pass.
 
 | Knob | Default | Purpose |
 |---|---|---|

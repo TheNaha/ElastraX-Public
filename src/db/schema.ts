@@ -107,9 +107,11 @@ export const memories = sqliteTable('memories', {
   /** When the vector was computed */
   embeddedAt: integer('embedded_at', { mode: 'timestamp' }),
 }, (table) => ({
-  ownerIdx: index('memories_owner_idx').on(table.ownerId),
   // Recall filters by owner then orders by created_at DESC LIMIT n; the
   // composite lets SQLite seek+scan in order instead of a temp B-tree sort.
+  // (The single-column `memories_owner_idx` was dropped in 0035: it is a
+  // strict prefix of this composite, so every memories insert maintained it
+  // for nothing — same class as the `messages` prefix index dropped in 0034.)
   ownerCreatedIdx: index('memories_owner_created_idx').on(table.ownerId, table.created_at),
   categoryIdx: index('memories_category_idx').on(table.category),
 }));
@@ -539,6 +541,14 @@ export const calendarItems = sqliteTable('calendar_items', {
   pendingDueIdx: index('calendar_items_pending_due_idx').on(table.dueAt, table.doneAt, table.notifiedAt),
   // Retention prunes completed items by done_at alone; this leads with it.
   doneAtIdx: index('calendar_items_done_at_idx').on(table.doneAt),
+  // The list query (`room_key = ? AND done_at IS NULL ORDER BY due_at, id`)
+  // resolves entirely through this index in due order. Verified on a
+  // synthetic replica (pass 28): the planner picks it and the temp B-tree
+  // sort disappears. The migration creates it as a *partial* index
+  // (`WHERE done_at IS NULL`) to stay small; Drizzle models the full index
+  // here, which is equivalent for the planner (the partial is strictly
+  // smaller) — `REQUIRED_INDEXES` guards its presence.
+  openByRoomDueIdx: index('calendar_items_open_room_due_idx').on(table.roomKey, table.dueAt, table.id),
 }));
 
 /**

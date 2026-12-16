@@ -16,7 +16,7 @@ import { getModelRouter } from './ModelRouter';
 import { NoCandidateProvidersError } from '../ai/errors';
 import { readIntegerEnv } from '../config/runtime';
 import { logger } from './logger';
-import { abortable } from './withTimeout';
+
 import { assistantMessageText } from './textUtils';
 import { INLINE_MEDIA_MAX_BYTES } from '../providers/media';
 import type { AIChatMessage } from '../ai/client';
@@ -106,9 +106,11 @@ export async function transcribeImage(
   ];
 
   const router = getModelRouter();
-  // `signal` was accepted and never used, so a cancelled or timed-out turn kept
-  // a paid vision request alive until the model answered. The router has no
-  // signal parameter, so free the caller with the documented helper instead.
+  // The caller's signal rides the router into the fetch (pass 28 B-11): a
+  // cancelled/timed-out turn kills the paid vision request too, instead of
+  // freeing only the caller while the request ran to its own timeout and
+  // charged the circuit for a dead turn. The router rethrows caller aborts
+  // immediately — no failover, no circuit charge.
   // Hard-narrow to vision-capable providers (same filter as `/look`): without
   // it, failover could land on a text-only provider, which strips the image
   // to placeholder text — and that placeholder would be transcribed and
@@ -119,11 +121,11 @@ export async function transcribeImage(
     0,
     config.maxOutputTokens,
     config.tier,
-    { providerFilter: provider => provider.supportsImage },
+    { providerFilter: provider => provider.supportsImage, signal: options.signal },
   );
   const response = await (async (): Promise<Awaited<typeof request>> => {
     try {
-      return options.signal ? await abortable(request, options.signal) : await request;
+      return await request;
     } catch (error) {
       // No vision provider configured is a configuration fact, not a provider
       // fault: surface it in the same plain-language form as the other throws

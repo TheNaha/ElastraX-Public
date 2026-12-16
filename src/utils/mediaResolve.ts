@@ -9,9 +9,22 @@
  *      messages whose provider never cached a path).
  */
 
-import { existsSync } from 'fs';
-import { readFile } from 'fs/promises';
+import { existsSync as nodeExistsSync } from 'fs';
+import { readFile as nodeReadFile } from 'fs/promises';
 import type { MessageContext } from '../core/MessageContext';
+
+/**
+ * Test seam for the two native `fs` calls this module makes. Tests patch by
+ * plain assignment (`mediaResolveDeps.existsSync = …`) and restore in
+ * `afterEach`; never `spyOn(fs, …)` — restoring a stub on the shared native
+ * module leaks into other files (see `test/TranscribeTool.test.ts`).
+ */
+export const mediaResolveDeps = {
+  existsSync: nodeExistsSync,
+  readFile: nodeReadFile,
+};
+const existsSync = (path: string): boolean => mediaResolveDeps.existsSync(path);
+const readFile = (path: string): Promise<Buffer> => mediaResolveDeps.readFile(path);
 
 /** A located media file. At least one of `path` / `buffer` is always set. */
 export interface ResolvedMedia {

@@ -23,7 +23,7 @@ ElastraX runs several long-lived services and timers inside the single bot proce
 | EmbeddingService | `src/utils/EmbeddingService.ts` | Semantic memory embeddings and near-duplicate suppression (OpenAI-compatible embeddings endpoint). |
 | MediaCleanup | `src/utils/MediaCleanup.ts` | Deletes cached media files older than `MEDIA_RETENTION_HOURS`; runs on startup and every `MEDIA_CLEANUP_INTERVAL_MS`. Files that vanish between `readdir` and `stat` are skipped silently; any other unlink failure (ownership change, I/O error) is counted and logged with a sample of up to 3 paths, so bytes accumulating against the storage quota always have a named reason. |
 | RateLimiter | `src/utils/RateLimiter.ts` | Token-bucket rate limiting per sender/platform; pruned every 10 minutes. |
-| FlowHandler | `src/core/FlowHandler.ts` | Interactive multi-step flow state machine in SQLite; TTL-pruned every hour. |
+| FlowHandler | `src/core/FlowHandler.ts` | Interactive multi-step flow state machine in SQLite; TTL-pruned every hour. Its own notification replies are guarded (`notify`): a failed reply never skips failure counting or session clearing (pass 27 B-3). |
 
 ## AppRuntime lifecycle
 
@@ -50,7 +50,7 @@ ElastraX runs several long-lived services and timers inside the single bot proce
 | Inbox recovery | 1 h | `InboxService.recoverStranded(24 h)` fails never-claimed rows older than 24 h and re-queues expired-lease rows |
 | Flow-session TTL prune | 1 h | `FlowHandler.pruneAllExpired` (24 h local TTL); tracked and awaited at shutdown like the other background tasks |
 | Media cleanup | startup + `MEDIA_CLEANUP_INTERVAL_MS` (default 6 h) | `MediaCleanup.pruneOldFiles` deletes files older than `MEDIA_RETENTION_HOURS` |
-| Retention maintenance | startup + 24 h (durable store only) | `runRetentionMaintenance` (dry-run unless `RETENTION_DRY_RUN=false`) |
+| Retention maintenance | startup + 24 h (durable store only) | `runRetentionMaintenance` (dry-run unless `RETENTION_DRY_RUN=false`), then the room-media expiry pass — awaited into the same promise (pass 27 B-8), so shutdown drains expiry before the database closes instead of racing it |
 | Startup coverage scan | once, 5 s after boot | `runStartupCoverageScan` over at most 2 000 stored messages; wired by the default bootstrap and non-fatal on error |
 | Scheduler | 30 s | `Scheduler.processReminders` |
 | Digest service | 60 s | `DigestService.processDue` |

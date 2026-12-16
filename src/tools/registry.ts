@@ -52,7 +52,6 @@ import { roleSatisfies } from '../core/roleAccess';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { isToolAccessible, isToolEnabled, type ToolAccessContext } from './access';
 
-export { isToolAccessible, isToolEnabled };
 export type { ToolAccessContext };
 
 const log = logger.child({ module: 'ToolRegistry' });

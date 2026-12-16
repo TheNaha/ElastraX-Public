@@ -1,9 +1,25 @@
-import { expect, test, describe, mock, spyOn } from 'bun:test';
+import { expect, test, describe, mock, spyOn, afterEach } from 'bun:test';
 import { MessageContext } from '../src/core/MessageContext';
 import { MediaConvertTool } from '../src/tools/MediaConvertTool';
 import { FFmpegConverter } from '../src/utils/FFmpegConverter';
-import * as fs from 'fs';
-import * as fsPromises from 'fs/promises';
+import { mediaResolveDeps } from '../src/utils/mediaResolve';
+
+// `mediaResolveDeps` is patched by plain assignment, never `spyOn(fs, …)`:
+// restoring a stub on the shared native module leaks into other files (see
+// test/TranscribeTool.test.ts). The originals are captured from the seam
+// itself and restored in afterEach.
+const originalExistsSync = mediaResolveDeps.existsSync;
+const originalReadFile = mediaResolveDeps.readFile;
+
+afterEach(() => {
+  mediaResolveDeps.existsSync = originalExistsSync;
+  mediaResolveDeps.readFile = originalReadFile;
+});
+
+function stubMediaOnDisk(): void {
+  mediaResolveDeps.existsSync = () => true;
+  mediaResolveDeps.readFile = (async () => Buffer.from('input-data')) as never;
+}
 
 describe('MediaConvertTool', () => {
   const createMockCtx = (overrides: Partial<MessageContext> = {}): MessageContext => ({
@@ -73,8 +89,7 @@ describe('MediaConvertTool', () => {
     test('should call FFmpegConverter.convertPath and sendMedia with valid media', async () => {
       const tool = new MediaConvertTool();
       const convertSpy = spyOn(FFmpegConverter, 'convertPath').mockResolvedValue('/tmp/out.mp3');
-      const existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
-      const readFileSpy = spyOn(fsPromises, 'readFile').mockResolvedValue(Buffer.from('input-data') as any);
+      stubMediaOnDisk();
       const mockSendMedia = mock(async () => {});
       const ctx = createMockCtx({
         sendMedia: mockSendMedia,
@@ -87,15 +102,12 @@ describe('MediaConvertTool', () => {
       expect(mockSendMedia).toHaveBeenCalled();
       expect(result).toContain('complete');
       convertSpy.mockRestore();
-      existsSpy.mockRestore();
-      readFileSpy.mockRestore();
     });
 
     test('folds a resolution override into the format filter chain instead of adding a second -vf', async () => {
       const tool = new MediaConvertTool();
       const convertSpy = spyOn(FFmpegConverter, 'convertPath').mockResolvedValue('/tmp/out.gif');
-      const existsSpy = spyOn(fs, 'existsSync').mockReturnValue(true);
-      const readFileSpy = spyOn(fsPromises, 'readFile').mockResolvedValue(Buffer.from('input-data') as any);
+      stubMediaOnDisk();
       const ctx = createMockCtx({
         sendMedia: mock(async () => {}),
         mediaPath: '/tmp/test.mp4',
@@ -112,8 +124,6 @@ describe('MediaConvertTool', () => {
       expect(filterChain).toContain('scale=-2:720');
 
       convertSpy.mockRestore();
-      existsSpy.mockRestore();
-      readFileSpy.mockRestore();
     });
   });
 });

@@ -5,7 +5,7 @@ import { t, normalizeLocale } from '../utils/i18n';
 import { logger } from '../utils/logger';
 import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { readFile, stat, rm } from 'fs/promises';
-import { existsSync } from 'fs';
+import { existsSync as nodeExistsSync } from 'fs';
 import { resolveTargetMedia } from '../utils/mediaResolve';
 import { extractPdfText } from '../utils/pdfText';
 import { clampTextEnd } from '../utils/textUtils';
@@ -19,6 +19,16 @@ import { getTempRoot } from '../utils/mediaShared';
 import { parseStrictInteger } from '../config/runtime';
 
 const log = logger.child({ module: 'PDFTool' });
+
+/**
+ * Test seam for the direct `existsSync` checks in `mergePdfs`. Tests patch by
+ * plain assignment and restore in `afterEach`; never `spyOn(fs, …)` — a
+ * restored stub on the shared native module leaks into other files.
+ */
+export const pdfToolDeps = {
+  existsSync: nodeExistsSync,
+};
+const existsSync = (path: string): boolean => pdfToolDeps.existsSync(path);
 
 const ACTIONS = [
   'info', 'compress', 'merge', 'split', 'rotate',
@@ -397,9 +407,11 @@ export class PDFTool extends BaseTool<PDFArgs> {
             return t(lang, 'pdf.metadata_missing');
           }
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
-          if (args.title) doc.setTitle(args.title);
-          if (args.author) doc.setAuthor(args.author);
-          if (args.subject) doc.setSubject(args.subject);
+          // Enforce the declared 256-char cap in execute too: the schema only
+          // constrains a conforming model, and watermark_text already clamps.
+          if (args.title) doc.setTitle(clampTextEnd(args.title, 256));
+          if (args.author) doc.setAuthor(clampTextEnd(args.author, 256));
+          if (args.subject) doc.setSubject(clampTextEnd(args.subject, 256));
           const updated = await doc.save();
           await this.sendPdf(ctx, updated, 'metadata_updated.pdf');
           return t(lang, 'pdf.metadata_done');
@@ -705,7 +717,7 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'flow.stale_cleared'));
+    await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
   const files = (flowData.data.files ?? []) as string[];
@@ -715,23 +727,23 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     const tool = new PDFTool();
     const result = await tool['doImgToPdf'](ctx, lang, files, mimes);
-    await ctx.reply(result);
+    await FlowHandler.notify(ctx, result);
     return;
   }
 
   if (isDone(ctx.text) && files.length === 0) {
-    await ctx.reply(t(lang, 'pdf.img_collect_empty'));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_empty'));
     return;
   }
 
   const media = await resolveTargetMedia(ctx);
   if (!media?.path || !isImage(media.mime, media.path)) {
-    await ctx.reply(t(lang, 'pdf.img_collect_hint', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_hint', { count: String(files.length) }));
     return;
   }
 
   if (files.length >= MAX_COLLECT_FILES) {
-    await ctx.reply(t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
     return;
   }
 
@@ -745,8 +757,8 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     COLLECT_TTL,
     ctx.chatId,
   );
-  await ctx.react?.('📄');
-  await ctx.reply(t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
+  await ctx.react?.('📄').catch(err => log.debug({ err }, '[PDFTool] Collect reaction failed'));
+  await FlowHandler.notify(ctx, t(lang, 'pdf.img_collect_added', { count: String(files.length) }));
 };
 
 export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData, flowId) => {
@@ -754,7 +766,7 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
   const boundRoom = flowData.roomId ?? (typeof flowData.data.chatId === 'string' ? flowData.data.chatId : undefined);
   if (boundRoom && boundRoom !== ctx.chatId) {
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await ctx.reply(t(lang, 'flow.stale_cleared'));
+    await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
   const files = (flowData.data.files ?? []) as string[];
@@ -763,23 +775,23 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     const tool = new PDFTool();
     const result = await tool['doMerge'](ctx, lang, files);
-    await ctx.reply(result);
+    await FlowHandler.notify(ctx, result);
     return;
   }
 
   if (isDone(ctx.text)) {
-    await ctx.reply(t(lang, 'pdf.merge_collect_need_more', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_need_more', { count: String(files.length) }));
     return;
   }
 
   const media = await resolveTargetMedia(ctx);
   if (!media?.path || !isPdf(media.mime, media.path)) {
-    await ctx.reply(t(lang, 'pdf.merge_collect_hint', { count: String(files.length) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_hint', { count: String(files.length) }));
     return;
   }
 
   if (files.length >= MAX_COLLECT_FILES) {
-    await ctx.reply(t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.collect_max', { max: String(MAX_COLLECT_FILES) }));
     return;
   }
 
@@ -790,7 +802,7 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     currentTotal += s?.size ?? 0;
   }
   if (info && currentTotal + info.size > MAX_MERGE_TOTAL_BYTES) {
-    await ctx.reply(t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }));
+    await FlowHandler.notify(ctx, t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }));
     return;
   }
 
@@ -803,6 +815,6 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     COLLECT_TTL,
     ctx.chatId,
   );
-  await ctx.react?.('📄');
-  await ctx.reply(t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
+  await ctx.react?.('📄').catch(err => log.debug({ err }, '[PDFTool] Collect reaction failed'));
+  await FlowHandler.notify(ctx, t(lang, 'pdf.merge_collect_added', { count: String(files.length) }));
 };

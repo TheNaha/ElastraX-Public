@@ -11,6 +11,7 @@ import { BaseTool, isExactTrustedHostname, type ToolArgs, type ToolDefinition } 
 import type { MessageContext } from '../core/MessageContext';
 import { logger } from '../utils/logger';
 import { searchSearXng, type SearXngRawResult } from './searchUtils';
+import { clampTextEnd } from '../utils/textUtils';
 import { t, normalizeLocale } from '../utils/i18n';
 
 const log = logger.child({ module: 'SearxSearchToolBase' });
@@ -41,6 +42,7 @@ export abstract class SearxSearchToolBase extends BaseTool<SearchToolArgs> {
           properties: {
             query: {
               type: 'string',
+              maxLength: 500,
               description: this.queryParamDescription,
             },
           },
@@ -52,7 +54,9 @@ export abstract class SearxSearchToolBase extends BaseTool<SearchToolArgs> {
 
   async execute(args: SearchToolArgs, ctx: MessageContext): Promise<string> {
     const lang = normalizeLocale(ctx.language);
-    const query = args.query;
+    // The schema cap constrains a conforming model; clamp here too so a direct
+    // execute() cannot forward an unbounded query (two parallel fetches per call).
+    const query = args.query ? clampTextEnd(args.query, 500) : args.query;
     // Subclasses that gate on an opt-in flag override `isEnabled()`; the guard
     // lived in both GameSearchTool and SoftwareSearchTool as the same two
     // lines, ahead of every other check (so a disabled tool reports "disabled"

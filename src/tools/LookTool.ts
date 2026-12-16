@@ -16,7 +16,7 @@ import { getModelRouter } from '../utils/ModelRouter';
 import { assistantMessageText, clampTextEnd } from '../utils/textUtils';
 import { getErrorMessage } from '../utils/errorUtils';
 import { stat } from 'node:fs/promises';
-import { abortable } from '../utils/withTimeout';
+
 import { loadMediaBytes, resolveTargetMedia } from '../utils/mediaResolve';
 import { NoCandidateProvidersError } from '../ai/errors';
 import type { AIChatMessage } from '../ai/client';
@@ -90,10 +90,14 @@ export class LookTool extends BaseTool<LookArgs> {
       // failover could serve a text-only provider, which strips the image to
       // placeholder text — the model would then describe that placeholder
       // instead of failing honestly.
+      // The tool signal (turn abort / tool timeout) rides the router into the
+      // fetch (pass 28 B-11) — a cancelled turn kills the vision request
+      // instead of leaving it running to charge the circuit.
       const request = router.chatCompletion(messages, undefined, 0, MAX_OUTPUT_TOKENS, undefined, {
         providerFilter: provider => provider.supportsImage,
+        signal,
       });
-      const response = signal ? await abortable(request, signal) : await request;
+      const response = await request;
       const text = assistantMessageText(response);
       if (!text) return t(lang, 'look.failed', { msg: 'empty response' });
       log.debug({ bytes: buffer.byteLength, mimeType }, 'Look completed');

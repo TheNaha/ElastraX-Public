@@ -24,7 +24,7 @@ import type { Database } from 'bun:sqlite';
 import { chatRooms } from './schema';
 import { tableExists, withImmediateTransaction } from './runtime';
 import { getDefaultDatabase, afterMigrationCallbacks } from './index';
-import { ROOM_KEY_MIGRATION_INDEX, ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN } from './migrations';
+import { ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN } from './migrations';
 import {
   parseCanonicalRoomKey,
   toRoomKey as toRoomKeyFormat,
@@ -40,7 +40,7 @@ import type { RoomKeyParts } from '../core/roomKeyFormat';
 // import `ROOM_KEY_FULL_PREFIX` from `core/roomKeyFormat` for the `room:`
 // prefix.
 
-export { ROOM_KEY_MIGRATION_INDEX, ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN };
+export { ROOM_KEY_MIGRATION_TAG, ROOM_KEY_MIGRATION_WHEN };
 
 /**
  * The `chat_rooms` insert shape for a brand-new room: canonical key as the
