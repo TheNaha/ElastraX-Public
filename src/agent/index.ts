@@ -230,9 +230,7 @@ function clampStreamPreview(text: string): string {
  * text a second time — the window was the whole provider round trip.
  */
 async function deliverDurableText(ctx: MessageContext, text: string, source: string, mentions?: string[]): Promise<boolean> {
-  // Whitespace-only text sends nothing by design; report success (nothing was
-  // lost) so callers do not read `false` as an enqueue failure.
-  if (!text.trim()) return true;
+  if (!text.trim()) return false;
   let deliveryId: string;
   try {
     deliveryId = OutboxService.enqueueDirectText(
@@ -993,12 +991,15 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         if (result === undefined) throw new Error('Command access denied');
         log.debug({ command, toolName: tool.name }, 'Executing slash command');
         let slashDelivered = false;
+        let slashText = '';
         if (typeof result === 'object' && result !== null && 'text' in result) {
-          slashDelivered = await deliverDurableText(ctx, result.text, `command:${command}`, result.mentions);
+          slashText = result.text;
+          slashDelivered = await deliverDurableText(ctx, slashText, `command:${command}`, result.mentions);
         } else {
-          slashDelivered = await deliverDurableText(ctx, String(result), `command:${command}`);
+          slashText = String(result);
+          slashDelivered = await deliverDurableText(ctx, slashText, `command:${command}`);
         }
-        if (!slashDelivered) {
+        if (!slashDelivered && slashText.trim()) {
           try {
             await ctx.reply(t(ctx.language, 'agent.internal_error'));
           } catch (error) {
@@ -2149,7 +2150,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // guard, so a whitespace-only answer was enqueued and delivered as a blank
       // message).
       deliveredUserVisible = await deliverDurableText(ctx, finalAiResponseText, 'assistant');
-      if (!deliveredUserVisible) {
+      // Whitespace-only replies send nothing by design; `false` there is not an
+      // enqueue failure, so skip the error branch for them.
+      const durableReplyBlank = !finalAiResponseText.trim();
+      if (!deliveredUserVisible && !durableReplyBlank) {
         // Nothing was enqueued and nothing was sent: the enqueue itself failed
         // (busy/full DB), so no retry will deliver this text. Tell the user
         // instead of reacting ✅ to a reply that never arrived, and skip the

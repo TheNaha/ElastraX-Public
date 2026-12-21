@@ -319,8 +319,24 @@ export class TelegramProvider implements BotProvider {
         });
         rejectReady(error);
         // Match the polling-failure path below: a slow or briefly unreachable API
-        // at boot must not leave Telegram terminally dead for the process life.
-        if (this.desiredRunning) this.scheduleReconnect(generation);
+        // at boot must not leave Telegram terminally dead for the process life —
+        // but confirm the handled updates first, exactly like the polling-failure
+        // path: scheduling the reconnect while the confirming `getUpdates` is still
+        // in flight let the new instance (offset restarts at 1) re-receive
+        // handled-but-unconfirmed updates.
+        if (this.desiredRunning) {
+          const stopDeadline2 = (this.botStopPromise ?? Promise.resolve()).catch((stopError: unknown) => {
+            log.debug({ err: stopError }, '[Telegram] stop before boot reconnect threw');
+          });
+          const { promise: stopDeadlineResolved, resolve: resolveStopDeadline } = Promise.withResolvers<void>();
+          const deadlineTimer2 = setTimeout(() => resolveStopDeadline(), 5_000);
+          deadlineTimer2.unref?.();
+          void Promise.race([stopDeadline2, stopDeadlineResolved]).finally(() => {
+            clearTimeout(deadlineTimer2);
+            this.scheduleReconnect(generation);
+          });
+          return;
+        }
       }, 30_000);
       settleGuard.unref?.();
       this.bootSettleGuard = settleGuard;

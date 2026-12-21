@@ -19,6 +19,14 @@ export function getTempRoot(): string { return TEMP_DIR; }
  * temp root and the tool temp roots under the OS temp dir — not bare `tmpdir()`,
  * which would admit the whole world-writable tree.
  */
+function realRoot(root: string): string {
+  try {
+    return realpathSync(root);
+  } catch {
+    return resolve(root);
+  }
+}
+
 export function isMediaPathContained(path: string): boolean {
   try {
     const target = realpathSync(path);
@@ -27,7 +35,7 @@ export function isMediaPathContained(path: string): boolean {
       resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', join(tmpdir(), 'elastrax-ffmpeg')),
       resolveToolTempRoot('ELASTRAX_GS_DIR', 'ELASTRAX_TEST_GS_DIR', 'elastrax-gs', join(tmpdir(), 'elastrax-gs')),
     ];
-    const roots = [MEDIA_DIR, TEMP_DIR, ...toolTempRoots.map(root => resolve(root))];
+    const roots = [MEDIA_DIR, TEMP_DIR, ...toolTempRoots].map(realRoot);
     return roots.some(root => target === root || target.startsWith(`${root}${sep}`));
   } catch {
     return false;

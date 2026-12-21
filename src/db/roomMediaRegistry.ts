@@ -113,7 +113,7 @@ export function deleteExpiredMedia(): number {
     if (batch.length === 0) break;
     for (const row of batch) {
       if (!isMediaPathContained(row.path)) {
-        logger.warn({ path: row.path }, '[RoomMedia] Skipped unlink of expired media outside media roots');
+        logger.warn({ path: row.path }, '[RoomMedia] Skipped unlink of expired media: outside media roots, unreadable or already gone');
         continue;
       }
       try {

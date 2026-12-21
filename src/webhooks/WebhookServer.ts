@@ -935,11 +935,16 @@ export class WebhookServer {
     // sender whose webhook URL is `/webhook` (not `/webhook/github`) still
     // carries `x-github-event` plus `x-hub-signature-256`, and only that pair
     // reroutes it to the HMAC branch (test-pinned: "preserves signed GitHub
-    // delivery on both compatible routes"). A bare caller-controlled
-    // `x-github-event` alone no longer reroutes a generic `/webhook` POST: such
-    // a sender authenticated by shared secret was refused 401 for a header it
-    // did not mean as a route signal. The event header still selects the GitHub
-    // adapter's formatting inside `buildWebhookMessage`, header-driven by design.
+    // delivery on both compatible routes"). CONTRACT: the pair is treated as a
+    // GitHub sender by construction — a generic sender authenticated by shared
+    // secret that carries a stray `x-github-event`+`x-hub-signature-256` pair is
+    // refused `401 Invalid GitHub signature` (fail-closed) instead of falling
+    // through to the generic path; senders that are not GitHub-shaped must not
+    // send the pair. A bare caller-controlled `x-github-event` alone no longer
+    // reroutes a generic `/webhook` POST: such a sender authenticated by shared
+    // secret was refused 401 for a header it did not mean as a route signal. The
+    // event header still selects the GitHub adapter's formatting inside
+    // `buildWebhookMessage`, header-driven by design.
     const githubHmac = asNonEmptyString(req.headers.get('x-hub-signature-256'));
     const route: WebhookRoute = url.pathname === '/webhook/seerr'
       ? 'seerr'
