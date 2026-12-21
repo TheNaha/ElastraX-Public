@@ -24,7 +24,7 @@ if [ "$local_sha" != "$origin_sha" ]; then
 fi
 
 echo "🔒 Running gitleaks check..."
-gitleaks detect --source . --verbose --redact
+gitleaks detect --source . --config .gitleaks.toml --verbose --redact
 
 echo "🚀 Pushing to public repo..."
 # Push the verified commit explicitly: `git push origin-public main` publishes the

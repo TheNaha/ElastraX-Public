@@ -18,6 +18,11 @@ paths = [
   '''(^|/)test/fixtures/''',
   '''^\.env\.example$''',
   '''(^|/)bun\.lock$''',
+  # Redaction regression tests whose whole point is a fake credential string in
+  # the assertion (bare JWT in errorUtils.test.ts, ghp_ token in
+  # webhookTemplate.test.ts).
+  '''(^|/)test/errorUtils\.test\.ts$''',
+  '''(^|/)test/webhookTemplate\.test\.ts$''',
 ]
 regexes = [
   # `.env.example` ships `sk-your-key-here` style placeholders.
