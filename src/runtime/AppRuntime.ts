@@ -641,7 +641,10 @@ export class AppRuntime {
       this.digestService.stopAndDrain ? this.digestService.stopAndDrain(10_000) : this.digestService.stop()
     ));
     await this.runTeardownStep('scheduler', () => (
-      this.scheduler.stopAndDrain ? this.scheduler.stopAndDrain(10_000) : this.scheduler.stop()
+      // The drain grace must outlive the longest scheduled agent run, or the
+      // teardown closed the DB underneath an in-flight tick still awaiting a
+      // 15-minute task.
+      this.scheduler.stopAndDrain ? this.scheduler.stopAndDrain(Scheduler.taskTimeoutMs() + 10_000) : this.scheduler.stop()
     ));
     for (const provider of this.providers) {
       this.scheduler.unregisterSender?.(provider.name);

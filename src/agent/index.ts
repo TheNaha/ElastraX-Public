@@ -333,7 +333,7 @@ async function executeRequestedToolCalls(
      */
     accessContext: { roles: string[]; isGroup: boolean; isOwner: boolean; platform: string; userId: string };
   },
-): Promise<{ toolResults: Array<{ role: 'tool'; tool_call_id: string; name: string; content: string }>; preferredTier?: ModelTier }> {
+): Promise<{ toolResults: Array<{ role: 'tool'; tool_call_id: string; name: string; content: string }>; preferredTier?: ModelTier; failure?: unknown }> {
   // The turn budget is claimed *after* validation (below), so a provider that
   // repeats or hallucinates tool names cannot exhaust the per-turn call budget
   // without executing anything.
@@ -449,9 +449,9 @@ async function executeRequestedToolCalls(
   };
 
   // The narration half of one call: log, progress step, reaction. Kept
-  // separate from execution so the parallel path can announce every call in
-  // order before any tool starts. Announcing is awaited (it edits a message),
-  // but that is a chat round-trip, not tool latency.
+  // separate from execution so narration stays in call order while tools run
+  // concurrently; only the first step is announced before the pool launches
+  // (later steps render as their predecessors' outcomes land).
   const announce = async (item: ReadyItem): Promise<number | undefined> => {
     const { toolName, tool, validArgs } = item;
     log.info(
@@ -544,6 +544,7 @@ async function executeRequestedToolCalls(
     return { content: toolResultText, resultTier, stepFailed: toolFailed || /^(\s*(?:Error:|❌))/i.test(toolResultText) };
   };
 
+  let parallelFailure: unknown;
   if (runInParallel) {
     // Tools run concurrently (bounded by the turn budget's parallel cap);
     // narration stays in call order. Step 1 is announced immediately, the
@@ -621,11 +622,13 @@ async function executeRequestedToolCalls(
     // workers running past this turn, and their promises get a no-op catch
     // so the early throw cannot also surface as unhandled rejections.
     let narratorFailure: unknown;
+    const registeredIds = new Set<string>();
     try {
       let parallelSeen = 0;
       for (const item of prepared) {
         if (item.kind === 'error') {
           toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: item.errorText });
+          registeredIds.add(item.toolCall.id);
           continue;
         }
         parallelSeen += 1;
@@ -636,6 +639,7 @@ async function executeRequestedToolCalls(
             name: item.toolName,
             content: `Error: ${budgetError ?? 'Tool-call limit exceeded.'}`,
           });
+          registeredIds.add(item.toolCall.id);
           continue;
         }
         // Registration-before-await is guaranteed by the worker (budget
@@ -656,6 +660,7 @@ async function executeRequestedToolCalls(
         }
         if (outcome.resultTier && !preferredTier) preferredTier = outcome.resultTier;
         toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: outcome.content });
+        registeredIds.add(item.toolCall.id);
         // Announce the next executable step after completing this one, so its
         // sync renders this ✅ — identical frames to sequential execution.
         const nextItem = executableReadyItems[parallelSeen];
@@ -665,6 +670,26 @@ async function executeRequestedToolCalls(
       }
     } catch (error) {
       narratorFailure = error;
+      // Salvage every outcome the abandoned loop never registered (siblings may
+      // have completed after the failure): request order is preserved by walking
+      // `prepared` again and skipping ids already pushed.
+      for (const item of prepared) {
+        if (registeredIds.has(item.toolCall.id)) continue;
+        if (item.kind === 'error') {
+          toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: item.errorText });
+          registeredIds.add(item.toolCall.id);
+          continue;
+        }
+        const outcomePromise = outcomePromises.get(item);
+        if (!outcomePromise) continue;
+        const outcome = await outcomePromise.catch((error: unknown) => ({
+          content: `Error executing tool ${item.toolName}: ${safeErrorMessage(error, 2000)}`,
+          resultTier: undefined,
+          stepFailed: true,
+        }));
+        toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: outcome.content });
+        registeredIds.add(item.toolCall.id);
+      }
     } finally {
       for (const promise of outcomePromises.values()) promise.catch(() => undefined);
       await poolDone.catch(() => undefined);
@@ -684,7 +709,7 @@ async function executeRequestedToolCalls(
         log.warn({ err: flushError }, '[Agent] Parallel failure cleanup failed');
       }
     }
-    if (narratorFailure) throw narratorFailure;
+    parallelFailure = narratorFailure;
   } else {
     for (const item of prepared) {
       if (item.kind === 'error') {
@@ -722,7 +747,7 @@ async function executeRequestedToolCalls(
   }
 
   await options.progressTracker?.flush();
-  return { toolResults, preferredTier };
+  return { toolResults, preferredTier, failure: parallelFailure ?? undefined };
 }
 
 /**
@@ -1901,6 +1926,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
             });
             preferredTier = execution.preferredTier;
             messagesForAI.push(...execution.toolResults);
+            if (execution.failure) throw execution.failure;
             continue; // Loop again for the next LLM call
           }
 
@@ -2008,6 +2034,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           });
           preferredTier = execution.preferredTier;
           messagesForAI.push(...execution.toolResults);
+          if (execution.failure) throw execution.failure;
         } else {
           // Standard text response (terminal state)
           isDone = true;

@@ -207,7 +207,14 @@ export function resetToolRateLimits(): void {
 }
 
 export async function runMutatingTool<T>(tool: BaseTool, context: MessageContext, task: () => Promise<T>): Promise<T> {
-  if (getToolMutability(tool) === 'read') return task();
+  if (getToolMutability(tool) === 'read') {
+    // Read-only tools skipped admission entirely (metadata-trust only), so a
+    // misdeclared-read tool touching shared mutable state raced across the
+    // parallel pool. Admission-check them too; they skip the mutation queue.
+    const admission = checkToolAdmission(tool, { userId: context.senderId });
+    if (!admission.allowed) throw new ToolAdmissionError(admission.reason ?? 'tool admission denied');
+    return task();
+  }
   const admission = checkToolAdmission(tool, { userId: context.senderId });
   if (!admission.allowed) throw new ToolAdmissionError(admission.reason ?? 'tool admission denied');
   const key = `${tool.name}:${context.senderId}`;

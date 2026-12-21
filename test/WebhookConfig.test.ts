@@ -56,10 +56,14 @@ describe('parseWebhookConfig', () => {
       WEBHOOK_QUERY_SECRET_COMPAT_ENABLED: 'true',
       WEBHOOK_QUERY_SECRET_COMPAT_UNTIL: '2026-02-30T00:00:00Z',
     }, now)).toThrow('absolute RFC3339');
-    expect(() => parseWebhookConfig({
+    // An expired window is a no-op at runtime, so boot no longer refuses over it:
+    // the window warns and disables instead of taking the webhook surface down.
+    const expiredConfig = parseWebhookConfig({
       WEBHOOK_BODY_SECRET_COMPAT_ENABLED: 'true',
       WEBHOOK_BODY_SECRET_COMPAT_UNTIL: '2026-09-24T00:00:00Z',
-    }, now)).toThrow('future');
+    }, now);
+    expect(expiredConfig.bodySecretCompatibility?.enabled).toBe(false);
+    expect(expiredConfig.bodySecretCompatibility?.expiresAt).toBe(Date.parse('2026-09-24T00:00:00Z'));
 
     const config = parseWebhookConfig({
       WEBHOOK_QUERY_SECRET_COMPAT_ENABLED: 'true',

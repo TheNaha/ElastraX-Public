@@ -171,7 +171,11 @@ function readCompatibilityWindow(
     throw new Error(`${untilKey} is required when ${enabledKey} is true`);
   }
   if (expiresAt <= now) {
-    throw new Error(`${untilKey} must be in the future`);
+    // An expired window is a no-op at runtime (`isCompatibilityActive` treats it
+    // as inactive), so refusing to boot over it took the whole webhook surface
+    // down for a window that does nothing. Warn and disable instead.
+    logger.warn({ key: untilKey }, `${untilKey} is in the past; compatibility window disabled`);
+    return { enabled: false, expiresAt };
   }
   return { enabled: true, expiresAt };
 }
