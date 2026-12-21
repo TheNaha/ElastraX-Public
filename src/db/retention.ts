@@ -181,10 +181,7 @@ export function applyRetentionPolicy(
 ): RetentionResult {
   const policy: RetentionPolicy = {
     messagesDays: dayCount(policyInput.messagesDays, DEFAULT_POLICY.messagesDays),
-    messageDeleteGraceDays: dayCount(
-      policyInput.messageDeleteGraceDays,
-      policyInput.messagesDays === undefined ? DEFAULT_POLICY.messageDeleteGraceDays : 0,
-    ),
+    messageDeleteGraceDays: dayCount(policyInput.messageDeleteGraceDays, DEFAULT_POLICY.messageDeleteGraceDays),
     sentRemindersDays: dayCount(policyInput.sentRemindersDays, DEFAULT_POLICY.sentRemindersDays),
     terminalDeliveriesDays: dayCount(policyInput.terminalDeliveriesDays, DEFAULT_POLICY.terminalDeliveriesDays),
     expiredFlowSessionsDays: dayCount(policyInput.expiredFlowSessionsDays, DEFAULT_POLICY.expiredFlowSessionsDays),

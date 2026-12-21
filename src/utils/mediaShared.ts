@@ -1,11 +1,29 @@
 import { existsSync } from 'node:fs';
 import { stat, unlink, readdir, mkdir, chmod, open, rename, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileTypeFromBuffer } from 'file-type';
 export const MEDIA_DIR = resolve(process.env.ELASTRAX_MEDIA_DIR || join(process.cwd(), 'data/media'));
 export const TEMP_DIR = resolve(process.env.ELASTRAX_TEMP_DIR || join(process.cwd(), 'data/tmp'));
 export function getTempRoot(): string { return TEMP_DIR; }
+
+/**
+ * Whether a stored media path stays inside the media roots. Registry rows and
+ * resolved-media paths are caller-influenced only indirectly, but a poisoned
+ * row must not turn a tool into an arbitrary read/unlink: paths escaping every
+ * media root (MEDIA_DIR, the temp root, the OS temp dir) are refused fail-closed
+ * instead of being opened or unlinked.
+ */
+export function isMediaPathContained(path: string): boolean {
+  try {
+    const target = resolve(path);
+    const roots = [MEDIA_DIR, TEMP_DIR, resolve(tmpdir())];
+    return roots.some(root => target === root || target.startsWith(`${root}${sep}`));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Resolve a converter/download job parent dir (pass 26, IG-2). Precedence:
@@ -159,7 +177,11 @@ export function normalizeLimit(value: number | undefined, fallback: number): num
 
 export function validateContentLength(contentLength: number | null | undefined, maxBytes: number): void {
   if (contentLength === undefined || contentLength === null) return;
-  if (!Number.isFinite(contentLength) || contentLength < 0) return;
+  // A non-finite or negative declared length used to return silently, so the
+  // pre-gate never fired and the reservation was skipped; the per-chunk cap
+  // still bounded writes, but the declared-size check existed for this and
+  // never ran. Treat junk as a refusal.
+  if (!Number.isFinite(contentLength) || contentLength < 0) throw new MediaLimitError(contentLength, maxBytes);
   if (contentLength > maxBytes) throw new MediaLimitError(contentLength, maxBytes);
 }
 

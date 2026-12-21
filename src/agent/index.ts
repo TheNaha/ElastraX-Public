@@ -518,8 +518,16 @@ async function executeRequestedToolCalls(
       toolResultText = err instanceof ToolAdmissionError
         ? `Error: ${t(options.ctx.language, 'tool.rate_limited')}`
         : isToolExecutionError(err)
-        ? JSON.stringify({ error: { code: err.error.code, message: err.error.message, retryable: err.error.retryable } })
+        ? JSON.stringify({ error: { code: err.error.code, message: clampTextEnd(err.error.message, 64_000), retryable: err.error.retryable } })
         : `Error executing tool ${toolName}: ${safeErrorMessage(err, 2000)}`;
+      // Error results bypass the result-byte budget by design (charging them
+      // could throw out of this catch), but they must still be bounded and
+      // accounted best-effort so repeated errors cannot grow without limit.
+      try {
+        options.turnBudget.recordToolResult(clampTextEnd(toolResultText, 256_000));
+      } catch {
+        // Budget full: the drop is handled by the caller's budget path.
+      }
     }
 
     if (toolName === 'find_tools' && options.toolLoadingMode === 'search') {
@@ -580,10 +588,16 @@ async function executeRequestedToolCalls(
               poolFailed = true;
               throw error;
             }
+            // A cap-exceeded claim never started the tool: report the budget
+            // refusal honestly instead of telling the model the tool errored.
+            const capMessage = safeErrorMessage(error, 200);
+            const capRefusal = /parallel tool-call limit exceeded/i.test(capMessage);
             outcomePromises.set(item, Promise.resolve({
-              content: `Error executing tool ${item.toolName}: ${safeErrorMessage(error, 2000)}`,
+              content: capRefusal
+                ? `Tool ${item.toolName} was not started: parallel tool-call limit reached.`
+                : `Error executing tool ${item.toolName}: ${safeErrorMessage(error, 2000)}`,
               resultTier: undefined,
-              stepFailed: true,
+              stepFailed: capRefusal ? false : true,
             }));
           } finally {
             // Only a successful claim holds a slot; decrementing after a
@@ -606,6 +620,7 @@ async function executeRequestedToolCalls(
     // `executeOne` (matching sequential behaviour) must not leave sibling
     // workers running past this turn, and their promises get a no-op catch
     // so the early throw cannot also surface as unhandled rejections.
+    let narratorFailure: unknown;
     try {
       let parallelSeen = 0;
       for (const item of prepared) {
@@ -648,10 +663,28 @@ async function executeRequestedToolCalls(
           stepIndexesForParallel.set(nextItem, await announce(nextItem));
         }
       }
+    } catch (error) {
+      narratorFailure = error;
     } finally {
       for (const promise of outcomePromises.values()) promise.catch(() => undefined);
       await poolDone.catch(() => undefined);
+      // AG-29-2: a throw abandoned the step loop mid-way, leaving already-sent
+      // progress rows stuck `running`. Complete every step that never rendered
+      // and flush the bubble before the failure escapes.
+      try {
+        for (const [item, stepIndex] of stepIndexesForParallel) {
+          if (stepIndex === undefined) continue;
+          const outcomePromise = outcomePromises.get(item);
+          if (!outcomePromise) continue;
+          const outcome = await outcomePromise.catch(() => ({ content: '', resultTier: undefined, stepFailed: true }));
+          options.progressTracker?.completeStep(stepIndex, outcome.stepFailed);
+        }
+        await options.progressTracker?.flush();
+      } catch (flushError) {
+        log.warn({ err: flushError }, '[Agent] Parallel failure cleanup failed');
+      }
     }
+    if (narratorFailure) throw narratorFailure;
   } else {
     for (const item of prepared) {
       if (item.kind === 'error') {
@@ -931,13 +964,23 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         const result = await executeAuthorizedCommand(command, queryStr, ctx, tool);
         if (result === undefined) throw new Error('Command access denied');
         log.debug({ command, toolName: tool.name }, 'Executing slash command');
+        let slashDelivered = false;
         if (typeof result === 'object' && result !== null && 'text' in result) {
-          await deliverDurableText(ctx, result.text, `command:${command}`, result.mentions);
+          slashDelivered = await deliverDurableText(ctx, result.text, `command:${command}`, result.mentions);
         } else {
-          await deliverDurableText(ctx, String(result), `command:${command}`);
+          slashDelivered = await deliverDurableText(ctx, String(result), `command:${command}`);
         }
-        await ctx.react?.('✅').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
-        log.debug({ command, toolName: tool.name }, 'Slash command completed');
+        if (!slashDelivered) {
+          try {
+            await ctx.reply(t(ctx.language, 'agent.internal_error'));
+          } catch (error) {
+            log.warn({ err: error, command, chatId }, '[Agent] Internal-error reply failed');
+          }
+          log.error({ command }, '[Agent] Slash reply enqueue failed; user notified');
+        } else {
+          await ctx.react?.('✅').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
+        }
+        log.debug({ command, toolName: tool.name }, slashDelivered ? 'Slash command completed' : 'Slash reply lost');
       } catch (err: unknown) {
         // A malformed command is a *usage* error, not a server fault. The
         // registry and the parameter validator both throw a message that
@@ -1053,6 +1096,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
   // history read): sending "An internal error occurred" on top of a delivered
   // answer confused the user and contradicted the reply they just read.
   let deliveredUserVisible = false;
+  // Set when the durable reply could not be enqueued at all: nothing was sent
+  // and no retry will deliver it, so the ✅ reaction and success log are skipped.
+  let durableReplyLost = false;
 
   // Rowid of the inbound user row this turn inserted, set after the insert
   // below and read by BOTH abort paths (loop-abort and the pre-loop outer
@@ -1798,23 +1844,27 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
             if (sentKey && !streamingFailed) {
               adopted = progressTracker.adoptMessageKey(sentKey);
             }
+            let handoffFinalised = false;
             if (sentKey && !streamingFailed && !adopted) {
               // The tracker already owns an earlier bubble, so this one is never
               // edited again — and it still ends in the streaming cursor. Finalise
               // it here so the user is not left looking at a dangling "▌".
-              await withCancellableTimeout(
+              handoffFinalised = await withCancellableTimeout(
                 () => ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…'),
                 PROVIDER_EDIT_TIMEOUT_MS,
                 'streamed bubble finalise',
                 ctx.signal,
-              ).catch((err: unknown) => {
+              ).then(() => true).catch((err: unknown) => {
                 log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise an intermediate streamed bubble');
+                return false;
               });
             }
             streamedResponseSent = false;
-            // The bubble is now owned by the tracker or finalised above; a later
-            // throw in tool execution must not overwrite it with the cursor-strip.
-            finalizeStreamedBubble = null;
+            if (adopted || handoffFinalised || streamingFailed) {
+              // The bubble is now owned by the tracker or finalised above; a later
+              // throw in tool execution must not overwrite it with the cursor-strip.
+              finalizeStreamedBubble = null;
+            }
 
             // ⚡ Bolt: Combine Array.from() and map() to avoid allocating an intermediate array, reducing GC pressure
             const toolCalls: ToolCall[] = streamedToolCalls.map(call => ({
@@ -1890,6 +1940,20 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           // regular ctx.reply so the user still receives the final text.
           if (streamingFailed) {
             streamedResponseSent = false;
+            // The bubble still ends in the streaming cursor on this path (the
+            // final cursor-strip edit failed or was skipped), and the regular
+            // reply below would leave it dangling next to the duplicate. Strip it
+            // here, bounded; failure must not block the fallback reply.
+            if (sentKey && finalAiResponseText) {
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, finalAiResponseText),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'streaming failed-bubble strip',
+                ctx.signal,
+              ).catch((err: unknown) => {
+                log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to strip cursor from failed streamed bubble');
+              });
+            }
           }
           // The bubble has been finalised (or a regular reply will follow).
           finalizeStreamedBubble = null;
@@ -2055,13 +2119,27 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // guard, so a whitespace-only answer was enqueued and delivered as a blank
       // message).
       deliveredUserVisible = await deliverDurableText(ctx, finalAiResponseText, 'assistant');
+      if (!deliveredUserVisible) {
+        // Nothing was enqueued and nothing was sent: the enqueue itself failed
+        // (busy/full DB), so no retry will deliver this text. Tell the user
+        // instead of reacting ✅ to a reply that never arrived, and skip the
+        // success reaction/log below via the flag.
+        try {
+          await ctx.reply(t(ctx.language, 'agent.internal_error'));
+        } catch (error) {
+          log.warn({ err: error, chatId }, '[Agent] Internal-error reply failed');
+        }
+        durableReplyLost = true;
+      }
     }
-    await withCancellableTimeout(
-      () => ctx.react?.('✅') ?? Promise.resolve(undefined),
-      PROVIDER_EDIT_TIMEOUT_MS,
-      'completion reaction',
-      ctx.signal,
-    ).catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
+    if (!durableReplyLost) {
+      await withCancellableTimeout(
+        () => ctx.react?.('✅') ?? Promise.resolve(undefined),
+        PROVIDER_EDIT_TIMEOUT_MS,
+        'completion reaction',
+        ctx.signal,
+      ).catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
+    }
     healthMetrics.recordMessageProcessed();
 
     const duration_ms = Date.now() - startMs;
@@ -2077,7 +2155,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       duration_ms,
       roles: userRoles,
     };
-    if (usedFallbackError) {
+    if (durableReplyLost) {
+      log.error({ ...logPayload, delivered: false }, '[Agent] Durable reply enqueue failed; user notified');
+    } else if (usedFallbackError) {
       log.warn(logPayload, 'Successfully responded');
     } else {
       log.info(logPayload, 'Successfully responded');

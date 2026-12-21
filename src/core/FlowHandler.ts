@@ -67,11 +67,15 @@ export class FlowHandler {
   private static sessionCreationTime = new Map<string, number>();
   private static sessionCleanupTimer: ReturnType<typeof setInterval> | null = null;
   private static lockContext = new AsyncLocalStorage<Set<string>>();
-  /** Consecutive processor failures per (session, flow, step). */
+  /** Processor failures per (session, flow), reset by any successful return. */
   private static stepFailures = new Map<string, number>();
 
   static register(flowName: string, processor: FlowProcessor): void {
-    if (!flowName || typeof processor !== 'function') return;
+    if (!flowName) throw new Error('Flow name is required.');
+    // A non-function processor used to register nothing silently, so a renamed
+    // export left the flow registered-less and the next message cleared the
+    // user's live session ("No processor registered"). Fail loud instead.
+    if (typeof processor !== 'function') throw new TypeError(`Flow processor for "${flowName}" is not a function.`);
     this.flows[flowName] = processor;
     logger.debug({ flowName }, '[FlowHandler] Registered flow processor');
   }
@@ -122,14 +126,31 @@ export class FlowHandler {
       const expiredIds: string[] = [];
       for (const row of rows) {
         try {
-          const session = JSON.parse(row.data) as UserSession;
-          if (!session || typeof session !== 'object' || !session.flows || typeof session.flows !== 'object' || Array.isArray(session.flows)) throw new Error('invalid flow session');
-          const changed = this.pruneExpiredFlows(session, now);
-          if (changed && !this.hasFlows(session.flows)) {
-            expiredIds.push(row.id);
-          } else if (changed) {
-            await db.update(flowSessions).set({ data: JSON.stringify(session), updated_at: new Date() }).where(eq(flowSessions.id, row.id)).run();
-          }
+          // Sweep under the row's own lock with a re-read, like `pruneAllExpired`:
+          // the boot read ran unlocked, so a concurrent `setSession` could have
+          // written a newer copy that this stale pruned copy would overwrite, and
+          // an `expiredIds` delete could remove a row re-created in between.
+          await this.withLock(row.id, async () => {
+            const latestRows = await db.select().from(flowSessions).where(eq(flowSessions.id, row.id));
+            const latestRow = Array.isArray(latestRows) ? latestRows[0] : undefined;
+            if (!latestRow) return;
+            let session: UserSession;
+            try {
+              session = JSON.parse(latestRow.data) as UserSession;
+              if (!session || typeof session !== 'object' || !session.flows || typeof session.flows !== 'object' || Array.isArray(session.flows)) throw new Error('invalid flow session');
+            } catch {
+              expiredIds.push(row.id);
+              return;
+            }
+            const changed = this.pruneExpiredFlows(session, now);
+            if (changed && !this.hasFlows(session.flows)) {
+              // Delete under the same lock so a row re-created between the boot
+              // read and this delete cannot be removed mid-flow.
+              await this.safeDeleteSession(row.id, 'Expired session deletion failed');
+            } else if (changed) {
+              await db.update(flowSessions).set({ data: JSON.stringify(session), updated_at: new Date() }).where(eq(flowSessions.id, row.id)).run();
+            }
+          });
         } catch {
           expiredIds.push(row.id);
         }
@@ -317,7 +338,12 @@ export class FlowHandler {
     let session = await this.readSession(key);
     if (!session && roomId) {
       storageKey = this.sessionKey(userId, platform);
-      session = await this.readSession(storageKey);
+      // The fallback read used to run outside the base key's lock: two rooms
+      // sharing a base-keyed session both reached their processors holding only
+      // their own room locks and mutated the same FlowSession object. Read (and
+      // the changed-path write below) under the base lock; callers that already
+      // hold the room lock take room → base, the same order everywhere else.
+      session = await this.withLock(storageKey, async () => this.readSession(storageKey));
     }
     if (!session) return null;
     if (roomId && session.roomId && session.roomId !== roomId) return null;
@@ -408,7 +434,11 @@ export class FlowHandler {
   }
 
   static getSessionAsync(userId: string, platform = 'whatsapp', roomId?: string): Promise<UserSession | null> {
-    return this.getSessionInternal(userId, platform, roomId);
+    // Public unlocked readers used to race `writeSession`'s cache-before-insert
+    // window and clobber a newer in-memory session with a stale DB re-read; run
+    // under the room key's lock (re-entrant for callers that already hold it).
+    const key = this.sessionKey(userId, platform, roomId);
+    return this.withLock(key, () => this.getSessionInternal(userId, platform, roomId));
   }
 
   static getSession(_userId: string, _platform = 'whatsapp'): UserSession | null {
@@ -416,6 +446,11 @@ export class FlowHandler {
   }
 
   static async getActiveFlow(userId: string, platform = 'whatsapp', roomId?: string): Promise<ActiveFlowEntry | null> {
+    const lockKey = this.sessionKey(userId, platform, roomId);
+    return this.withLock(lockKey, async () => this.getActiveFlowLocked(userId, platform, roomId));
+  }
+
+  private static async getActiveFlowLocked(userId: string, platform: string, roomId: string | undefined): Promise<ActiveFlowEntry | null> {
     const session = await this.getSessionInternal(userId, platform, roomId);
     if (!session) return null;
     this.selectFallbackActiveFlow(session);
@@ -532,7 +567,11 @@ export class FlowHandler {
       }
       const normalized = ctx.text.trim().toLowerCase();
       if (normalized.startsWith('/')) {
-        if (CANCEL_COMMANDS.some((command) => command.toLowerCase() === normalized)) {
+        // The command token decides, so `/cancel now` (or a variant with
+        // arguments) still escapes; the old exact equality left the user trapped
+        // with only the in-progress warning.
+        const commandToken = normalized.split(/\s+/)[0] ?? '';
+        if (CANCEL_COMMANDS.some((command) => command.toLowerCase() === commandToken)) {
           // `.catch` like every other reaction call site: a provider rejecting the
           // reaction used to escape `handle()` before the reply and before
           // `clearSession`, so the user was told "internal error" and stayed
@@ -547,7 +586,11 @@ export class FlowHandler {
         await this.notify(ctx, t(ctx.language, 'flow.in_progress_warning', { cmd: ctx.text.trim() }));
         return true;
       }
-      const failureKey = `${key}:${flowId}:${flow.step}`;
+      // Counted per (session, flow) across steps, not per step: a flow whose
+      // steps each fail twice in turn never reached the per-step counter's
+      // release, and kept the session until TTL expiry. Any successful processor
+      // return resets the count.
+      const failureKey = `${key}:${flowId}`;
       try {
         await flowProcessor(ctx, flow, flowId);
         // A step that got past the failure is not failing any more.
@@ -560,7 +603,7 @@ export class FlowHandler {
         // A step that keeps throwing used to swallow every later message into the
         // same failure until the TTL expired, leaving `/cancel` as the only way
         // out. The first failure still keeps the session so a transient error can
-        // be retried, but a step that fails repeatedly releases it.
+        // be retried, but failures that add up release it.
         const failures = (this.stepFailures.get(failureKey) ?? 0) + 1;
         if (failures >= MAX_STEP_FAILURES) {
           this.stepFailures.delete(failureKey);

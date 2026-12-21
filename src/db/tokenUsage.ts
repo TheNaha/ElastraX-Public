@@ -7,7 +7,8 @@
  * records against that room. Telemetry writes are best-effort — a failure here
  * must never fail the turn that produced it.
  */
-import { db } from './index';
+import { db, sqlite } from './index';
+import { withImmediateTransaction } from './runtime';
 import { appKv, tokenUsage } from './schema';
 import { getUsageContext } from '../utils/usageContext';
 import { logger } from '../utils/logger';
@@ -113,13 +114,17 @@ export function claimBudgetWarning(roomKey: string, percent: number, now: Date =
   const day = now.toISOString().slice(0, 10);
   const key = `budget-warned:${roomKey}:${day}`;
   try {
-    const prior = db.select({ value: appKv.value }).from(appKv).where(eq(appKv.id, key)).all()[0]?.value ?? '0';
-    if (Number(prior) >= due) return null;
-    db.insert(appKv)
-      .values({ id: key, value: String(due), updated_at: now })
-      .onConflictDoUpdate({ target: appKv.id, set: { value: String(due), updated_at: now } })
-      .run();
-    return due;
+    // Read-check-write inside one immediate transaction: two processes claiming
+    // the same band in the same UTC day used to both read '0' and both warn.
+    return withImmediateTransaction(sqlite, () => {
+      const prior = db.select({ value: appKv.value }).from(appKv).where(eq(appKv.id, key)).all()[0]?.value ?? '0';
+      if (Number(prior) >= due) return null;
+      db.insert(appKv)
+        .values({ id: key, value: String(due), updated_at: now })
+        .onConflictDoUpdate({ target: appKv.id, set: { value: String(due), updated_at: now } })
+        .run();
+      return due;
+    });
   } catch (error) {
     // Telemetry-adjacent: a failed claim must never fail the turn. Returning
     // null skips this warning — repeating it on every following turn while

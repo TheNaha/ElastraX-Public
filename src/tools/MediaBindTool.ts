@@ -93,7 +93,16 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
       return;
     }
 
-    const username = data.username as string;
+    // A session whose step is neither username nor password (crafted or corrupt
+    // state) used to fall through every branch: the message was consumed, nobody
+    // was notified and the session stayed until TTL. Default to a loud clear.
+    if (typeof data.username !== 'string' || !data.username.trim()) {
+      await FlowHandler.clearSession(ctx.senderId, 'media_connect', ctx.platform, ctx.chatId);
+      await FlowHandler.notify(ctx, t(ctx.language, 'media.invalid_state'));
+      return;
+    }
+
+    const username = data.username;
 
     // Guarded: this reply precedes the try below, and the password has already
     // been consumed — an unguarded throw here trapped the session at the
@@ -164,6 +173,11 @@ export const mediaConnectFlowProcessor: FlowProcessor = async (ctx, flowData) =>
     }
     return;
   }
+
+  // Unknown step (crafted or corrupt session state): notify and clear instead of
+  // consuming the message silently until the TTL expires.
+  await FlowHandler.clearSession(ctx.senderId, 'media_connect', ctx.platform, ctx.chatId);
+  await FlowHandler.notify(ctx, t(ctx.language, 'media.invalid_state'));
 };
 
 // ── Tool Class ──────────────────────────────────────────────────────────────

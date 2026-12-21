@@ -9,6 +9,8 @@ import { unlinkSync } from 'node:fs';
 import { db } from './index';
 import { roomMedia } from './schema';
 import { getMediaRetentionHours } from '../config/runtime';
+import { isMediaPathContained } from '../utils/mediaShared';
+import { logger } from '../utils/logger';
 
 const RETENTION_MS = () => getMediaRetentionHours() * 60 * 60 * 1000;
 /** How far back the resolver looks for a "recent" media file. */
@@ -110,7 +112,20 @@ export function deleteExpiredMedia(): number {
       .all();
     if (batch.length === 0) break;
     for (const row of batch) {
-      try { unlinkSync(row.path); } catch { /* file may already be gone */ }
+      if (!isMediaPathContained(row.path)) {
+        logger.warn({ path: row.path }, '[RoomMedia] Skipped unlink of expired media outside media roots');
+        continue;
+      }
+      try {
+        unlinkSync(row.path);
+      } catch (error) {
+        // ENOENT is the normal expired-file race; anything else (permissions,
+        // EISDIR) leaves the file orphaned once the row is deleted below, so it
+        // must not vanish silently.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          logger.warn({ err: error, path: row.path }, '[RoomMedia] Expired media unlink failed; row still deleted');
+        }
+      }
     }
     db.delete(roomMedia).where(inArray(roomMedia.id, batch.map(row => row.id))).run();
     deleted += batch.length;

@@ -74,7 +74,7 @@ export async function saveMediaBuffer(
       noteMediaSaved(buffer.length);
       await restrictMediaPermissions(finalPath);
       return { path: finalPath, mime, sizeBytes: buffer.length, detectedMime: typeInfo?.mime };
-    });
+    }, options.signal);
   } catch (error) {
     if (tempPath) await mediaStorageDeps.rm(tempPath, { force: true }).catch(() => undefined);
     logger.error({ err: error }, '[MediaStorage] Failed to save buffer');
@@ -147,7 +147,7 @@ export async function saveMediaStream(
       await clearDeletedMediaReferences(quota.deleted);
       await mediaStorageDeps.rename(tempPath!, finalPath);
       noteMediaSaved(bytesWritten);
-    });
+    }, options.signal);
     await restrictMediaPermissions(finalPath);
     return {
       path: finalPath,
@@ -177,11 +177,18 @@ export async function saveMediaResponse(
   if (!response.body) throw new Error('Media response did not include a readable body.');
   const contentLengthHeader = response.headers.get('content-length');
   const contentLength = contentLengthHeader ? Number(contentLengthHeader) : null;
-  return saveMediaStream(response.body, {
-    ...options,
-    contentLength,
-    fallbackMime: options.fallbackMime || response.headers.get('content-type') || undefined,
-  });
+  try {
+    return await saveMediaStream(response.body, {
+      ...options,
+      contentLength,
+      fallbackMime: options.fallbackMime || response.headers.get('content-type') || undefined,
+    });
+  } finally {
+    // A stream that fails mid-body must not leave the response body attached:
+    // only the status-refusal path cancelled it, so a truncated download could
+    // hold its pooled connection until the socket gave up.
+    await response.body?.cancel().catch(() => undefined);
+  }
 }
 
 export async function readMediaBuffer(path: string, maxBytes = NORMAL_MEDIA_MAX_BYTES): Promise<Buffer> {
@@ -251,8 +258,8 @@ async function ensureMediaDirectory(): Promise<void> {
   await mediaStorageDeps.chmod(MEDIA_DIR, 0o700);
 }
 
-async function withMediaIoSlot<T>(operation: () => Promise<T>): Promise<T> {
-  const release = await globalMediaIoSlots.acquire(1);
+async function withMediaIoSlot<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const release = await globalMediaIoSlots.acquire(1, signal);
   try {
     return await operation();
   } finally {

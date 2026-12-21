@@ -44,7 +44,9 @@ import { getModelRouter } from '../utils/ModelRouter';
 import { renderWebhookTemplate, isValidTemplate } from '../webhooks/template';
 import { InboxService } from '../messaging/InboxService';
 import { logger } from '../utils/logger';
-import { getErrorMessage } from '../utils/errorUtils';
+import { getErrorMessage, safeErrorText, redactSecrets } from '../utils/errorUtils';
+import { getRoomLanguage } from '../db/roomLanguage';
+import { normalizeLocale } from '../utils/i18n';
 import { clampTextEnd } from '../utils/textUtils';
 import { readBooleanEnv, readStringEnv } from '../config/runtime';
 import { APP_RELEASE_TAG, APP_VERSION } from '../config/version';
@@ -270,7 +272,9 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
       language: room.language ?? null,
       hasWebhookTemplate: scopedKey ? templateRoomKeys.has(scopedKey) : false,
       config: {
-        systemPrompt: room.systemPrompt ?? null,
+        // Clipped and redacted like every other free-text field: the raw override
+        // (up to 20 000 chars, chat-stored) was echoed in full.
+        systemPrompt: room.systemPrompt ? redactSecrets(clip(room.systemPrompt, 120)) : null,
         contextLimit: room.contextLimit ?? null,
         temperature: room.temperature ?? null,
         maxTokens: room.maxTokens ?? null,
@@ -286,7 +290,7 @@ export function roomInventory(limit = MAX_TABLE_ROWS): { rooms: RoomRow[]; total
   try {
     keyStats = cachedRoomKeyStats();
   } catch (error) {
-    keyStats = { error: getErrorMessage(error) };
+    keyStats = { error: safeErrorText(error) };
   }
   return { rooms, total, keyStats };
 }
@@ -686,8 +690,12 @@ function redactUrlCredentials(value: string): string {
     for (const key of [...url.searchParams.keys()]) {
       const lowered = key.toLowerCase();
       // A bare `key`/`auth` param (Gemini-style `?key=AIza…`) carries a
-      // credential even though SECRET_PATTERN requires a compound name.
-      if (SECRET_PATTERN.test(key) || lowered === 'key' || lowered === 'auth') {
+      // credential even though SECRET_PATTERN requires a compound name, and
+      // camelCase params (`accessToken`, `apiToken`, `client_id`) escaped the
+      // whole-word pattern — redact any param whose name carries a credential
+      // word regardless of casing/delimiters.
+      if (SECRET_PATTERN.test(key) || lowered === 'key' || lowered === 'auth' || lowered === 'sig' || lowered === 'code' || lowered === 'client_id'
+        || /(secret|token|password|passwd|credential|private|api[_-]?key)/i.test(lowered)) {
         url.searchParams.set(key, '[redacted]');
       }
     }
@@ -705,7 +713,7 @@ export function configInventory(env: NodeJS.ProcessEnv = process.env): { keys: A
     let value: string;
     if (!set) value = '(unset)';
     else if (secret) value = 'set';
-    else value = clip(redactUrlCredentials(raw ?? ''), 120);
+    else value = clip(redactSecrets(redactUrlCredentials(raw ?? '')), 120);
     return { name, value, secret };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const missing = CONFIG_ALLOWLIST.filter(name => (env[name] ?? '').trim().length === 0);
@@ -734,7 +742,7 @@ export async function actionReloadRegistry(): Promise<ActionResult> {
       detail: reports,
     };
   } catch (error) {
-    return { ok: false, message: `Reload failed: ${getErrorMessage(error)}` };
+    return { ok: false, message: `Reload failed: ${safeErrorText(error)}` };
   }
 }
 
@@ -774,11 +782,20 @@ export async function actionRetryOutbox(rawId: string | number): Promise<ActionR
 export async function actionDeleteKnowledge(roomKey: string, documentId?: string): Promise<ActionResult> {
   const key = (roomKey ?? '').trim();
   if (!key) return { ok: false, message: 'A room key is required.' };
+  // Fail closed on a missing id: `removeRoomDocument(key, undefined)` deletes
+  // every document row for the room, and this action must never wipe a room's
+  // whole knowledge by omission (no client button sends it id-less).
+  if (!documentId || !documentId.trim()) return { ok: false, message: 'A document id is required.' };
   // Confirm the room actually has documents before deleting, so a typo cannot
   // wipe a different room's knowledge or silently do nothing.
   const documents = await listRoomDocuments(key);
   if (documents.length === 0) return { ok: false, message: `No documents indexed for ${key}.` };
-  const removed = await removeRoomDocument(key, documentId?.trim() || undefined);
+  let removed: number;
+  try {
+    removed = await removeRoomDocument(key, documentId.trim());
+  } catch {
+    return { ok: false, message: 'Invalid document id.' };
+  }
   if (removed === 0) return { ok: false, message: 'Nothing matched, so nothing was removed.' };
   log.info({ roomKey: key, documentId: documentId ?? '(all)', removed }, '[Admin] Knowledge removed');
   return { ok: true, message: `Removed ${removed} knowledge chunk(s).`, detail: { roomKey: key, removed } };
@@ -838,12 +855,15 @@ export function actionSetRoomConfig(roomKey: string, key: string, value: unknown
     return { ok: true, message: 'Room config cleared.', detail: { roomKey: room, key: configKey } };
   }
   try {
-    const saved = setRoomConfigValue(room, configKey, String(value), 'en');
+    // Both front doors must agree on the room's language; the chat tool passes
+    // the room's own lang, the dashboard hardcoded `en`.
+    const roomLang = normalizeLocale(getRoomLanguage(room) ?? 'en');
+    const saved = setRoomConfigValue(room, configKey, String(value), roomLang);
     if (!saved) return { ok: false, message: `No room matched ${room}.` };
     log.info({ roomKey: room, key: configKey }, '[Admin] Room config saved');
     return { ok: true, message: 'Room config saved.', detail: { roomKey: room, key: configKey } };
   } catch (error) {
-    return { ok: false, message: getErrorMessage(error) };
+    return { ok: false, message: safeErrorText(error) };
   }
 }
 
@@ -920,6 +940,9 @@ export function webhookRuleInventory(limit = MAX_TABLE_ROWS): { rules: WebhookRu
  * Create a webhook → agent rule. Both filter halves must be present or absent:
  * half a filter would silently turn a narrowed rule into "every event".
  */
+/** Free-text filter halves are capped (the instruction is capped separately). */
+const WEBHOOK_RULE_FIELD_MAX = 200;
+
 export function actionCreateWebhookRule(input: {
   roomKey: string;
   source: string;
@@ -938,29 +961,53 @@ export function actionCreateWebhookRule(input: {
   if (instruction.length > MAX_RULE_INSTRUCTION_CHARS) {
     return { ok: false, message: `Instruction is too long (max ${MAX_RULE_INSTRUCTION_CHARS} chars).` };
   }
-  const room = db.select({ id: chatRooms.id }).from(chatRooms).where(eq(chatRooms.roomKey, roomKey)).all()[0];
+  const room = db.select({ id: chatRooms.id, roomKey: chatRooms.roomKey })
+    .from(chatRooms)
+    .where(or(eq(chatRooms.roomKey, roomKey), eq(chatRooms.id, roomKey)))
+    .all()[0];
   if (!room) return { ok: false, message: `No room matched ${roomKey}.` };
+  // Store under the room's canonical key, mirroring set-room-webhook-template:
+  // dispatch looks rules up by canonical key only, so a legacy-id key would save
+  // successfully yet never match.
+  const canonicalKey = room.roomKey?.trim() ? room.roomKey : roomKey;
   const field = String(input.field ?? '').trim();
-  const equals = String(input.equals ?? '');
+  // Trim and cap both halves: an untrimmed `equals` silently never matched, and
+  // free-text fields had no length cap while `instruction` was capped.
+  const equals = String(input.equals ?? '').trim();
+  if (field.length > WEBHOOK_RULE_FIELD_MAX || equals.length > WEBHOOK_RULE_FIELD_MAX) {
+    return { ok: false, message: `Filter field and value are limited to ${WEBHOOK_RULE_FIELD_MAX} chars.` };
+  }
   if ((field.length > 0) !== (equals.length > 0)) {
     return { ok: false, message: 'A filter needs both a field and a value, or neither.' };
   }
-  const id = createWebhookRule({ roomKey, source, instruction, filter: field ? { field, equals } : null });
+  const id = createWebhookRule({ roomKey: canonicalKey, source, instruction, filter: field ? { field, equals } : null });
   log.info({ id, roomKey, source }, '[Admin] Webhook rule created');
   return { ok: true, message: `Webhook rule #${id} created.`, detail: { id, roomKey, source } };
 }
 
+/** Canonical rule id: a decimal literal, so JSON `true`/`"0x10"`/`"1e2"` cannot coerce to another rule. */
+function canonicalRuleId(id: number | string): number | null {
+  if (typeof id === 'number') {
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const ruleId = Number(trimmed);
+  return Number.isSafeInteger(ruleId) && ruleId > 0 ? ruleId : null;
+}
+
 export function actionDeleteWebhookRule(id: number | string): ActionResult {
-  const ruleId = Number(id);
-  if (!Number.isSafeInteger(ruleId) || ruleId <= 0) return { ok: false, message: 'A valid rule id is required.' };
+  const ruleId = canonicalRuleId(id);
+  if (ruleId === null) return { ok: false, message: 'A valid rule id is required.' };
   if (!deleteWebhookRule(ruleId)) return { ok: false, message: `No webhook rule with id ${ruleId}.` };
   log.info({ id: ruleId }, '[Admin] Webhook rule deleted');
   return { ok: true, message: `Webhook rule #${ruleId} deleted.`, detail: { id: ruleId } };
 }
 
 export function actionSetWebhookRuleEnabled(id: number | string, enabled: boolean): ActionResult {
-  const ruleId = Number(id);
-  if (!Number.isSafeInteger(ruleId) || ruleId <= 0) return { ok: false, message: 'A valid rule id is required.' };
+  const ruleId = canonicalRuleId(id);
+  if (ruleId === null) return { ok: false, message: 'A valid rule id is required.' };
   if (!setWebhookRuleEnabled(ruleId, enabled)) return { ok: false, message: `No webhook rule with id ${ruleId}.` };
   log.info({ id: ruleId, enabled }, '[Admin] Webhook rule toggled');
   return { ok: true, message: `Webhook rule #${ruleId} ${enabled ? 'enabled' : 'disabled'}.`, detail: { id: ruleId, enabled } };
@@ -993,6 +1040,6 @@ export function actionResetCircuit(providerKey: string): ActionResult {
     log.info({ providerKey: key }, '[Admin] Provider circuit reset');
     return { ok: true, message: 'Provider circuit reset.', detail: { providerKey: key } };
   } catch (error) {
-    return { ok: false, message: getErrorMessage(error) };
+    return { ok: false, message: safeErrorText(error) };
   }
 }

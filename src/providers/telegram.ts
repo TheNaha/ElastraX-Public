@@ -355,9 +355,26 @@ export class TelegramProvider implements BotProvider {
         this.providerError = toError(error);
         log.error({ err: error }, '[Telegram] Polling stopped');
         rejectReady(error);
-        // Schedule a reconnection so transient failures (network blip, API
-        // hiccup, temporary 5xx) don't permanently kill the provider.
-        if (this.desiredRunning) this.scheduleReconnect(generation);
+        // Confirm the already-handled updates before reconnecting: the new
+        // `Bot` instance starts its offset at 1, so updates handled but not yet
+        // confirmed server-side would be re-received (duplicate agent turns).
+        // `bot.stop()` performs the confirming `getUpdates` call; the boot-timeout
+        // path above already does the same before scheduling a reconnect.
+        if (this.desiredRunning) {
+          // Bounded: a hung confirming `getUpdates` must not delay the reconnect
+          // forever; the new instance re-confirms on its own first poll anyway.
+          const stopConfirmed = bot.stop().catch((stopError: unknown) => {
+            log.debug({ err: stopError }, '[Telegram] stop before reconnect threw');
+          });
+          const { promise: stopDeadline, resolve: stopDeadlineResolve } = Promise.withResolvers<void>();
+          const deadlineTimer = setTimeout(() => stopDeadlineResolve(), 5_000);
+          deadlineTimer.unref?.();
+          void Promise.race([stopConfirmed, stopDeadline]).finally(() => {
+            clearTimeout(deadlineTimer);
+            this.scheduleReconnect(generation);
+          });
+          return;
+        }
       });
       await ready;
     })().finally(() => {
@@ -375,6 +392,8 @@ export class TelegramProvider implements BotProvider {
     this.bot = null;
     this.botUserId = null;
     this.providerStatus = 'stopped';
+    // Fresh failure history across a stop→start cycle (see whatsapp.stop).
+    this.reconnectAttempts = 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -926,6 +945,18 @@ export class TelegramProvider implements BotProvider {
             'UNSUPPORTED',
           );
         }
+        // A download that failed (not skipped) must not look like "no media":
+        // WhatsApp and Discord raise on the failed path; returning null silently
+        // reported a broken attachment as a message that carries none.
+        if (!mediaPath && skippedTarget?.state === 'error') {
+          throw new ProviderOperationError(
+            'telegram',
+            'downloadMedia',
+            skippedTarget.error ?? 'Attachment download failed.',
+            undefined,
+            'OPERATION_FAILED',
+          );
+        }
         // No id and nothing attached to this message: the quoted attachment is
         // the only target there is (the contract is "current OR quoted").
         if (!mediaPath && !media) {
@@ -983,7 +1014,12 @@ export class TelegramProvider implements BotProvider {
         if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
         const mime = options.mimetype ?? 'application/octet-stream';
         const filename = options.filename ?? defaultFilename(options.mimetype);
-        const fileSize = buffer?.byteLength ?? statSync(options.path!).size;
+        let fileSize: number;
+        try {
+          fileSize = buffer?.byteLength ?? statSync(options.path!).size;
+        } catch (error: unknown) {
+          throw new ProviderOperationError('telegram', 'sendMedia', `Media file unavailable: ${safeErrorMessage(error)}`, undefined, 'UNSUPPORTED');
+        }
         // The public Bot API caps every upload at 50 MB — photos, voice, video
         // and documents alike (the higher server-side limit only applies to
         // re-sending an existing `file_id`). The document branch used to accept

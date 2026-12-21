@@ -64,7 +64,10 @@ function defaultOwner(): string {
  *
  * Keep the two definitions in sync.
  */
+const leaseTablesEnsured = new WeakMap<Database, boolean>();
+
 export function ensureLeaseTable(sqlite: Database): void {
+  if (leaseTablesEnsured.get(sqlite)) return;
   sqlite.exec(`
     CREATE TABLE IF NOT EXISTS database_leases (
       name TEXT PRIMARY KEY NOT NULL,
@@ -73,6 +76,7 @@ export function ensureLeaseTable(sqlite: Database): void {
       updated_at INTEGER NOT NULL
     )
   `);
+  leaseTablesEnsured.set(sqlite, true);
 }
 
 export function acquireDatabaseLease(sqlite: Database, options: LeaseOptions): Lease | null {
@@ -225,6 +229,12 @@ export function reapDeadLease(
 }
 
 export function withImmediateTransaction<T>(sqlite: Database, operation: () => T): T {
+  if (sqlite.inTransaction) {
+    // Nesting used to roll back the caller's outer transaction (the inner
+    // BEGIN threw, the catch saw `active` and ROLLBACK'd). Refuse loudly
+    // instead of unwinding someone else's transaction.
+    throw new Error('withImmediateTransaction: already inside a transaction');
+  }
   sqlite.exec('BEGIN IMMEDIATE');
   // Whether a transaction is still open. The promise branch rolls back itself,
   // and the catch below rolled back a second time — which throws "cannot

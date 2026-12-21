@@ -155,13 +155,13 @@ export interface AIRequestConfig {
 export function getAIRequestConfig(env: RuntimeEnv = process.env, streaming: boolean = false): AIRequestConfig {
   return {
     maxTokens: readIntegerEnv(env.AI_MAX_TOKENS, 2048, { min: 1 }),
-    timeoutMs: readIntegerEnv(env.AI_TIMEOUT_MS, streaming ? 120000 : 60000, { min: 1 }),
+    timeoutMs: readIntegerEnv(env.AI_TIMEOUT_MS, streaming ? 120000 : 60000, { min: 1, max: 600000 }),
     maxResponseBytes: readIntegerEnv(env.AI_MAX_RESPONSE_BYTES, MAX_AI_RESPONSE_BYTES, { min: 1 }),
   };
 }
 
 export function getToolTimeoutMs(env: RuntimeEnv = process.env): number {
-  return readIntegerEnv(env.AI_TOOL_TIMEOUT_MS, 30000, { min: 1 });
+  return readIntegerEnv(env.AI_TOOL_TIMEOUT_MS, 30000, { min: 1, max: 300000 });
 }
 
 export function getMaxToolIterations(env: RuntimeEnv = process.env): number {

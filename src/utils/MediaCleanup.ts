@@ -5,6 +5,7 @@
 
 import { join } from 'node:path';
 import { logger } from './logger';
+import { globalMediaIoSlots } from '../providers/media';
 import { db } from '../db';
 import { messages } from '../db/schema';
 import { getMediaRetentionHours } from '../config/runtime';
@@ -34,6 +35,10 @@ export class MediaCleanup {
         try {
           const info = await mediaCleanupDeps.stat(filePath);
           if (!info.isFile()) continue;
+          // In-flight downloads stage `.media-*.tmp` under MEDIA_DIR; pruning
+          // them under an open save races the later rename (ENOENT). Their
+          // stale-file cleanup owns the grace window (`TEMP_FILE_GRACE_MS`).
+          if (name.startsWith('.media-') && name.endsWith('.tmp')) continue;
           if (info.mtimeMs < cutoff) {
             await mediaCleanupDeps.unlink(filePath);
             deleted.push(filePath);
@@ -55,8 +60,18 @@ export class MediaCleanup {
           '[MediaCleanup] Some expired media files could not be removed',
         );
       }
-      const quota = await reconcileMediaQuota(0, undefined, 0);
-      deleted.push(...quota.deleted.filter(path => !deleted.includes(path)));
+      // Hold the media io slot while reconciling: the quota cache write raced a
+      // concurrent save's `noteMediaSaved` inside the slot and clobbered it, so
+      // fast-path projections undercounted real bytes until the next full scan.
+      const ioRelease = await globalMediaIoSlots.acquire(1);
+      try {
+        const quota = await reconcileMediaQuota(0, undefined, 0);
+        deleted.push(...quota.deleted.filter(path => !deleted.includes(path)));
+      } catch (error) {
+        logger.warn({ err: error }, '[MediaCleanup] Quota reconciliation failed; continuing reference cleanup');
+      } finally {
+        ioRelease();
+      }
       if (options.clearReferences !== false) {
         await MediaCleanup.clearStaleMediaReferences(deleted);
       }

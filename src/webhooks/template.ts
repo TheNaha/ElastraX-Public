@@ -20,8 +20,18 @@ export function isValidTemplate(template: unknown): template is string {
   return typeof template === 'string' && template.trim().length > 0 && template.length <= MAX_TEMPLATE_LENGTH;
 }
 
+/** Credential shapes that identify themselves even without a label. */
+const BARE_CREDENTIAL = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ya29\.[0-9A-Za-z_-]{20,})/;
+
+/** Redact a bare credential-shaped value: `redactSecrets` only fires behind a
+ * secret-bearing label, so a label-less placeholder (`{{user.token}}`) rendered
+ * the credential verbatim. */
+function redactBareCredential(value: string): string {
+  return BARE_CREDENTIAL.test(value) ? '[redacted]' : value;
+}
+
 export function renderWebhookTemplate(template: string, payload: WebhookBody): string {
-  return template.replace(PLACEHOLDER, (_match, path: string) => stringifyField(lookupPath(payload, path)));
+  return template.replace(PLACEHOLDER, (_match, path: string) => redactBareCredential(stringifyField(lookupPath(payload, path))));
 }
 
 /**

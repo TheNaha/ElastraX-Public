@@ -22,6 +22,9 @@ export function timeoutSignal(ms: number): AbortSignal {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   timer.unref?.();
+  // An early caller abort releases the parked timer; without this it held its
+  // closure until the timeout elapsed even after the operation finished.
+  controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   return controller.signal;
 }
 

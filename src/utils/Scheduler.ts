@@ -65,11 +65,9 @@ const MAX_DEFER_ATTEMPTS = 24;
  * pushed the count past `MAX_DELIVERY_ATTEMPTS` through deferrals, the very first
  * real send failure after recovery retired the reminder immediately.
  */
-const retryAttempts = new Map<number, number>();
+const retryAttempts = new Map<number, { createdAt: number; attempts: number }>();
 /** Deferral attempts (could not even attempt delivery), keyed by reminder id. */
-const deferAttempts = new Map<number, number>();
-/** Once the reminder maps grow past this, `processReminders` sweeps them. */
-const REMINDER_ATTEMPT_SWEEP_THRESHOLD = 1_000;
+const deferAttempts = new Map<number, { createdAt: number; attempts: number }>();
 /** Calendar notification attempts that failed (in-memory, keyed by item id). */
 const calendarAttempts = new Map<number, number>();
 /**
@@ -424,17 +422,32 @@ export class Scheduler {
    * in {@link processCalendarDue}.
    */
   private static sweepOrphanedAttemptCounters(): void {
-    if (retryAttempts.size < REMINDER_ATTEMPT_SWEEP_THRESHOLD && deferAttempts.size < REMINDER_ATTEMPT_SWEEP_THRESHOLD) return;
-    const live = new Set(
-      db.select({ id: reminders.id })
+    // Sweep unconditionally but cheaply: probe only the ids the maps track (a
+    // full `isSent = false` scan per tick priced every reminder row even when
+    // nothing was orphaned). Counters keyed by id can outlive deleted rows and
+    // a reused rowid inherits a dead reminder's counter, so stale entries must
+    // go even below the old 1000-entry threshold.
+    const tracked = [...retryAttempts.keys(), ...deferAttempts.keys()];
+    if (tracked.length === 0) return;
+    const live = new Map<number, number>(
+      db.select({ id: reminders.id, created_at: reminders.created_at })
         .from(reminders)
-        .where(eq(reminders.isSent, false))
+        .where(and(eq(reminders.isSent, false), inArray(reminders.id, tracked)))
         .all()
-        .map(row => row.id),
+        .map(row => [row.id, row.created_at?.getTime() ?? 0]),
     );
     let dropped = 0;
-    for (const id of [...retryAttempts.keys()]) if (!live.has(id)) { retryAttempts.delete(id); dropped++; }
-    for (const id of [...deferAttempts.keys()]) if (!live.has(id)) { deferAttempts.delete(id); dropped++; }
+    for (const id of tracked) {
+      const liveCreatedAt = live.get(id);
+      const retryEntry = retryAttempts.get(id);
+      if (!(live.has(id) && retryEntry && retryEntry.createdAt === liveCreatedAt)) {
+        if (retryAttempts.delete(id)) dropped++;
+      }
+      const deferEntry = deferAttempts.get(id);
+      if (!(live.has(id) && deferEntry && deferEntry.createdAt === liveCreatedAt)) {
+        if (deferAttempts.delete(id)) dropped++;
+      }
+    }
     if (dropped > 0) logger.info({ dropped }, 'Pruned orphaned reminder attempt counters');
   }
 
@@ -548,25 +561,31 @@ export class Scheduler {
                   ?? reminder.remindAt.getDate();
                 const nextFire = computeNextOccurrence(reminder.remindAt, reminder.recurrence, anchorDay);
                 if (!nextFire) {
-                  db.update(reminders)
+                  const retired = db.update(reminders)
                     .set({ isSent: true, claimedAt: null })
-                    .where(eq(reminders.id, reminder.id))
-                    .run();
-                  logger.error({ id: reminder.id, recurrence: reminder.recurrence }, 'Invalid recurrence; reminder retired');
-                  clearAttempts(reminder.id);
+                    .where(and(eq(reminders.id, reminder.id), eq(reminders.isSent, false), eq(reminders.created_at, reminder.created_at)))
+                    .run() as unknown as { changes: number };
+                  if (Number(retired.changes) === 1) {
+                    logger.error({ id: reminder.id, recurrence: reminder.recurrence }, 'Invalid recurrence; reminder retired');
+                    clearAttempts(reminder.id);
+                  } else {
+                    logger.warn({ id: reminder.id }, 'Invalid-recurrence retire missed the row; skipping bookkeeping');
+                  }
                   continue reminderLoop;
                 }
-                db.update(reminders)
+                const rescheduled = db.update(reminders)
                   .set({ remindAt: nextFire, claimedAt: null })
-                  .where(eq(reminders.id, reminder.id))
-                  .run();
-                clearAttempts(reminder.id);
+                  .where(and(eq(reminders.id, reminder.id), eq(reminders.isSent, false), eq(reminders.created_at, reminder.created_at)))
+                  .run() as unknown as { changes: number };
+                if (Number(rescheduled.changes) === 1) clearAttempts(reminder.id);
+                else logger.warn({ id: reminder.id }, 'Recurrence reschedule missed the row; skipping bookkeeping');
               } else {
-                db.update(reminders)
+                const sent = db.update(reminders)
                   .set({ isSent: true, claimedAt: null })
-                  .where(eq(reminders.id, reminder.id))
-                  .run();
-                clearAttempts(reminder.id);
+                  .where(and(eq(reminders.id, reminder.id), eq(reminders.isSent, false), eq(reminders.created_at, reminder.created_at)))
+                  .run() as unknown as { changes: number };
+                if (Number(sent.changes) === 1) clearAttempts(reminder.id);
+                else logger.warn({ id: reminder.id }, 'One-shot sent-mark missed the row; skipping bookkeeping');
               }
               stateRecorded = true;
             } catch (stateError: unknown) {
@@ -591,8 +610,11 @@ export class Scheduler {
             this.deferOrRetire(reminder, err.reason);
             continue;
           }
-          const attempt = (retryAttempts.get(reminder.id) ?? 0) + 1;
-          retryAttempts.set(reminder.id, attempt);
+          const prior = retryAttempts.get(reminder.id);
+          const createdAt = reminder.created_at?.getTime() ?? 0;
+          if (prior && prior.createdAt !== createdAt) retryAttempts.delete(reminder.id);
+          const attempt = (retryAttempts.get(reminder.id)?.attempts ?? 0) + 1;
+          retryAttempts.set(reminder.id, { createdAt, attempts: attempt });
           const backoffMs = exponentialBackoff(attempt, { baseMs: 30_000, maxExponent: 7 });
           // A recurring reminder that keeps failing must not be retried on
           // every 30 s tick forever. The backoff was computed and then thrown
@@ -604,9 +626,37 @@ export class Scheduler {
           // The claim is now held until the backoff expires, which paces the
           // retries, and a reminder that has exhausted its attempts is
           // retired instead of retried forever.
-          if (attempt >= MAX_DELIVERY_ATTEMPTS) {
+          if (attempt >= MAX_DELIVERY_ATTEMPTS && !reminder.recurrence) {
             this.retireClaim(reminder.id);
             logger.error({ err, id: reminder.id, attempt }, 'Reminder delivery failed permanently; retiring');
+            continue;
+          }
+          if (attempt >= MAX_DELIVERY_ATTEMPTS) {
+            // A recurring reminder whose provider send keeps failing must not be
+            // deleted for good (retireClaim clears `recurrence`, making the row
+            // prunable): advance to the next occurrence instead, exactly like
+            // `deferOrRetry` spares recurring reminders on the undeliverable
+            // path — a long outage skips periods instead of deleting the
+            // reminder, and the next period starts with a fresh attempt budget.
+            if (!reminder.recurrence) {
+              this.retireClaim(reminder.id);
+              logger.error({ err, id: reminder.id }, 'Recurring reminder lost its recurrence; retiring');
+              continue;
+            }
+            const anchorDay = reminder.anchorDay ?? reminder.created_at?.getDate() ?? reminder.remindAt.getDate();
+            const nextFire = computeNextOccurrence(reminder.remindAt, reminder.recurrence, anchorDay);
+            if (!nextFire) {
+              this.retireClaim(reminder.id);
+              logger.error({ err, id: reminder.id, recurrence: reminder.recurrence }, 'Recurring reminder has invalid recurrence after delivery failures; retiring');
+              continue;
+            }
+            const skipped = db.update(reminders)
+              .set({ remindAt: nextFire, claimedAt: null })
+              .where(and(eq(reminders.id, reminder.id), eq(reminders.isSent, false), eq(reminders.created_at, reminder.created_at)))
+              .run() as unknown as { changes: number };
+            if (Number(skipped.changes) === 1) clearAttempts(reminder.id);
+            else logger.warn({ id: reminder.id }, 'Skip-period reschedule missed the row; skipping bookkeeping');
+            logger.error({ err, id: reminder.id, attempt, recurrence: reminder.recurrence, nextFire }, 'Recurring reminder delivery failed permanently; skipping period');
             continue;
           }
           this.releaseClaim(reminder.id, new Date(Date.now() + backoffMs), {
@@ -867,9 +917,12 @@ export class Scheduler {
    *    natural retry, so a long outage merely skips periods instead of deleting
    *    the reminder for good.
    */
-  private static deferOrRetire(reminder: { id: number; recurrence: string | null }, reason: string): void {
+  private static deferOrRetire(reminder: { id: number; recurrence: string | null; created_at?: Date | null }, reason: string): void {
     const id = reminder.id;
-    const attempt = (deferAttempts.get(id) ?? 0) + 1;
+    const prior = deferAttempts.get(id);
+    const createdAt = reminder.created_at?.getTime() ?? 0;
+    if (prior && prior.createdAt !== createdAt) deferAttempts.delete(id);
+    const attempt = (deferAttempts.get(id)?.attempts ?? 0) + 1;
     if (attempt >= MAX_DEFER_ATTEMPTS && !reminder.recurrence) {
       this.retireClaim(id);
       logger.error({ id, reason, attempt }, 'Reminder undeliverable after repeated attempts; retired');
@@ -885,13 +938,13 @@ export class Scheduler {
     // resetting every tick past the cap would make the multiples
     // unreachable and silence the error entirely.
     if (attempt >= MAX_DEFER_ATTEMPTS && attempt % MAX_DEFER_ATTEMPTS === 0) {
-      deferAttempts.set(id, MAX_DEFER_ATTEMPTS);
+      deferAttempts.set(id, { createdAt, attempts: MAX_DEFER_ATTEMPTS });
       const backoffMs = exponentialBackoff(MAX_DEFER_ATTEMPTS, { baseMs: 30_000, maxExponent: 7 });
       this.releaseClaim(id, new Date(Date.now() + backoffMs), { preserveSchedule: Boolean(reminder.recurrence) });
       logger.error({ id, reason, attempt, retryInMs: backoffMs }, 'Reminder still undeliverable (recurring); keeping it retryable');
       return;
     }
-    deferAttempts.set(id, attempt);
+    deferAttempts.set(id, { createdAt, attempts: attempt });
     const backoffMs = exponentialBackoff(attempt, { baseMs: 30_000, maxExponent: 7 });
     this.releaseClaim(id, new Date(Date.now() + backoffMs), { preserveSchedule: Boolean(reminder.recurrence) });
     logger.warn({ id, reason, attempt, retryInMs: backoffMs }, 'Reminder delivery deferred');

@@ -407,6 +407,7 @@ export async function executeAuthorizedCommand(
    */
   resolvedTool?: BaseTool,
 ): Promise<ToolResult | undefined> {
+  const generationAtStartOfCommand = registryGeneration;
   const tool = resolvedTool ?? await getAuthorizedTool(command, ctx);
   if (!tool) return undefined;
   const lang = normalizeLocale(ctx.language);
@@ -417,6 +418,10 @@ export async function executeAuthorizedCommand(
     throw new CommandUsageError(t(lang, 'validation.invalid_arguments', { command, detail: safeErrorMessage(error) }), { cause: error });
   }
   const roles = typeof ctx.resolveRoles === 'function' ? await ctx.resolveRoles() : [];
+  // A reload landed while resolving roles: the captured instance (or its arg
+  // schema) may predate the live registry. Refuse instead of authorizing a
+  // frozen contract.
+  if (registryGeneration !== generationAtStartOfCommand) return undefined;
   const context: ToolAccessContext = { roles, isGroup: ctx.isGroup, isOwner: roles.includes('owner'), platform: ctx.platform, userId: ctx.senderId };
   const validation = validateAndAuthorizeInvocation(tool, args, context, lang);
   if (!validation.valid) throw new CommandUsageError(t(lang, 'validation.invalid_arguments', { command, detail: validation.errors.join('; ') }));
@@ -430,6 +435,7 @@ export async function executeAuthorizedCommand(
 
 export function getAuthorizedTool(command: string, ctx: MessageContext): Promise<BaseTool | undefined> {
   return (async () => {
+    const generationAtStart = registryGeneration;
     const tool = getToolByAliasOrName(command);
     if (!tool) return undefined;
     // The slash path checked platform, group/dm and roles but not the two gates
@@ -457,6 +463,10 @@ export function getAuthorizedTool(command: string, ctx: MessageContext): Promise
     // instruction executed a tool the run meant to forbid.
     if (ctx.deniedToolNames?.includes(tool.name)) return undefined;
     if (!(await hasPermission(ctx, tool.permissions))) return undefined;
+    // A reload landed while the awaits above ran: this instance predates it, so
+    // its metadata (gates, arg schema) may no longer describe the live registry.
+    // Refuse rather than authorize against a frozen contract.
+    if (registryGeneration !== generationAtStart) return undefined;
     return tool;
   })();
 }
@@ -572,7 +582,10 @@ async function loadPluginTools(): Promise<BaseTool[]> {
   // Each load reports only what *that* load saw. Appending to a module-level
   // array made every `/reload` double the previous entries. Cleared before the
   // directory check so a vanished plugin directory reports "nothing loaded"
-  // rather than the previous load's results.
+  // rather than the previous load's results. Reports are collected in a local
+  // array and published in one synchronous swap, so a dashboard read inside the
+  // reload window can never observe a half-filled list.
+  const reports: PluginLoadReport[] = [];
   pluginReports.length = 0;
   const pluginsDir = join(import.meta.dir, '..', 'plugins');
   if (!existsSync(pluginsDir)) {
@@ -605,7 +618,7 @@ async function loadPluginTools(): Promise<BaseTool[]> {
         allowedPermissions,
       );
       if (!admission.allowed) {
-        pluginReports.push({
+        reports.push({
           manifestName: null, version: null, tools: [], status: 'refused',
           reason: `${file}: ${admission.reason}`,
         });
@@ -628,7 +641,7 @@ async function loadPluginTools(): Promise<BaseTool[]> {
         allowedPermissions,
       );
       if (!toolAdmission.ok) {
-        pluginReports.push({
+        reports.push({
           manifestName: admission.manifest?.name ?? null,
           version: admission.manifest?.version ?? null,
           tools: tools.map(tool => tool.name),
@@ -639,7 +652,7 @@ async function loadPluginTools(): Promise<BaseTool[]> {
         continue;
       }
       loaded.push(...tools);
-      pluginReports.push({
+      reports.push({
         manifestName: admission.manifest?.name ?? null,
         version: admission.manifest?.version ?? null,
         tools: tools.map(tool => tool.name),
@@ -650,6 +663,11 @@ async function loadPluginTools(): Promise<BaseTool[]> {
       log.error({ err: error, file }, 'Failed to load plugin');
     }
   }
+  // Publish in one synchronous block: no await between the clear and the push,
+  // so readers see either the previous load's reports or this load's complete
+  // list, never a half-filled one.
+  pluginReports.length = 0;
+  pluginReports.push(...reports);
   return loaded;
 }
 

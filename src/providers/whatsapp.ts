@@ -302,6 +302,9 @@ export class WhatsAppProvider implements BotProvider {
     this.generation++;
     this.providerStatus = 'stopped';
     this.providerError = null;
+    // A stop→start cycle must not inherit the old failure history: the first
+    // retry after a restart failure used to sleep minutes on a stale counter.
+    this.reconnectAttempts = 0;
     for (const controller of this.mediaControllers) controller.abort(new ProviderLifecycleError('whatsapp', 'media download'));
     this.mediaControllers.clear();
     if (this.reconnectTimer) {

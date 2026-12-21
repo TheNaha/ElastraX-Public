@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { SQLQueryBindings } from 'bun:sqlite';
 import { sqlite } from '../db';
+import { logger } from '../utils/logger';
 import { exponentialBackoff } from '../utils/backoff';
 import type { MessageContext } from '../core/MessageContext';
 import { legacyRoomCandidates, roomKeyForContext } from './roomKeys';
@@ -28,10 +29,18 @@ function resolveInboxLeaseMs(): number {
     getAIRequestConfig(process.env, true).timeoutMs,
   );
   const worstTurnMs = (iterations + 1) * aiTimeoutMs + iterations * getToolTimeoutMs();
-  return Math.min(60 * 60_000, Math.max(10 * 60_000, worstTurnMs + 60_000));
+  // The lease must cover the worst turn the budgets allow; the 60-minute cap
+  // under-covered it once operator env pushed the turn past an hour, handing a
+  // live worker's row to a second worker. The env caps now bound the turn, so
+  // the lease is simply turn + margin instead of a fixed ceiling.
+  return Math.max(10 * 60_000, worstTurnMs + 60_000);
 }
 
 const LEASE_MS = resolveInboxLeaseMs();
+/** Cross-process clock skew the outbox already budgets for; the inbox lease
+ * expiry compared raw timestamps, so a worker whose clock ran behind the
+ * recovery/poller process had its live lease expired early. */
+const INBOX_CLOCK_SKEW_BUFFER_MS = 5_000;
 const MAX_ATTEMPTS = LEDGER_MAX_ATTEMPTS;
 
 export type InboxAdmission = {
@@ -161,9 +170,10 @@ export class InboxService {
          SET state = 'processing', lease_owner = ?, lease_expires_at = ?,
              attempt_count = attempt_count + 1, updated_at = ?
          WHERE id = ? AND available_at <= ?
-           AND (state IN ('received', 'failed') OR (state = 'processing' AND lease_expires_at <= ?))`,
+           AND (state IN ('received', 'failed') OR (state = 'processing' AND lease_expires_at <= ?))
+           AND NOT (state = 'failed' AND last_error = 'stranded: never claimed')`,
       )
-      .run(owner, now + LEASE_MS, now, id, backoffCutoff, now);
+      .run(owner, now + LEASE_MS + INBOX_CLOCK_SKEW_BUFFER_MS, now, id, backoffCutoff, now);
     return Number(result.changes) === 1;
   }
 
@@ -180,10 +190,10 @@ export class InboxService {
     return Number(result.changes) === 1;
   }
 
-  static deferUnclaimed(id: number, error: unknown, delayMs = LEDGER_BASE_BACKOFF_MS): void {
+  static deferUnclaimed(id: number, error: unknown, delayMs = LEDGER_BASE_BACKOFF_MS): boolean {
     const now = Date.now();
     const message = safeErrorMessage(error, 2_000);
-    sqlite
+    const result = sqlite
       .query<never, [number, string, number, number, number]>(
         `UPDATE message_inbox
          SET state = CASE WHEN attempt_count + 1 >= ? THEN 'dead_letter' ELSE 'failed' END,
@@ -191,6 +201,11 @@ export class InboxService {
          WHERE id = ? AND state = 'received'`,
       )
       .run(MAX_ATTEMPTS, message, now + delayMs, now, id);
+    const applied = Number(result.changes) === 1;
+    if (!applied) {
+      logger.warn({ id }, '[Inbox] Deferral skipped: row was not in `received` (already claimed, completed or gone)');
+    }
+    return applied;
   }
 
   /**

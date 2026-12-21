@@ -35,6 +35,15 @@ export function safeErrorMessage(error: unknown, maxLength = 500): string {
   return sanitizeErrorMessage(raw, maxLength);
 }
 
+/**
+ * Dashboard-facing error text: sanitized, clamped and secret-redacted. Raw
+ * `getErrorMessage` shipped control characters and credential-shaped provider/DB
+ * error text into admin responses.
+ */
+export function safeErrorText(error: unknown, maxLength = 2000): string {
+  return redactSecrets(safeErrorMessage(error, maxLength));
+}
+
 // Credential shapes redacted by `redactSecrets` below: JSON `"key": value`
 // (template rendering JSON-stringifies whole subtrees, and the quote between
 // key and colon broke the bare pattern, shipping the value verbatim — pass 25

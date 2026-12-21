@@ -54,7 +54,7 @@ import {
   actionSetWebhookRuleEnabled,
 } from './data';
 import { logger } from '../utils/logger';
-import { getErrorMessage } from '../utils/errorUtils';
+import { safeErrorText } from '../utils/errorUtils';
 import { readRequestBytesWithLimit, WebhookRequestError } from '../webhooks/utils';
 
 const log = logger.child({ module: 'AdminRoutes' });
@@ -360,10 +360,13 @@ const ADMIN_ACTIONS: Record<string, (params: Record<string, unknown>, url: URL) 
     equals: typeof params.equals === 'string' ? params.equals : '',
   }),
   'api/action/delete-webhook-rule': params => actionDeleteWebhookRule(String(params.id ?? '')),
-  'api/action/set-webhook-rule-enabled': params => actionSetWebhookRuleEnabled(
-    String(params.id ?? ''),
-    params.enabled === true || params.enabled === 'true',
-  ),
+  'api/action/set-webhook-rule-enabled': params => {
+    const raw = params.enabled;
+    // Junk must fail the toggle, not silently disable the rule.
+    const enabled = raw === true || raw === 'true' ? true : raw === false || raw === 'false' ? false : null;
+    if (enabled === null) return { ok: false, message: 'enabled must be true or false.' };
+    return actionSetWebhookRuleEnabled(String(params.id ?? ''), enabled);
+  },
   'api/action/reset-circuit': params => actionResetCircuit(String(params.providerKey ?? '')),
 };
 
@@ -385,7 +388,9 @@ async function handleAction(req: Request, path: string, url: URL): Promise<Respo
     // failure can escape any action. Without this boundary the handler answered a
     // bare 500 instead of the `{ok:false, message}` shape the UI understands.
     log.warn({ err: error, path }, '[Admin] Action failed');
-    return json({ ok: false, message: getErrorMessage(error) }, 400);
+    // Sanitized and redacted: raw error text carried control characters and
+    // credential-shaped provider/DB text into the dashboard response.
+    return json({ ok: false, message: safeErrorText(error) }, 400);
   }
 }
 

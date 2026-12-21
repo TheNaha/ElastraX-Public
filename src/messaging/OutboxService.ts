@@ -108,9 +108,7 @@ export class OutboxService {
            room_key = excluded.room_key,
            payload = excluded.payload,
            available_at = MAX(message_outbox.available_at, excluded.available_at),
-           updated_at = excluded.updated_at,
-           attempt_count = 0,
-           last_error = NULL
+           updated_at = excluded.updated_at
          WHERE message_outbox.state IN ('pending', 'failed')
          RETURNING id`,
       )
@@ -337,7 +335,10 @@ export class OutboxService {
       // caller's catch treat it as a send failure and the outbox send the reply
       // again. Record the delivery without the colliding id instead.
       const message = safeErrorMessage(error, 500);
-      if (!/unique|constraint/i.test(message)) throw error;
+      // Narrow to the unique-index failure itself: any other constraint failure
+      // (CHECK/not-null on the same statement) must not re-record the delivery
+      // id-less and mask the original error's nature.
+      if (!/unique constraint failed/i.test(message)) throw error;
       return Number(markSentStatement(null).changes) === 1;
     }
   }
@@ -361,7 +362,7 @@ export class OutboxService {
       // retry) sent it again, up to MAX_ATTEMPTS. Record the delivery without
       // the colliding id instead.
       const message = safeErrorMessage(error, 500);
-      if (!/unique|constraint/i.test(message)) throw error;
+      if (!/unique constraint failed/i.test(message)) throw error;
       const fallback = sqlite
         .query<never, [number, number, string, string]>(
           `UPDATE message_outbox

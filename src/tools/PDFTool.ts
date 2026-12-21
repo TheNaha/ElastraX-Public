@@ -720,13 +720,19 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
-  const files = (flowData.data.files ?? []) as string[];
-  const mimes = (flowData.data.mimes ?? []) as string[];
+  // Copy before mutating: the arrays live inside the cached session object, so
+  // pushing in place dirtied it even when `setSession` later rejected (version
+  // conflict), leaving torn memory state with no writeSession.
+  const files = [...((flowData.data.files ?? []) as string[])];
+  const mimes = [...((flowData.data.mimes ?? []) as string[])];
 
   if (isDone(ctx.text) && files.length > 0) {
-    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
+    // Run the operation before clearing: a failure used to destroy the whole
+    // collection (clear ran first), forcing a re-collect. Keep the session so
+    // the done-word can be retried; clear only on success.
     const tool = new PDFTool();
     const result = await tool['doImgToPdf'](ctx, lang, files, mimes);
+    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     await FlowHandler.notify(ctx, result);
     return;
   }
@@ -769,12 +775,15 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     await FlowHandler.notify(ctx, t(lang, 'flow.stale_cleared'));
     return;
   }
-  const files = (flowData.data.files ?? []) as string[];
+  // Copy before mutating, same as the image collector.
+  const files = [...((flowData.data.files ?? []) as string[])];
 
   if (isDone(ctx.text) && files.length >= 2) {
-    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
+    // Same ordering as the image collector: run before clearing so a failure
+    // keeps the collection retryable instead of destroying it.
     const tool = new PDFTool();
     const result = await tool['doMerge'](ctx, lang, files);
+    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
     await FlowHandler.notify(ctx, result);
     return;
   }

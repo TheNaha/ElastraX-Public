@@ -204,6 +204,8 @@ export class AppRuntime {
   private outboxTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private outboxPromise: Promise<void> | null = null;
   private outboxPruneTimer: ReturnType<typeof globalThis.setInterval> | null = null;
+  private providerWatchdogTimer: ReturnType<typeof globalThis.setInterval> | null = null;
+  private providerRestartAttempts = new Map<string, number>();
   private inboxRecoveryTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private flowSessionTtlTimer: ReturnType<typeof globalThis.setInterval> | null = null;
   private mediaCleanupTimer: ReturnType<typeof globalThis.setInterval> | null = null;
@@ -979,6 +981,30 @@ export class AppRuntime {
     };
   }
 
+  /** Bounded restart for providers stuck in `error` (see the watchdog timer). */
+  private sweepProviderRestarts(): void {
+    if (this.stopRequested) return;
+    for (const provider of this.providers) {
+      const status = provider.status;
+      if (status === 'running' || status === 'starting') {
+        this.providerRestartAttempts.delete(provider.name);
+        continue;
+      }
+      if (status !== 'error') continue;
+      const name = provider.name;
+      const attempts = (this.providerRestartAttempts.get(name) ?? 0) + 1;
+      if (attempts > 20) {
+        logger.warn({ provider: name, attempts }, '[Runtime] Provider restart watchdog gave up; leaving the provider errored');
+        continue;
+      }
+      this.providerRestartAttempts.set(name, attempts);
+      logger.warn({ provider: name, attempts }, '[Runtime] Provider stuck errored; watchdog restarting');
+      provider.start().catch((error: unknown) => {
+        logger.error({ err: error, provider: name }, '[Runtime] Watchdog restart failed');
+      });
+    }
+  }
+
   private startBackgroundTasks(): void {
     // A stop→start cycle in one process re-arms every handle below; clear any
     // survivor first so the overwritten set cannot leak past
@@ -988,6 +1014,7 @@ export class AppRuntime {
     this._clearTimer(this.rateLimiterTimer); this.rateLimiterTimer = null;
     this._clearTimer(this.outboxTimer); this.outboxTimer = null;
     this._clearTimer(this.outboxPruneTimer); this.outboxPruneTimer = null;
+    this._clearTimer(this.providerWatchdogTimer); this.providerWatchdogTimer = null;
     this._clearTimer(this.inboxRecoveryTimer); this.inboxRecoveryTimer = null;
     this._clearTimer(this.flowSessionTtlTimer); this.flowSessionTtlTimer = null;
     this._clearTimer(this.mediaCleanupTimer); this.mediaCleanupTimer = null;
@@ -995,6 +1022,12 @@ export class AppRuntime {
     this._clearTimeout(this.startupCoverageTimer); this.startupCoverageTimer = null;
     this.rateLimiterTimer = this.timers.setInterval(() => this.rateLimiter.prune(), 10 * 60 * 1000);
     this.rateLimiterTimer?.unref?.();
+    // Provider watchdog: a provider that dies terminally (WhatsApp `loggedOut`,
+    // unrecoverable gateway errors) used to stay `error` until process restart —
+    // no reconnect was armed and nothing re-invoked `start()`. Bounded restarts
+    // give operator fixes (re-pairing) a chance to land without a restart storm.
+    this.providerWatchdogTimer = this.timers.setInterval(() => void this.sweepProviderRestarts(), 30_000);
+    this.providerWatchdogTimer?.unref?.();
     if (hasDurableStore()) {
       this.processOutbox();
       this.outboxTimer = this.timers.setInterval(() => this.processOutbox(), 1_000);
@@ -1169,6 +1202,7 @@ export class AppRuntime {
     this._clearTimer(this.rateLimiterTimer); this.rateLimiterTimer = null;
     this._clearTimer(this.outboxTimer); this.outboxTimer = null;
     this._clearTimer(this.outboxPruneTimer); this.outboxPruneTimer = null;
+    this._clearTimer(this.providerWatchdogTimer); this.providerWatchdogTimer = null;
     this._clearTimer(this.inboxRecoveryTimer); this.inboxRecoveryTimer = null;
     this._clearTimer(this.flowSessionTtlTimer); this.flowSessionTtlTimer = null;
     this._clearTimer(this.mediaCleanupTimer); this.mediaCleanupTimer = null;

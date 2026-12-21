@@ -49,15 +49,19 @@ type MenfessFlowData = {
 };
 
 function isMenfessFlowData(value: unknown): value is MenfessFlowData {
-  return typeof value === 'object'
-    && value !== null
-    && 'targetChatId' in value
-    && typeof (value as { targetChatId?: unknown }).targetChatId === 'string'
+  if (typeof value !== 'object' || value === null) return false;
+  // Unchecked cast to a named const: the guard below re-validates every field,
+  // so the accessor shape is trusted only after the `in`/`typeof` checks pass.
+  const record = value as Record<string, unknown>;
+  return 'targetChatId' in value
+    && typeof record.targetChatId === 'string'
     && 'message' in value
-    && typeof (value as { message?: unknown }).message === 'string'
+    && typeof record.message === 'string'
     && 'sourceRoomId' in value
-    && typeof (value as { sourceRoomId?: unknown }).sourceRoomId === 'string'
-    && (value as { directSend?: unknown }).directSend === true;
+    && typeof record.sourceRoomId === 'string'
+    && 'targetLabel' in value
+    && typeof record.targetLabel === 'string'
+    && record.directSend === true;
 }
 
 export function loadTargetAliases(): Map<string, string> {
@@ -95,6 +99,14 @@ export function resolveTarget(input: string, aliases = loadTargetAliases()): str
 export const menfessConfirmFlowProcessor = async (ctx: MessageContext, flowData: FlowSession) => {
   const lang = normalizeLocale(ctx.language);
   const response = ctx.text.trim().toLowerCase();
+
+  // An attachment without a caption used to hit the else-branch below and cancel
+  // the preview outright. Re-prompt instead of destroying the confirmation.
+  if (!ctx.text || !ctx.text.trim()) {
+    const data = flowData.data as { message?: string };
+    await FlowHandler.notify(ctx, t(lang, 'menfess.preview', { message: data.message ?? '' }));
+    return;
+  }
 
   if (!isMenfessFlowData(flowData.data)) {
     await FlowHandler.clearSession(ctx.senderId, 'menfess_confirm', ctx.platform, ctx.chatId);

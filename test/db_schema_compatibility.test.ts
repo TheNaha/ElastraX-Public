@@ -204,6 +204,9 @@ describe('Schema Compatibility', () => {
 
       const preview = applyRetentionPolicy(handle.sqlite, {
         messagesDays: 1,
+        // Zero grace pinned explicitly: the unspecified default is now 30 days,
+        // which the tiny synthetic `now` below cannot outlive.
+        messageDeleteGraceDays: 0,
         sentRemindersDays: 1,
         terminalDeliveriesDays: 1,
         expiredFlowSessionsDays: 1,
@@ -214,6 +217,7 @@ describe('Schema Compatibility', () => {
 
       applyRetentionPolicy(handle.sqlite, {
         messagesDays: 1,
+        messageDeleteGraceDays: 0,
         sentRemindersDays: 1,
         terminalDeliveriesDays: 1,
         expiredFlowSessionsDays: 1,

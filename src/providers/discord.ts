@@ -167,6 +167,8 @@ export class DiscordProvider implements BotProvider {
     this.generation++;
     this.providerStatus = 'stopped';
     this.clearReadyGuard();
+    // Fresh failure history across a stop→start cycle (see whatsapp.stop).
+    this.reconnectAttempts = 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -534,7 +536,10 @@ export class DiscordProvider implements BotProvider {
     const downloadDescriptor = async (descriptor: MediaAttachmentDescriptor, throwOnFailure: boolean): Promise<MediaAttachmentDescriptor | null> => {
       if (descriptor.state === 'ready' && descriptor.mediaPath) return descriptor;
       if (descriptor.state === 'skipped') {
-        if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.');
+        // Size-capped media is a refusal (`UNSUPPORTED`), the same code
+        // WhatsApp and Telegram raise for it; the default `OPERATION_FAILED`
+        // made the same input look retryable.
+        if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.', undefined, 'UNSUPPORTED');
         return null;
       }
       const source = sourcesById.get(descriptor.id);

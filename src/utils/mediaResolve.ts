@@ -12,6 +12,7 @@
 import { existsSync as nodeExistsSync } from 'fs';
 import { readFile as nodeReadFile } from 'fs/promises';
 import type { MessageContext } from '../core/MessageContext';
+import { isMediaPathContained } from './mediaShared';
 
 /**
  * Test seam for the two native `fs` calls this module makes. Tests patch by
@@ -80,7 +81,9 @@ export async function resolveTargetMedia(
     const { getMediaById } = await import('../db/roomMediaRegistry');
     const roomKey = ctx.roomKey ?? '';
     const row = roomKey ? getMediaById(opts.attachmentId, roomKey) : null;
-    if (row && existsSync(row.path)) return { path: row.path, mime: row.mimeType };
+    // Fail closed on a poisoned registry path: never hand a tool a file outside
+    // the media roots to read, convert or delete.
+    if (row && isMediaPathContained(row.path) && existsSync(row.path)) return { path: row.path, mime: row.mimeType };
     const attachment = ctx.mediaAttachments?.find(candidate => candidate.id === opts.attachmentId);
     if (!attachment) throw new Error(`Attachment not found: ${opts.attachmentId}`);
     await ctx.selectMediaAttachment?.(opts.attachmentId);
@@ -90,8 +93,22 @@ export async function resolveTargetMedia(
   const direct = await findOnDisk(ctx);
   if (direct) return direct;
 
-  // Step 3: wait for background download
-  await ctx.mediaReady;
+  // Step 3: wait for background download (bounded: a provider promise that never
+  // settles used to hang the tool forever holding its slots).
+  try {
+    const { promise: deadline, reject: deadlineReject } = Promise.withResolvers<never>();
+    const timer = setTimeout(() => deadlineReject(new Error('Media download did not settle in time')), 60_000);
+    timer.unref?.();
+    try {
+      await Promise.race([ctx.mediaReady, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (error) {
+    // Only the bounded wait itself is swallowed; a provider download failure
+    // still surfaces instead of silently reporting "no media".
+    if (!(error instanceof Error) || !error.message.includes('did not settle in time')) throw error;
+  }
   const late = await findOnDisk(ctx);
   if (late) return late;
 
@@ -110,7 +127,7 @@ export async function resolveTargetMedia(
     if (roomKey) {
       const direction = opts.prefer === 'recent_in' ? 'in' : opts.prefer === 'recent_out' ? 'out' : undefined;
       const rows = getRecentMedia(roomKey, { direction, mimeTypePrefix: opts.mimeFilter, windowMs: RECENT_WINDOW_MS, limit: 1 });
-      if (rows.length > 0 && existsSync(rows[0].path)) {
+      if (rows.length > 0 && isMediaPathContained(rows[0].path) && existsSync(rows[0].path)) {
         return { path: rows[0].path, mime: rows[0].mimeType };
       }
     }

@@ -72,7 +72,11 @@ export class MenuTool extends BaseTool<MenuArgs> {
     // One predicate for every visibility surface. The hand-rolled copy here
     // omitted `requiresBinding`, so an unbound user was shown media tools the
     // agent then refused to call.
-    const listedTools = this.getTools();
+    // Snapshot before the await: `applyCandidates` mutates the live registry
+    // array in place during a reload, so a reload landing at the await below
+    // used to build the access context from pre-reload tools while the filter
+    // saw post-reload content.
+    const listedTools = [...this.getTools()];
     const accessContext = await buildToolAccessContext(ctx, listedTools);
     const tools = listedTools.filter((tool) => isToolAccessible(tool, accessContext));
 

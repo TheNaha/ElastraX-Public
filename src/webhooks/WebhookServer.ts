@@ -329,15 +329,33 @@ export class WebhookServer {
     // owns the event, and a sender retry must be answered `duplicate`
     // under its idempotency key — never re-run the agent turn.
     const completeReplayNow = (): void => this.completeReplay(replay);
-    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target, completeReplayNow));
+    // Mixed delivery (rules + remaining destinations): a rule run's fallback
+    // enqueue completing the shared replay early used to race the main enqueue —
+    // if that then failed, the deferred release no-oped against the completed
+    // key and every non-rule destination was silently lost while sender retries
+    // answered `duplicate`. In mixed delivery the rule runs must not complete
+    // the replay themselves; dispatch-level settlement owns it after the main
+    // enqueue settles (see `completeReplayDeferred` / `deferReplaySettlement`).
+    const mixedDelivery = ruleTargets.length > 0 && remaining.length > 0;
+    const ruleRuns = ruleTargets.map(target => this.runRuleOrDeliver(job, target, mixedDelivery ? undefined : completeReplayNow));
     if (remaining.length === 0) {
       if (ruleRuns.length > 0) {
         // Rules-only delivery: the replay completes when the last run
-        // settles (see the comment above), not here.
-        void Promise.allSettled(ruleRuns).then(
-          () => this.completeReplay(replay),
-          () => this.completeReplay(replay),
-        );
+        // settles (see the comment above), not here — unless a run failed.
+        // A rejected run means its fallback enqueue failed, so nothing durable
+        // owns the event for that destination: completing would answer sender
+        // retries `duplicate` and lose it silently. Release instead so the
+        // sender retries (successful siblings' agent turns re-run; the failed
+        // destination must not be lost).
+        void Promise.allSettled(ruleRuns).then((results) => {
+          const failed = results.some(result => result.status === 'rejected' || (result.status === 'fulfilled' && result.value === false));
+          if (failed) {
+            log.error({ ruleRuns: ruleTargets.length }, '[WebhookRules] A rule delivery failed; releasing replay for sender retry');
+            this.releaseReplay(replay);
+          } else {
+            this.completeReplay(replay);
+          }
+        }, () => this.releaseReplay(replay));
       } else {
         // Nothing to deliver and nothing running: complete now rather than
         // leaving the reservation to expire by TTL.
@@ -354,8 +372,9 @@ export class WebhookServer {
     const deferReplaySettlement = (mode: 'complete' | 'release'): void => {
       if (ruleRuns.length > 0) {
         replay.settlementDeferred = true;
-        const settle = (): void => {
-          if (mode === 'complete') this.completeReplay(replay);
+        const settle = (results?: PromiseSettledResult<boolean>[]): void => {
+          const failed = results !== undefined && results.some(result => result.status === 'rejected' || (result.status === 'fulfilled' && result.value === false));
+          if (mode === 'complete' && !failed) this.completeReplay(replay);
           else this.releaseReplay(replay);
         };
         void Promise.allSettled(ruleRuns).then(settle, settle);
@@ -495,9 +514,9 @@ export class WebhookServer {
      * harmless, and a failed fallback leaves the reservation pending for
      * the deferred release/retry to own.
      */
-    completeReplay?: () => void,
-  ): Promise<void> {
-    const ran = await runWebhookAgentRule({
+     completeReplay?: () => void,
+   ): Promise<boolean> {
+     const ran = await runWebhookAgentRule({
       roomKey: target.roomKey,
       platform: target.platform,
       remoteRoomId: target.destination.chatRoomId,
@@ -506,7 +525,7 @@ export class WebhookServer {
       payload: job.payload,
       rule: target.rule,
     });
-    if (ran) return;
+    if (ran) return true;
     try {
       // The fallback must take the same durability path as every other
       // webhook delivery when an enqueuer is configured (outbox, retry,
@@ -536,15 +555,20 @@ export class WebhookServer {
         // nothing: the event is undelivered and unrecorded, so the
         // reservation must stay releasable for the sender's retry.
         completeReplay?.();
-        return;
+        return true;
       }
       const text = renderWebhookText(job, { ...target.destination, roomKey: target.roomKey });
       await this.send(target.destination.chatRoomId, text, target.destination.platform);
+      return true;
     } catch (error) {
       log.error(
         { err: getErrorMessage(error), roomId: target.destination.chatRoomId, roomKey: target.roomKey },
       '[WebhookRules] Fallback delivery failed',
     );
+      // Return false instead of swallowing silently: dispatch-level settlement
+      // needs to tell a failed run from a successful one, or the replay still
+      // completes while the destination was lost behind a 202.
+      return false;
   }
 }
 
@@ -676,7 +700,14 @@ export class WebhookServer {
     }
 
     for (const room of await NotificationSubscriptionService.getAdminNotificationRooms(serviceType, eventType)) {
-      await addTarget({ chatRoomId: room.chatRoomId, platform: room.platform });
+      // Carry the canonical key like subscription rooms do: without it these
+      // rooms can never match webhook→agent rules (`splitRuleDestinations`
+      // requires platform && roomKey) and silently take the template path.
+      await addTarget({
+        chatRoomId: room.chatRoomId,
+        platform: room.platform,
+        ...(room.roomKey ? { roomKey: room.roomKey } : {}),
+      });
     }
 
     if (droppedTargets > 0) {
@@ -744,13 +775,16 @@ export class WebhookServer {
       throw new WebhookRequestError(400, 'Invalid platform');
     }
 
+    const redactedEn = this.redactSecret(truncateText(formatted, config.maxTextLength), config.sharedSecret);
     return this.dispatch({
       eventId: replay.eventId,
       route,
       source,
-      text: this.redactSecret(truncateText(formatted, config.maxTextLength), config.sharedSecret),
+      text: redactedEn,
       textVariants: {
-        en: this.redactSecret(truncateText(formatted, config.maxTextLength), config.sharedSecret),
+        // `en` reuses the already-redacted `text`: recomputing the identical
+        // redact+clamp ran the secret scanner twice for the same bytes.
+        en: redactedEn,
         id: this.redactSecret(truncateText(formattedId, config.maxTextLength), config.sharedSecret),
       },
       payload: body,
@@ -761,6 +795,12 @@ export class WebhookServer {
 
   private async handleReadiness(): Promise<Response> {
     const config = this.requireConfig();
+    // Intake disabled (shutting down or `enabled: false`) must not report ready:
+    // `handlePost` refuses with 503 while this endpoint kept answering 200, so an
+    // operator draining traffic saw "ready" during the drain.
+    if (!config.enabled || !this.accepting) {
+      return jsonResponse({ status: 'not_ready', version: APP_VERSION, releaseTag: APP_RELEASE_TAG }, 503);
+    }
     const payload = { status: 'ready', version: APP_VERSION, releaseTag: APP_RELEASE_TAG };
     if (this.readinessChecks.size === 0) {
       return jsonResponse(payload);
@@ -886,11 +926,20 @@ export class WebhookServer {
     }
 
     const githubEvent = asNonEmptyString(req.headers.get('x-github-event'));
+    // Route on the path alone, except one preserved case: a GitHub sender whose
+    // webhook URL is `/webhook` (not `/webhook/github`) still carries
+    // `x-hub-signature-256`, and only that header reroutes it to the HMAC
+    // branch. A bare caller-controlled `x-github-event` header no longer
+    // reroutes a generic `/webhook` POST: such a sender authenticated by shared
+    // secret (header/Bearer/body/query) was refused 401 for a header it did not
+    // mean as a route signal. The event header still selects the GitHub
+    // adapter's formatting inside `buildWebhookMessage`, header-driven by design.
+    const githubHmac = asNonEmptyString(req.headers.get('x-hub-signature-256'));
     const route: WebhookRoute = url.pathname === '/webhook/seerr'
       ? 'seerr'
       : url.pathname === '/webhook/jellyfin'
         ? 'jellyfin'
-        : url.pathname === '/webhook/github' || githubEvent
+        : url.pathname === '/webhook/github' || (githubEvent && githubHmac)
           ? 'github'
           : 'generic';
     const source = this.resolveSource(req, body, route, config.maxSourceLength);
