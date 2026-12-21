@@ -638,13 +638,8 @@ export class Scheduler {
             // `deferOrRetry` spares recurring reminders on the undeliverable
             // path — a long outage skips periods instead of deleting the
             // reminder, and the next period starts with a fresh attempt budget.
-            if (!reminder.recurrence) {
-              this.retireClaim(reminder.id);
-              logger.error({ err, id: reminder.id }, 'Recurring reminder lost its recurrence; retiring');
-              continue;
-            }
             const anchorDay = reminder.anchorDay ?? reminder.created_at?.getDate() ?? reminder.remindAt.getDate();
-            const nextFire = computeNextOccurrence(reminder.remindAt, reminder.recurrence, anchorDay);
+            const nextFire = computeNextOccurrence(reminder.remindAt, reminder.recurrence as string, anchorDay);
             if (!nextFire) {
               this.retireClaim(reminder.id);
               logger.error({ err, id: reminder.id, recurrence: reminder.recurrence }, 'Recurring reminder has invalid recurrence after delivery failures; retiring');

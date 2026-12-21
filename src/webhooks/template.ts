@@ -21,7 +21,7 @@ export function isValidTemplate(template: unknown): template is string {
 }
 
 /** Credential shapes that identify themselves even without a label. */
-const BARE_CREDENTIAL = /^(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ya29\.[0-9A-Za-z_-]{20,})/;
+const BARE_CREDENTIAL = /(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ya29\.[0-9A-Za-z_-]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})/;
 
 /** Redact a bare credential-shaped value: `redactSecrets` only fires behind a
  * secret-bearing label, so a label-less placeholder (`{{user.token}}`) rendered

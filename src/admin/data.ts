@@ -793,11 +793,16 @@ export async function actionDeleteKnowledge(roomKey: string, documentId?: string
   let removed: number;
   try {
     removed = await removeRoomDocument(key, documentId.trim());
-  } catch {
-    return { ok: false, message: 'Invalid document id.' };
+  } catch (error) {
+    // Only a malformed id is the caller's mistake; a database failure must not
+    // masquerade as one.
+    if (error instanceof Error && /not a document id/.test(error.message)) {
+      return { ok: false, message: 'Invalid document id.' };
+    }
+    throw error;
   }
   if (removed === 0) return { ok: false, message: 'Nothing matched, so nothing was removed.' };
-  log.info({ roomKey: key, documentId: documentId ?? '(all)', removed }, '[Admin] Knowledge removed');
+  log.info({ roomKey: key, documentId, removed }, '[Admin] Knowledge removed');
   return { ok: true, message: `Removed ${removed} knowledge chunk(s).`, detail: { roomKey: key, removed } };
 }
 

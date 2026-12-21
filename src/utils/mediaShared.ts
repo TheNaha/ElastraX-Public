@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { stat, unlink, readdir, mkdir, chmod, open, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -12,13 +12,22 @@ export function getTempRoot(): string { return TEMP_DIR; }
  * Whether a stored media path stays inside the media roots. Registry rows and
  * resolved-media paths are caller-influenced only indirectly, but a poisoned
  * row must not turn a tool into an arbitrary read/unlink: paths escaping every
- * media root (MEDIA_DIR, the temp root, the OS temp dir) are refused fail-closed
- * instead of being opened or unlinked.
+ * media root are refused fail-closed instead of being opened or unlinked.
+ *
+ * The target is `realpath`'d (symlinks inside a root are followed, so a link
+ * escaping the root fails the check) and the roots are the media dir, the shared
+ * temp root and the tool temp roots under the OS temp dir — not bare `tmpdir()`,
+ * which would admit the whole world-writable tree.
  */
 export function isMediaPathContained(path: string): boolean {
   try {
-    const target = resolve(path);
-    const roots = [MEDIA_DIR, TEMP_DIR, resolve(tmpdir())];
+    const target = realpathSync(path);
+    const toolTempRoots = [
+      resolveToolTempRoot('ELASTRAX_DOWNLOAD_DIR', 'ELASTRAX_TEST_DOWNLOAD_DIR', 'elastrax-downloads', join(tmpdir(), 'elastrax-downloads')),
+      resolveToolTempRoot('ELASTRAX_FFMPEG_DIR', 'ELASTRAX_TEST_FFMPEG_DIR', 'elastrax-ffmpeg', join(tmpdir(), 'elastrax-ffmpeg')),
+      resolveToolTempRoot('ELASTRAX_GS_DIR', 'ELASTRAX_TEST_GS_DIR', 'elastrax-gs', join(tmpdir(), 'elastrax-gs')),
+    ];
+    const roots = [MEDIA_DIR, TEMP_DIR, ...toolTempRoots.map(root => resolve(root))];
     return roots.some(root => target === root || target.startsWith(`${root}${sep}`));
   } catch {
     return false;

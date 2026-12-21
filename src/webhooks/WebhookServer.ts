@@ -355,7 +355,7 @@ export class WebhookServer {
           } else {
             this.completeReplay(replay);
           }
-        }, () => this.releaseReplay(replay));
+        });
       } else {
         // Nothing to deliver and nothing running: complete now rather than
         // leaving the reservation to expire by TTL.
@@ -372,12 +372,17 @@ export class WebhookServer {
     const deferReplaySettlement = (mode: 'complete' | 'release'): void => {
       if (ruleRuns.length > 0) {
         replay.settlementDeferred = true;
-        const settle = (results?: PromiseSettledResult<boolean>[]): void => {
-          const failed = results !== undefined && results.some(result => result.status === 'rejected' || (result.status === 'fulfilled' && result.value === false));
-          if (mode === 'complete' && !failed) this.completeReplay(replay);
-          else this.releaseReplay(replay);
+        const settle = (): void => {
+          if (mode === 'complete') {
+            // A successful delivery completes the replay even when a rule run
+            // failed: releasing would let a sender retry re-deliver to
+            // destinations already sent (the block comment above).
+            this.completeReplay(replay);
+          } else {
+            this.releaseReplay(replay);
+          }
         };
-        void Promise.allSettled(ruleRuns).then(settle, settle);
+        void Promise.allSettled(ruleRuns).then(settle);
       } else if (mode === 'complete') {
         this.completeReplay(replay);
       } else {
@@ -926,13 +931,14 @@ export class WebhookServer {
     }
 
     const githubEvent = asNonEmptyString(req.headers.get('x-github-event'));
-    // Route on the path alone, except one preserved case: a GitHub sender whose
-    // webhook URL is `/webhook` (not `/webhook/github`) still carries
-    // `x-hub-signature-256`, and only that header reroutes it to the HMAC
-    // branch. A bare caller-controlled `x-github-event` header no longer
-    // reroutes a generic `/webhook` POST: such a sender authenticated by shared
-    // secret (header/Bearer/body/query) was refused 401 for a header it did not
-    // mean as a route signal. The event header still selects the GitHub
+    // Route on the path, except the preserved compatibility case: a GitHub
+    // sender whose webhook URL is `/webhook` (not `/webhook/github`) still
+    // carries `x-github-event` plus `x-hub-signature-256`, and only that pair
+    // reroutes it to the HMAC branch (test-pinned: "preserves signed GitHub
+    // delivery on both compatible routes"). A bare caller-controlled
+    // `x-github-event` alone no longer reroutes a generic `/webhook` POST: such
+    // a sender authenticated by shared secret was refused 401 for a header it
+    // did not mean as a route signal. The event header still selects the GitHub
     // adapter's formatting inside `buildWebhookMessage`, header-driven by design.
     const githubHmac = asNonEmptyString(req.headers.get('x-hub-signature-256'));
     const route: WebhookRoute = url.pathname === '/webhook/seerr'

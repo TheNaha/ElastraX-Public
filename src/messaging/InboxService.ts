@@ -171,7 +171,7 @@ export class InboxService {
              attempt_count = attempt_count + 1, updated_at = ?
          WHERE id = ? AND available_at <= ?
            AND (state IN ('received', 'failed') OR (state = 'processing' AND lease_expires_at <= ?))
-           AND NOT (state = 'failed' AND last_error = 'stranded: never claimed')`,
+           AND NOT (state = 'failed' AND last_error LIKE 'stranded:%')`,
       )
       .run(owner, now + LEASE_MS + INBOX_CLOCK_SKEW_BUFFER_MS, now, id, backoffCutoff, now);
     return Number(result.changes) === 1;

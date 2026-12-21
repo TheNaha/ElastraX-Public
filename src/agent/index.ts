@@ -230,7 +230,9 @@ function clampStreamPreview(text: string): string {
  * text a second time — the window was the whole provider round trip.
  */
 async function deliverDurableText(ctx: MessageContext, text: string, source: string, mentions?: string[]): Promise<boolean> {
-  if (!text.trim()) return false;
+  // Whitespace-only text sends nothing by design; report success (nothing was
+  // lost) so callers do not read `false` as an enqueue failure.
+  if (!text.trim()) return true;
   let deliveryId: string;
   try {
     deliveryId = OutboxService.enqueueDirectText(
@@ -687,6 +689,7 @@ async function executeRequestedToolCalls(
           resultTier: undefined,
           stepFailed: true,
         }));
+        if (outcome.resultTier && !preferredTier) preferredTier = outcome.resultTier;
         toolResults.push({ role: 'tool', tool_call_id: item.toolCall.id, name: item.toolName, content: outcome.content });
         registeredIds.add(item.toolCall.id);
       }
