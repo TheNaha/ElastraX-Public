@@ -1006,10 +1006,13 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
             log.warn({ err: error, command, chatId }, '[Agent] Internal-error reply failed');
           }
           log.error({ command }, '[Agent] Slash reply enqueue failed; user notified');
-        } else {
+        } else if (slashDelivered || slashText.trim()) {
           await ctx.react?.('✅').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
         }
-        log.debug({ command, toolName: tool.name }, slashDelivered ? 'Slash command completed' : 'Slash reply lost');
+        log.debug(
+          { command, toolName: tool.name },
+          slashDelivered ? 'Slash command completed' : slashText.trim() ? 'Slash reply lost' : 'Slash blank reply; nothing to send',
+        );
       } catch (err: unknown) {
         // A malformed command is a *usage* error, not a server fault. The
         // registry and the parameter validator both throw a message that

@@ -19,7 +19,7 @@ export function getTempRoot(): string { return TEMP_DIR; }
  * temp root and the tool temp roots under the OS temp dir — not bare `tmpdir()`,
  * which would admit the whole world-writable tree.
  */
-function realRoot(root: string): string {
+export function realRoot(root: string): string {
   try {
     return realpathSync(root);
   } catch {

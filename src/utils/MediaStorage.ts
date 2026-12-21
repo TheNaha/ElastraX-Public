@@ -19,6 +19,7 @@ import {
   initialReservation,
   normalizeFallbackMime,
   extensionForMime,
+  realRoot,
   throwIfAborted,
   MediaLimitError,
   reconcileMediaQuota,
@@ -216,8 +217,10 @@ export async function readMediaBuffer(path: string, maxBytes = NORMAL_MEDIA_MAX_
 }
 
 export async function deleteSavedMedia(path: string): Promise<boolean> {
-  const mediaRoot = resolve(MEDIA_DIR);
-  const target = resolve(path);
+  // realpath both sides, like `isMediaPathContained`: a symlinked media root or
+  // target must not pass a lexical prefix check while the unlink follows links.
+  const mediaRoot = realRoot(resolve(MEDIA_DIR));
+  const target = realRoot(path);
   if (target !== mediaRoot && !target.startsWith(`${mediaRoot}${sep}`)) return false;
   try {
     const info = await mediaStorageDeps.stat(target);
