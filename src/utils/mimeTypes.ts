@@ -26,5 +26,8 @@ for (const [ext, mime] of Object.entries(EXT_MIME)) {
 }
 
 export function extensionFor(mime: string): string {
-  return MIME_EXT[mime] || mime.split('/')[1] || 'bin';
+  // Parameters (`audio/ogg; codecs=opus`) are not part of the type: keeping
+  // them produced an extension FFmpegConverter rejects (`ogg; codecs=opus`).
+  const base = (mime.split(';')[0] ?? '').trim().toLowerCase();
+  return MIME_EXT[base] || base.split('/')[1] || 'bin';
 }

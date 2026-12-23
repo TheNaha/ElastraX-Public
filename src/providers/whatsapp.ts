@@ -806,22 +806,14 @@ export class WhatsAppProvider implements BotProvider {
       }
     };
 
-    const downloadDescriptor = async (descriptor: MediaAttachmentDescriptor, throwOnFailure: boolean): Promise<MediaAttachmentDescriptor | null> => {
-      if (descriptor.state === 'ready' && descriptor.mediaPath) return descriptor;
-      if (descriptor.state === 'skipped') {
-        if (skipMediaDownload) {
-          descriptor.state = 'pending';
-          descriptor.error = undefined;
-        } else {
-          // Size-capped media is a refusal (`UNSUPPORTED`), the same code
-          // Telegram and Discord now raise for it; the default
-          // `OPERATION_FAILED` made the same input look retryable.
-          if (throwOnFailure) throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.', undefined, 'UNSUPPORTED');
-          return null;
-        }
-      }
-      const source = sourceById.get(descriptor.id);
-      if (!source) return null;
+    // Concurrent callers for the same descriptor (a parallel tool batch or a
+    // select racing `mediaReady`) used to start two downloads; the second
+    // overwrote `mediaPath` and orphaned the first file. One in-flight promise
+    // per descriptor shares the result/error; each caller decides to throw.
+    const inflightDownloads = new Map<string, Promise<MediaAttachmentDescriptor | null>>();
+    const downloadErrors = new Map<string, unknown>();
+    const downloadOnce = async (descriptor: MediaAttachmentDescriptor, source: MediaSource): Promise<MediaAttachmentDescriptor | null> => {
+      downloadErrors.delete(descriptor.id);
       const controller = new AbortController();
       this.mediaControllers.add(controller);
       const downloadSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(WHATSAPP_MEDIA_TIMEOUT_MS)]);
@@ -845,18 +837,48 @@ export class WhatsAppProvider implements BotProvider {
         descriptor.mimeType = saved.mime;
         descriptor.state = 'ready';
         descriptor.error = undefined;
+        downloadErrors.delete(descriptor.id);
         if (selectedAttachmentId === descriptor.id) updateSelected(descriptor);
         return descriptor;
       } catch (error) {
         if (savedPath) await deleteSavedMedia(savedPath).catch(() => false);
         descriptor.state = 'error';
         descriptor.error = safeErrorMessage(error);
+        downloadErrors.set(descriptor.id, error);
         logger.warn({ err: error, attachmentId: descriptor.id }, '[WhatsApp] Failed to download media');
-        if (throwOnFailure) throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error, error);
         return null;
       } finally {
         this.mediaControllers.delete(controller);
       }
+    };
+    const downloadDescriptor = async (descriptor: MediaAttachmentDescriptor, throwOnFailure: boolean): Promise<MediaAttachmentDescriptor | null> => {
+      if (descriptor.state === 'ready' && descriptor.mediaPath) return descriptor;
+      if (descriptor.state === 'skipped') {
+        if (skipMediaDownload) {
+          descriptor.state = 'pending';
+          descriptor.error = undefined;
+        } else {
+          // Size-capped media is a refusal (`UNSUPPORTED`), the same code
+          // Telegram and Discord now raise for it; the default
+          // `OPERATION_FAILED` made the same input look retryable.
+          if (throwOnFailure) throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.', undefined, 'UNSUPPORTED');
+          return null;
+        }
+      }
+      const source = sourceById.get(descriptor.id);
+      if (!source) return null;
+      let pending = inflightDownloads.get(descriptor.id);
+      if (!pending) {
+        pending = downloadOnce(descriptor, source).finally(() => {
+          inflightDownloads.delete(descriptor.id);
+        });
+        inflightDownloads.set(descriptor.id, pending);
+      }
+      const downloaded = await pending;
+      if (!downloaded && throwOnFailure) {
+        throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.', downloadErrors.get(descriptor.id));
+      }
+      return downloaded;
     };
 
     const mediaReady = createLazyPromise(async () => {
@@ -961,7 +983,9 @@ export class WhatsAppProvider implements BotProvider {
             const { statSync } = await import('node:fs');
             registerMedia({ roomKey: toRoomKey('whatsapp', jid), direction: 'out', mimeType: mime, path: filePath, size: statSync(filePath).size, senderId: 'bot', providerMessageId: sent?.key?.id ?? undefined });
           }
-        } catch { /* non-fatal */ }
+        } catch (err) {
+          logger.warn({ err }, '[WhatsApp] Outbound registerMedia failed');
+        }
       },
 
       reply: async (replyText: string, options?: ReplyOptions) => {

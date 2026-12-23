@@ -15,12 +15,12 @@ import { AIHttpError, AIProtocolError, AINoChoiceError } from './errors';
 import { SSEDecoder, type SSEDecoderOptions } from './sse';
 import { chatCompletionsUrl } from './endpoint';
 import { MAX_TOOL_CALLS_PER_RESPONSE } from './streaming';
-import { safeErrorMessage } from '../utils/errorUtils';
+import { redactSecrets, safeErrorMessage } from '../utils/errorUtils';
 import { clampTextEnd } from '../utils/textUtils';
 import { timeoutSignal } from '../utils/withTimeout';
 import { readResponseTextBounded, ResponseBodyTooLargeError } from '../utils/httpBody';
 import {
-  isToolCall,
+  normalizeToolCall,
   normalizeTokenUsage,
   type AIStreamChunk,
   type ChatCompletionEnvelope,
@@ -103,21 +103,28 @@ function normalizeMessage(value: unknown): ChatCompletionMessage {
   if (value.tool_calls !== undefined && !Array.isArray(value.tool_calls)) {
     throw new AIProtocolError('invalid_response', 'Assistant tool_calls must be an array.');
   }
-  if (Array.isArray(value.tool_calls) && !value.tool_calls.every(isToolCall)) {
-    throw new AIProtocolError('invalid_response', 'Assistant response contains an invalid tool call.');
-  }
-  if (Array.isArray(value.tool_calls) && value.tool_calls.length > MAX_TOOL_CALLS_PER_RESPONSE) {
-    throw new AIProtocolError(
-      'invalid_response',
-      `Assistant response contained ${value.tool_calls.length} tool calls; the limit is ${MAX_TOOL_CALLS_PER_RESPONSE}.`,
-    );
+  let toolCalls: ToolCall[] | undefined;
+  if (Array.isArray(value.tool_calls)) {
+    if (value.tool_calls.length > MAX_TOOL_CALLS_PER_RESPONSE) {
+      throw new AIProtocolError(
+        'invalid_response',
+        `Assistant response contained ${value.tool_calls.length} tool calls; the limit is ${MAX_TOOL_CALLS_PER_RESPONSE}.`,
+      );
+    }
+    toolCalls = value.tool_calls.map((entry) => {
+      const normalized = normalizeToolCall(entry);
+      if (!normalized) {
+        throw new AIProtocolError('invalid_response', 'Assistant response contains an invalid tool call.');
+      }
+      return normalized;
+    });
   }
 
   const message: ChatCompletionMessage = {
     role: 'assistant',
     content: normalizeAssistantContent(value.content),
   };
-  if (Array.isArray(value.tool_calls)) message.tool_calls = value.tool_calls;
+  if (toolCalls) message.tool_calls = toolCalls;
   if (value.refusal === null || typeof value.refusal === 'string') message.refusal = value.refusal;
   if (typeof value.output_text === 'string') message.output_text = value.output_text;
   return message;
@@ -280,7 +287,10 @@ export class AIClient {
       // such rather than as "<unreadable>", so the log says why it is missing.
       const rawErrText = await readResponseTextBounded(response, 64 * 1024, 'LLM error body')
         .catch((error: unknown) => (error instanceof ResponseBodyTooLargeError ? '<error body exceeds 64 KiB>' : '<unreadable>'));
-      const errText = rawErrText.length > 500 ? `${clampTextEnd(rawErrText, 500)}…(truncated)` : rawErrText;
+      // Gateway error bodies echo request fragments and keys ("Incorrect API
+      // key provided: sk-…"); redact before logging, then clamp.
+      const scrubbed = redactSecrets(rawErrText);
+      const errText = scrubbed.length > 500 ? `${clampTextEnd(scrubbed, 500)}…(truncated)` : scrubbed;
       const elapsed = opts.startTime === undefined ? undefined : Date.now() - opts.startTime;
       log.error({ status: response.status, errText, elapsed }, opts.errorLabel);
       // Avoid leaking the raw error body (may contain API keys or internal details)
@@ -439,7 +449,8 @@ export class AIClient {
     // (`{"usage":{...}}`, no `choices`) when usage reporting is requested. It is
     // not malformed and it arrives *after* the text has been yielded, so
     // rejecting it replaced a complete answer with "internal error".
-    const rawChoices = value.choices;
+    // `choices: null` is the same usage-only frame shape as an absent key.
+    const rawChoices = value.choices ?? undefined;
     if (rawChoices !== undefined && !Array.isArray(rawChoices)) {
       throw new AIProtocolError('invalid_chunk', 'SSE data must contain a choices array.');
     }

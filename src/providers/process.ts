@@ -145,8 +145,13 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
 
   return await new Promise<BoundedProcessResult>((resolve, reject) => {
     let child: ChildProcessWithoutNullStreams;
-    let stdout = Buffer.alloc(0);
-    let stderr = Buffer.alloc(0);
+    // Collected as chunks and concatenated once on close: concatenating per
+    // chunk (`stdout = Buffer.concat([stdout, data])`) was O(n^2) for a chatty
+    // child.
+    const stdoutChunks: Buffer[] = [];
+    let stdoutLength = 0;
+    const stderrChunks: Buffer[] = [];
+    let stderrLength = 0;
     // Declared (and initialized) before `cleanup` needs it: `cleanup` closes over
     // it, and a `const` declared further down left a temporal-dead-zone trap for
     // any future path that settles before the timer is created.
@@ -180,7 +185,7 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
     };
 
     const terminate = (error: ProcessExecutionError) => {
-      if (terminationError) return;
+      if (settled || terminationError) return;
       terminationError = error;
       killProcessGroup(child, 'SIGTERM');
       // The child is *not* removed from `activeProcesses` here: it stays alive for
@@ -231,8 +236,12 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
 
     child.stdout.on('data', (chunk: Buffer | string) => {
       const data = toBuffer(chunk);
-      const remaining = stdoutLimit - stdout.length;
-      if (remaining > 0) stdout = Buffer.concat([stdout, data.subarray(0, remaining)]);
+      const remaining = stdoutLimit - stdoutLength;
+      if (remaining > 0) {
+        const slice = data.length > remaining ? data.subarray(0, remaining) : data;
+        stdoutChunks.push(slice);
+        stdoutLength += slice.length;
+      }
       if (data.length > remaining) {
         terminate(new ProcessExecutionError('PROCESS_OUTPUT_LIMIT', `Process stdout exceeded ${stdoutLimit} bytes.`));
       }
@@ -240,8 +249,12 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
 
     child.stderr.on('data', (chunk: Buffer | string) => {
       const data = toBuffer(chunk);
-      const remaining = stderrLimit - stderr.length;
-      if (remaining > 0) stderr = Buffer.concat([stderr, data.subarray(0, remaining)]);
+      const remaining = stderrLimit - stderrLength;
+      if (remaining > 0) {
+        const slice = data.length > remaining ? data.subarray(0, remaining) : data;
+        stderrChunks.push(slice);
+        stderrLength += slice.length;
+      }
       if (data.length > remaining) stderrTruncated = true;
     });
 
@@ -269,11 +282,17 @@ async function runWithPermit(options: BoundedProcessOptions): Promise<BoundedPro
         return;
       }
       if (code !== 0) {
-        const detail = stderr.toString('utf8').trim();
+        const detail = Buffer.concat(stderrChunks).toString('utf8').trim();
         rejectOnce(new ProcessExecutionError('PROCESS_EXIT_FAILED', `${options.command} exited with ${code ?? signal ?? 'unknown'}${detail ? `: ${detail}` : '.'}`));
         return;
       }
-      resolveOnce({ stdout, stderr, code, signal, stderrTruncated });
+      resolveOnce({
+        stdout: Buffer.concat(stdoutChunks),
+        stderr: Buffer.concat(stderrChunks),
+        code,
+        signal,
+        stderrTruncated,
+      });
     });
 
     child.stdin.on('error', (err) => log.debug({ err }, 'Process stdin write failed'));

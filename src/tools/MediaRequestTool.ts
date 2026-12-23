@@ -10,7 +10,7 @@ import { MediaService } from '../utils/MediaService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { t, type Locale, normalizeLocale } from '../utils/i18n';
-import { bindingPlatformMismatch } from '../utils/toolAccess';
+import { getVerifiedBindingUserId } from '../utils/toolAccess';
 
 const log = logger.child({ module: 'MediaRequestTool' });
 
@@ -46,24 +46,10 @@ type MediaRequestArgs = {
   __command?: string;
 };
 
-export async function getOwnedSeerrUserId(ctx: MessageContext): Promise<number | null> {
-  try {
-    const binding = await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, 'seerr');
-    if (!binding) return null;
-    if (bindingPlatformMismatch(binding, ctx.platform)) return null;
-    if (binding.metadata) {
-      try {
-        const metadata = JSON.parse(binding.metadata) as { verified?: unknown };
-        if (metadata.verified !== true) return null;
-      } catch {
-        return null;
-      }
-    }
-    const id = Number.parseInt(String(binding.externalUserId ?? ''), 10);
-    return Number.isInteger(id) && id > 0 ? id : null;
-  } catch {
-    return null;
-  }
+async function getOwnedSeerrUserId(ctx: MessageContext): Promise<number | null> {
+  const userId = await getVerifiedBindingUserId(ctx, 'seerr');
+  const id = Number.parseInt(userId ?? '', 10);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 export class MediaRequestTool extends BaseTool {
@@ -158,7 +144,7 @@ export class MediaRequestTool extends BaseTool {
   }
 
   private async handleRequest(seerr: SeerrClient, args: MediaRequestArgs, ctx: MessageContext, lang: Locale): Promise<ToolResult> {
-    if (!args.media_type) return t(lang, 'media_request.no_media_type');
+    if (args.media_type !== 'movie' && args.media_type !== 'tv') return t(lang, 'media_request.no_media_type');
     const mediaId = args.media_id;
     if (!Number.isInteger(mediaId) || (mediaId ?? 0) <= 0) return t(lang, 'media_request.invalid_media_id');
 

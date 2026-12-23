@@ -114,9 +114,10 @@ describe('PDFTool', () => {
       writeFileSync(big, 'x');
       truncateSync(big, 33 * 1024 * 1024);
       const result = await (tool as unknown as {
-        doImgToPdf: (ctx: MessageContext, lang: string, paths: string[], mimes?: string[]) => Promise<string>;
+        doImgToPdf: (ctx: MessageContext, lang: string, paths: string[], mimes?: string[]) => Promise<{ ok: boolean; message: string }>;
       }).doImgToPdf(createMockCtx(), 'en', [big], ['image/jpeg']);
-      expect(result).toContain('too large');
+      expect(result.ok).toBe(false);
+      expect(result.message).toContain('too large');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -200,7 +201,7 @@ describe('PDFTool', () => {
       mediaAttachments: [{ id: 'quoted:1', index: 1, origin: 'quoted', state: 'pending' }],
       selectMediaAttachment,
     });
-    const doMerge = mock(async () => 'merged');
+    const doMerge = mock(async () => ({ ok: true, message: 'merged' }));
     (mergeTool as unknown as { doMerge: typeof doMerge }).doMerge = doMerge;
 
     const result = await mergeTool.execute({ action: 'merge' }, ctx);

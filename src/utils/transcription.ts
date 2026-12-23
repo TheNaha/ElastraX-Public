@@ -142,7 +142,7 @@ export async function validateAudioBuffer(
   return probed;
 }
 
-export async function probeAudioBuffer(buffer: Buffer, signal?: AbortSignal): Promise<string | null> {
+async function probeAudioBuffer(buffer: Buffer, signal?: AbortSignal): Promise<string | null> {
   if (buffer.length === 0 || buffer.length > NORMAL_MEDIA_MAX_BYTES) return null;
   const run = transcriptionDeps.runProcess ?? (options => runBoundedProcess(options));
   let result: { stdout: Buffer };

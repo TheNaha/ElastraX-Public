@@ -162,7 +162,7 @@ describe("Config Validation", () => {
 
   test("should throw if AI_TOOL_TIMEOUT_MS is out of range", () => {
     expect(() => validateEnv({ ...baseValidEnv, AI_TOOL_TIMEOUT_MS: "0" })).toThrow("Environment validation failed");
-    expect(mockLoggerError).toHaveBeenCalledWith("AI_TOOL_TIMEOUT_MS must be an integer between 1000 and 600000");
+    expect(mockLoggerError).toHaveBeenCalledWith("AI_TOOL_TIMEOUT_MS must be an integer between 1000 and 300000");
   });
 
   test("should throw if AI_TIMEOUT_MS is out of range", () => {

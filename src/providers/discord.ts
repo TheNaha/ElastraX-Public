@@ -533,17 +533,13 @@ export class DiscordProvider implements BotProvider {
       }
     };
 
-    const downloadDescriptor = async (descriptor: MediaAttachmentDescriptor, throwOnFailure: boolean): Promise<MediaAttachmentDescriptor | null> => {
-      if (descriptor.state === 'ready' && descriptor.mediaPath) return descriptor;
-      if (descriptor.state === 'skipped') {
-        // Size-capped media is a refusal (`UNSUPPORTED`), the same code
-        // WhatsApp and Telegram raise for it; the default `OPERATION_FAILED`
-        // made the same input look retryable.
-        if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.', undefined, 'UNSUPPORTED');
-        return null;
-      }
-      const source = sourcesById.get(descriptor.id);
-      if (!source) return null;
+    // One in-flight promise per descriptor: concurrent callers (parallel tool
+    // batch, select racing `mediaReady`) used to download twice and orphan the
+    // first file.
+    const inflightDownloads = new Map<string, Promise<MediaAttachmentDescriptor | null>>();
+    const downloadErrors = new Map<string, unknown>();
+    const downloadOnce = async (descriptor: MediaAttachmentDescriptor, source: AttachmentSource): Promise<MediaAttachmentDescriptor | null> => {
+      downloadErrors.delete(descriptor.id);
       const controller = new AbortController();
       this.mediaControllers.add(controller);
       // Bound the fetch: `controller` is only aborted by `stop()`, so a CDN that
@@ -566,17 +562,42 @@ export class DiscordProvider implements BotProvider {
         descriptor.mimeType = saved.mime;
         descriptor.state = 'ready';
         descriptor.error = undefined;
+        downloadErrors.delete(descriptor.id);
         if (selectedAttachmentId === descriptor.id) updateSelected(descriptor);
         return descriptor;
       } catch (error) {
         descriptor.state = 'error';
         descriptor.error = safeErrorMessage(error);
+        downloadErrors.set(descriptor.id, error);
         log.warn({ attachmentId: descriptor.id, err: error }, 'Failed to download attachment');
-        if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error, error);
         return null;
       } finally {
         this.mediaControllers.delete(controller);
       }
+    };
+    const downloadDescriptor = async (descriptor: MediaAttachmentDescriptor, throwOnFailure: boolean): Promise<MediaAttachmentDescriptor | null> => {
+      if (descriptor.state === 'ready' && descriptor.mediaPath) return descriptor;
+      if (descriptor.state === 'skipped') {
+        // Size-capped media is a refusal (`UNSUPPORTED`), the same code
+        // WhatsApp and Telegram raise for it; the default `OPERATION_FAILED`
+        // made the same input look retryable.
+        if (throwOnFailure) throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.', undefined, 'UNSUPPORTED');
+        return null;
+      }
+      const source = sourcesById.get(descriptor.id);
+      if (!source) return null;
+      let pending = inflightDownloads.get(descriptor.id);
+      if (!pending) {
+        pending = downloadOnce(descriptor, source).finally(() => {
+          inflightDownloads.delete(descriptor.id);
+        });
+        inflightDownloads.set(descriptor.id, pending);
+      }
+      const downloaded = await pending;
+      if (!downloaded && throwOnFailure) {
+        throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.', downloadErrors.get(descriptor.id));
+      }
+      return downloaded;
     };
 
     const mediaReady = createLazyPromise(async () => {
@@ -678,7 +699,9 @@ export class DiscordProvider implements BotProvider {
             const p = options.path;
             registerMedia({ roomKey: toRoomKey('discord', String(msg.channelId ?? '')), direction: 'out', mimeType: options.mimetype ?? 'application/octet-stream', path: p, size: statSync(p).size, senderId: 'bot', providerMessageId: (sent as { id?: string } | null)?.id });
           }
-        } catch { /* non-fatal */ }
+        } catch (err) {
+          log.warn({ err }, '[Discord] Outbound registerMedia failed');
+        }
       },
 
       deleteMessage: async (key?: unknown) => {
@@ -765,6 +788,9 @@ export class DiscordProvider implements BotProvider {
             allowedMentions: { parse: [] },
           });
         } catch (error) {
+          // A typed provider error already carries its code (UNSUPPORTED for a
+          // size-capped body); re-wrapping turned it into OPERATION_FAILED.
+          if (error instanceof ProviderOperationError) throw error;
           throw new ProviderOperationError('discord', 'forwardMessage', `Discord forward failed: ${safeErrorMessage(error)}`, error);
         }
       },

@@ -67,24 +67,37 @@ export class SSEDecoder {
 
   private drain(final: boolean): SSEEvent[] {
     const events: SSEEvent[] = [];
-    while (this.buffer.length > 0) {
-      const lf = this.buffer.indexOf('\n');
-      const cr = this.buffer.indexOf('\r');
+    // Scan with a moving cursor over one snapshot of the buffer: slicing the
+    // remaining buffer on every line was O(lines x buffer) (~150 ms for a
+    // 1 MiB chunk delivered at once, blocking the event loop).
+    const snapshot = this.buffer;
+    let pos = 0;
+    while (pos < snapshot.length) {
+      const lf = snapshot.indexOf('\n', pos);
+      const cr = snapshot.indexOf('\r', pos);
       let end: number;
       if (lf < 0 && cr < 0) break;
       if (lf < 0) end = cr;
       else if (cr < 0) end = lf;
       else end = Math.min(lf, cr);
 
-      if (!final && end === this.buffer.length - 1 && this.buffer[end] === '\r') break;
+      if (!final && end === snapshot.length - 1 && snapshot[end] === '\r') break;
 
-      const line = this.buffer.slice(0, end);
-      const newline = this.buffer[end];
-      const consumed = newline === '\r' && this.buffer[end + 1] === '\n' ? end + 2 : end + 1;
-      this.buffer = this.buffer.slice(consumed);
-      const event = this.processLine(line);
-      if (event) events.push(event);
+      const line = snapshot.slice(pos, end);
+      const newline = snapshot[end];
+      const consumed = newline === '\r' && snapshot[end + 1] === '\n' ? end + 2 : end + 1;
+      pos = consumed;
+      try {
+        const event = this.processLine(line);
+        if (event) events.push(event);
+      } catch (error) {
+        // Preserve the old invariant that buffer state advances past a line
+        // that already mutated dataLines/eventBytes before throwing.
+        this.buffer = snapshot.slice(consumed);
+        throw error;
+      }
     }
+    if (pos > 0) this.buffer = snapshot.slice(pos);
 
     // Measure buffer capacity in bytes (not chars) to account for multi-byte content
     const bufferBytes = Buffer.byteLength(this.buffer, 'utf8');
@@ -97,6 +110,10 @@ export class SSEDecoder {
   }
 
   private processLine(line: string): SSEEvent | null {
+    // Comment lines are ignored by the SSE spec (keep-alive pings) and are
+    // only terminated by the next blank line; charging them against the event
+    // budget let a burst of pings abort the stream.
+    if (line.startsWith(':')) return null;
     this.eventBytes += Buffer.byteLength(line, 'utf8') + 1;
     if (this.eventBytes > this.maxEventBytes) {
       throw new AIProtocolError('sse_buffer_limit', 'SSE event exceeded the configured size limit.', {
@@ -104,7 +121,6 @@ export class SSEDecoder {
       });
     }
     if (line === '') return this.dispatch();
-    if (line.startsWith(':')) return null;
 
     const colon = line.indexOf(':');
     const field = colon < 0 ? line : line.slice(0, colon);

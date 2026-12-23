@@ -4,8 +4,8 @@ import { sqlite } from '../db';
 import { logger } from '../utils/logger';
 import { exponentialBackoff } from '../utils/backoff';
 import type { MessageContext } from '../core/MessageContext';
-import { legacyRoomCandidates, roomKeyForContext } from './roomKeys';
-import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS } from './ledger';
+import { roomKeyForContext } from './roomKeys';
+import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS, roomScopeClause } from './ledger';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { isUsableProviderMessageId } from '../agent/messageId';
 import { getAIRequestConfig, getMaxToolIterations, getToolTimeoutMs } from '../config/runtime';
@@ -125,25 +125,18 @@ export class InboxService {
    * been re-keyed.
    */
   static findByRoom(roomKey: string, platform?: string, limit = 50): InboxRoomRow[] {
-    // Trimmed guard: a whitespace-only key yields zero candidates, which
-    // would build `IN ()` SQL. (Pre-helper this matched `IN ('   ')` and
-    // returned no rows.)
-    if (!roomKey.trim()) return [];
-    const ids = legacyRoomCandidates(roomKey);
-    const placeholders = ids.map(() => '?').join(',');
-    const keyColumn = 'room_key';
-    const params: SQLQueryBindings[] = [...ids, ...ids, platform ?? null, platform ?? null, Math.max(1, Math.min(500, limit))];
+    const scope = roomScopeClause(roomKey, platform, limit);
+    if (!scope) return [];
     const rows = sqlite
       .query<InboxRoomRow, SQLQueryBindings[]>(
-        `SELECT id, platform, ${keyColumn} AS roomKey, chat_room_id AS chatRoomId,
+        `SELECT id, platform, room_key AS roomKey, chat_room_id AS chatRoomId,
                 state, provider_message_id AS providerMessageId, received_at AS receivedAt
          FROM message_inbox
-         WHERE (${keyColumn} IN (${placeholders}) OR (${keyColumn} IS NULL AND chat_room_id IN (${placeholders})))
-           AND (? IS NULL OR platform = ?)
+         ${scope.where}
          ORDER BY received_at DESC
          LIMIT ?`,
       )
-      .all(...params);
+      .all(...scope.params);
     return rows.map(row => ({ ...row, roomKey: row.roomKey ?? roomKey }));
   }
 
