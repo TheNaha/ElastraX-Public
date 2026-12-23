@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { ensureDatabaseSchema } from '../src/db';
 
 import type { MessageContext } from '../src/core/MessageContext';
 import type { BotProvider } from '../src/providers/BotProvider';
@@ -37,6 +38,12 @@ function createProvider(name: BotProvider['name']): FakeProvider {
 
 describe('AppRuntime', () => {
   const originalMediaCleanupInterval = process.env.MEDIA_CLEANUP_INTERVAL_MS;
+
+  // Production boot runs `ensureDatabaseSchema()` before the runtime starts; the
+  // durable outbox/retention timers are scheduled only when a store is open.
+  beforeAll(async () => {
+    await ensureDatabaseSchema();
+  });
 
   beforeEach(() => {
     delete process.env.MEDIA_CLEANUP_INTERVAL_MS;
