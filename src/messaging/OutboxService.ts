@@ -4,8 +4,8 @@ import { hasDurableStore, sqlite, withImmediateTransaction } from '../db';
 import { normalizeTimestampExpression } from '../db/retention';
 import { exponentialBackoff } from '../utils/backoff';
 import { logger } from '../utils/logger';
-import { legacyRoomCandidates, resolveCanonicalRoomKey } from './roomKeys';
-import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS } from './ledger';
+import { resolveCanonicalRoomKey } from './roomKeys';
+import { LEDGER_BASE_BACKOFF_MS, LEDGER_MAX_ATTEMPTS, roomScopeClause } from './ledger';
 import { safeErrorMessage } from '../utils/errorUtils';
 import { hashCompositeKey } from '../utils/compositeKey';
 import { clampTextEnd, truncateUtf8ToBytes } from '../utils/textUtils';
@@ -291,24 +291,18 @@ export class OutboxService {
    * to the raw provider room id for rows written before the room was re-keyed.
    */
   static pendingForRoom(roomKey: string, platform?: string, limit = 50): PendingOutboxRow[] {
-    // Same guard as `InboxService.findByRoom`: an empty/whitespace key
-    // matched the `chat_room_id IN ('')` fallback (or built `IN ()` SQL).
-    if (!roomKey.trim()) return [];
-    const ids = legacyRoomCandidates(roomKey);
-    const placeholders = ids.map(() => '?').join(',');
-    const roomKeyColumn = 'room_key';
-    const params: SQLQueryBindings[] = [...ids, ...ids, platform ?? null, platform ?? null, Math.max(1, Math.min(500, limit))];
+    const scope = roomScopeClause(roomKey, platform, limit);
+    if (!scope) return [];
     const rows = sqlite
       .query<PendingOutboxRow, SQLQueryBindings[]>(
-        `SELECT id, platform, ${roomKeyColumn} AS roomKey, chat_room_id AS chatRoomId,
+        `SELECT id, platform, room_key AS roomKey, chat_room_id AS chatRoomId,
                 state, available_at AS availableAt
          FROM message_outbox
-         WHERE (${roomKeyColumn} IN (${placeholders}) OR (${roomKeyColumn} IS NULL AND chat_room_id IN (${placeholders})))
-           AND (? IS NULL OR platform = ?)
+         ${scope.where}
          ORDER BY available_at
          LIMIT ?`,
       )
-      .all(...params);
+      .all(...scope.params);
     return rows.map(row => ({ ...row, roomKey: row.roomKey ?? roomKey }));
   }
 

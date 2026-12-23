@@ -7,6 +7,7 @@
 import type { MessageContext } from '../core/MessageContext';
 import type { ToolAccessContext } from '../tools/access';
 import { ServiceBindingService } from './ServiceBindingService';
+import { MediaService } from './MediaService';
 
 /** True when a stored binding belongs to a different platform than the message. */
 export function bindingPlatformMismatch(
@@ -14,6 +15,36 @@ export function bindingPlatformMismatch(
   platform: string,
 ): boolean {
   return !!binding?.platform && binding.platform !== platform;
+}
+
+/**
+ * The caller's verified external user id for a media service, or null.
+ *
+ * `media_request` and `media_library` carried identical copies of the
+ * verify-then-extract logic; a change to the verification policy (an expiry,
+ * a second metadata flag) had to be made in both.
+ */
+export async function getVerifiedBindingUserId(
+  ctx: MessageContext,
+  serviceType: 'seerr' | 'jellyfin',
+): Promise<string | null> {
+  try {
+    const binding = await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, serviceType);
+    if (!binding) return null;
+    if (bindingPlatformMismatch(binding, ctx.platform)) return null;
+    if (binding.metadata) {
+      try {
+        const metadata = JSON.parse(binding.metadata) as { verified?: unknown };
+        if (metadata.verified !== true) return null;
+      } catch {
+        return null;
+      }
+    }
+    const userId = String(binding.externalUserId ?? '').trim();
+    return userId || null;
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -10,7 +10,7 @@ import { MediaService } from '../utils/MediaService';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { t, normalizeLocale } from '../utils/i18n';
-import { bindingPlatformMismatch } from '../utils/toolAccess';
+import { getVerifiedBindingUserId } from '../utils/toolAccess';
 import { clampTextEnd } from '../utils/textUtils';
 
 const log = logger.child({ module: 'MediaLibraryTool' });
@@ -42,26 +42,6 @@ type MediaLibraryArgs = {
 export function isPublicLibraryEnabled(): boolean {
   return [process.env.JELLYFIN_PUBLIC_LIBRARY, process.env.MEDIA_PUBLIC_LIBRARY, process.env.ENABLE_MEDIA_LIBRARY, process.env.JELLYFIN_PUBLIC_MODE]
     .some((value) => /^(1|true|yes|on)$/i.test(String(value ?? '').trim()));
-}
-
-export async function getOwnedJellyfinUser(ctx: MessageContext): Promise<string | null> {
-  try {
-    const binding = await MediaService.bindingService.getBinding(ctx.senderId, ctx.platform, 'jellyfin');
-    if (!binding) return null;
-    if (bindingPlatformMismatch(binding, ctx.platform)) return null;
-    if (binding.metadata) {
-      try {
-        const metadata = JSON.parse(binding.metadata) as { verified?: unknown };
-        if (metadata.verified !== true) return null;
-      } catch {
-        return null;
-      }
-    }
-    const userId = String(binding.externalUserId ?? '').trim();
-    return userId || null;
-  } catch {
-    return null;
-  }
 }
 
 export class MediaLibraryTool extends BaseTool {
@@ -137,7 +117,7 @@ export class MediaLibraryTool extends BaseTool {
 
     const action = args.action || 'search';
     const limit = Math.max(1, Math.min(50, Math.floor(Number(args.limit) || 10)));
-    const ownedUserId = await getOwnedJellyfinUser(ctx);
+    const ownedUserId = await getVerifiedBindingUserId(ctx, 'jellyfin');
     if (!ownedUserId && !isPublicLibraryEnabled()) return t(lang, 'media_library.not_linked');
     if ((action === 'link' || action === 'info') && !ownedUserId) return t(lang, 'media_library.verified_binding_required');
 

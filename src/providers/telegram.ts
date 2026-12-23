@@ -734,35 +734,46 @@ export class TelegramProvider implements BotProvider {
      * the history backfill) see it the way they do on the other platforms.
      */
     let quotedPath: string | undefined;
-    const downloadQuotedMedia = async (): Promise<string | null> => {
-      if (quotedPath) return quotedPath;
-      if (!quotedMessage || !quotedMedia) return null;
-      const descriptor = quotedAttachmentId ? attachments.find(entry => entry.id === quotedAttachmentId) : undefined;
-      if (descriptor?.state === 'skipped') return null;
-      try {
-        const saved = await this.downloadToStorage(quotedMessage as unknown as MessageCarrier);
-        if (!saved) {
-          if (descriptor) descriptor.state = 'error';
+    let quotedDownload: Promise<string | null> | null = null;
+    const downloadQuotedMedia = (): Promise<string | null> => {
+      if (quotedPath) return Promise.resolve(quotedPath);
+      if (!quotedMessage || !quotedMedia) return Promise.resolve(null);
+      // Share one in-flight download: the guard used to set `quotedPath` only
+      // after the await, so concurrent callers both downloaded and the second
+      // overwrote the first file.
+      if (quotedDownload) return quotedDownload;
+      const run = (async (): Promise<string | null> => {
+        const descriptor = quotedAttachmentId ? attachments.find(entry => entry.id === quotedAttachmentId) : undefined;
+        if (descriptor?.state === 'skipped') return null;
+        try {
+          const saved = await this.downloadToStorage(quotedMessage as unknown as MessageCarrier);
+          if (!saved) {
+            if (descriptor) descriptor.state = 'error';
+            return null;
+          }
+          quotedPath = saved.mediaPath;
+          if (quoted) {
+            quoted.mediaPath = saved.mediaPath;
+            quoted.mimeType = saved.mime;
+          }
+          if (descriptor) {
+            descriptor.mediaPath = saved.mediaPath;
+            descriptor.state = 'ready';
+          }
+          return saved.mediaPath;
+        } catch (error) {
+          log.debug({ err: error }, '[Telegram] Quoted media download failed');
+          if (descriptor) {
+            descriptor.state = 'error';
+            descriptor.error = safeErrorMessage(error);
+          }
           return null;
         }
-        quotedPath = saved.mediaPath;
-        if (quoted) {
-          quoted.mediaPath = saved.mediaPath;
-          quoted.mimeType = saved.mime;
-        }
-        if (descriptor) {
-          descriptor.mediaPath = saved.mediaPath;
-          descriptor.state = 'ready';
-        }
-        return saved.mediaPath;
-      } catch (error) {
-        log.debug({ err: error }, '[Telegram] Quoted media download failed');
-        if (descriptor) {
-          descriptor.state = 'error';
-          descriptor.error = safeErrorMessage(error);
-        }
-        return null;
-      }
+      })();
+      quotedDownload = run.finally(() => {
+        quotedDownload = null;
+      });
+      return quotedDownload;
     };
 
     // Lazy, like WhatsApp and Discord: constructing a context must not start a
