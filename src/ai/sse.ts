@@ -87,8 +87,15 @@ export class SSEDecoder {
       const newline = snapshot[end];
       const consumed = newline === '\r' && snapshot[end + 1] === '\n' ? end + 2 : end + 1;
       pos = consumed;
-      const event = this.processLine(line);
-      if (event) events.push(event);
+      try {
+        const event = this.processLine(line);
+        if (event) events.push(event);
+      } catch (error) {
+        // Preserve the old invariant that buffer state advances past a line
+        // that already mutated dataLines/eventBytes before throwing.
+        this.buffer = snapshot.slice(consumed);
+        throw error;
+      }
     }
     if (pos > 0) this.buffer = snapshot.slice(pos);
 

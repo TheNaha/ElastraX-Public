@@ -537,7 +537,9 @@ export class DiscordProvider implements BotProvider {
     // batch, select racing `mediaReady`) used to download twice and orphan the
     // first file.
     const inflightDownloads = new Map<string, Promise<MediaAttachmentDescriptor | null>>();
+    const downloadErrors = new Map<string, unknown>();
     const downloadOnce = async (descriptor: MediaAttachmentDescriptor, source: AttachmentSource): Promise<MediaAttachmentDescriptor | null> => {
+      downloadErrors.delete(descriptor.id);
       const controller = new AbortController();
       this.mediaControllers.add(controller);
       // Bound the fetch: `controller` is only aborted by `stop()`, so a CDN that
@@ -560,11 +562,13 @@ export class DiscordProvider implements BotProvider {
         descriptor.mimeType = saved.mime;
         descriptor.state = 'ready';
         descriptor.error = undefined;
+        downloadErrors.delete(descriptor.id);
         if (selectedAttachmentId === descriptor.id) updateSelected(descriptor);
         return descriptor;
       } catch (error) {
         descriptor.state = 'error';
         descriptor.error = safeErrorMessage(error);
+        downloadErrors.set(descriptor.id, error);
         log.warn({ attachmentId: descriptor.id, err: error }, 'Failed to download attachment');
         return null;
       } finally {
@@ -591,7 +595,7 @@ export class DiscordProvider implements BotProvider {
       }
       const downloaded = await pending;
       if (!downloaded && throwOnFailure) {
-        throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.');
+        throw new ProviderOperationError('discord', 'downloadMedia', descriptor.error || 'Discord attachment is unavailable.', downloadErrors.get(descriptor.id));
       }
       return downloaded;
     };

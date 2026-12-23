@@ -811,7 +811,9 @@ export class WhatsAppProvider implements BotProvider {
     // overwrote `mediaPath` and orphaned the first file. One in-flight promise
     // per descriptor shares the result/error; each caller decides to throw.
     const inflightDownloads = new Map<string, Promise<MediaAttachmentDescriptor | null>>();
+    const downloadErrors = new Map<string, unknown>();
     const downloadOnce = async (descriptor: MediaAttachmentDescriptor, source: MediaSource): Promise<MediaAttachmentDescriptor | null> => {
+      downloadErrors.delete(descriptor.id);
       const controller = new AbortController();
       this.mediaControllers.add(controller);
       const downloadSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(WHATSAPP_MEDIA_TIMEOUT_MS)]);
@@ -835,12 +837,14 @@ export class WhatsAppProvider implements BotProvider {
         descriptor.mimeType = saved.mime;
         descriptor.state = 'ready';
         descriptor.error = undefined;
+        downloadErrors.delete(descriptor.id);
         if (selectedAttachmentId === descriptor.id) updateSelected(descriptor);
         return descriptor;
       } catch (error) {
         if (savedPath) await deleteSavedMedia(savedPath).catch(() => false);
         descriptor.state = 'error';
         descriptor.error = safeErrorMessage(error);
+        downloadErrors.set(descriptor.id, error);
         logger.warn({ err: error, attachmentId: descriptor.id }, '[WhatsApp] Failed to download media');
         return null;
       } finally {
@@ -872,7 +876,7 @@ export class WhatsAppProvider implements BotProvider {
       }
       const downloaded = await pending;
       if (!downloaded && throwOnFailure) {
-        throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.');
+        throw new ProviderOperationError('whatsapp', 'downloadMedia', descriptor.error || 'Media is unavailable.', downloadErrors.get(descriptor.id));
       }
       return downloaded;
     };

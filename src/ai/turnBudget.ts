@@ -139,7 +139,7 @@ export class TurnBudget {
     if (allowed <= 0) {
       throw new TurnBudgetExceededError(
         'maxTotalToolResultBytes',
-        `Total tool-result bytes exceeded ${this.limits.maxToolResultBytes}.`,
+        `Total tool-result bytes exceeded ${this.limits.maxTotalToolResultBytes}.`,
       );
     }
     if (byteLength <= allowed) {
