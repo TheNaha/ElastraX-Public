@@ -15,6 +15,7 @@ import { PDFParse } from 'pdf-parse';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { readOcrConfig, transcribeImage } from '../utils/ocr';
 import { join } from 'path';
+import { randomBytes } from 'node:crypto';
 import { getTempRoot } from '../utils/mediaShared';
 import { parseStrictInteger } from '../config/runtime';
 
@@ -36,6 +37,9 @@ const ACTIONS = [
   'img_to_pdf', 'to_text', 'flatten', 'edit_metadata',
 ] as const;
 type PDFAction = (typeof ACTIONS)[number];
+
+/** Outcome of a PDF operation: `ok` gates whether a collect flow may clear. */
+type PdfOperationOutcome = { ok: boolean; message: string };
 
 const DONE_WORDS = ['done', 'selesai', 'finish', 'ok', 'beres', 'jadi'];
 const MAX_COLLECT_FILES = 20;
@@ -199,8 +203,11 @@ export class PDFTool extends BaseTool<PDFArgs> {
     const action = String(args.action || 'info') as PDFAction;
 
     try {
-      if (action === 'img_to_pdf') return await this.imgToPdf(ctx, lang);
-      if (action === 'merge') return await this.mergePdfs(ctx, lang);
+      const attachmentId = typeof args.attachment_id === 'string' && args.attachment_id.trim()
+        ? args.attachment_id
+        : undefined;
+      if (action === 'img_to_pdf') return await this.imgToPdf(ctx, lang, attachmentId);
+      if (action === 'merge') return await this.mergePdfs(ctx, lang, attachmentId);
     } catch (error: unknown) {
       log.error({ err: error, action, chatId: ctx.chatId }, 'PDF action failed');
       return t(lang, 'pdf.error', { msg: getErrorMessage(error) });
@@ -508,7 +515,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
       // The configured temp root (`ELASTRAX_TEMP_DIR`), like every other
       // conversion path; a bare `tmpdir()` ignored the operator's setting and
       // could write to a different filesystem than the destination.
-      const outPath = join(getTempRoot(), `elastrax-gs-out-${Date.now()}.pdf`);
+      // A millisecond timestamp collided for two concurrent compressions: the
+      // rename overwrote the other call's output and its `finally` rm deleted
+      // the file before the second read.
+      const outPath = join(getTempRoot(), `elastrax-gs-out-${Date.now()}-${randomBytes(8).toString('hex')}.pdf`);
       try {
         await GSConverter.convert(inputPath, outPath, [setting], { timeoutMs: 120_000 });
         const info = await stat(outPath);
@@ -572,11 +582,15 @@ export class PDFTool extends BaseTool<PDFArgs> {
     }
   }
 
-  private async mergePdfs(ctx: MessageContext, lang: string): Promise<string> {
+  private async mergePdfs(ctx: MessageContext, lang: string, attachmentId?: string): Promise<string> {
     if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
     await ctx.mediaReady;
 
-    const attachedPath = ctx.mediaPath;
+    // The grammar accepts `attachment_id` for merge; ignoring it silently
+    // merged whatever happened to be the current/quoted attachment.
+    const attachedPath = attachmentId
+      ? (await resolveTargetMedia(ctx, { attachmentId, prefer: undefined, mimeFilter: 'application/pdf' }))?.path
+      : ctx.mediaPath;
     if (!ctx.quoted?.mediaPath && ctx.quoted?.hasMedia && ctx.selectMediaAttachment) {
       const quotedDescriptor = ctx.mediaAttachments?.find(descriptor => descriptor.origin === 'quoted');
       if (quotedDescriptor) {
@@ -591,7 +605,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
     const hasTwoFiles = file1 && file2 && existsSync(file1) && existsSync(file2);
 
     if (hasTwoFiles) {
-      return this.doMerge(ctx, lang, [file1, file2]);
+      return (await this.doMerge(ctx, lang, [file1, file2])).message;
     }
 
     const files: string[] = [];
@@ -613,17 +627,19 @@ export class PDFTool extends BaseTool<PDFArgs> {
     return countMsg;
   }
 
-  private async doMerge(ctx: MessageContext, lang: string, filePaths: string[]): Promise<string> {
+  private async doMerge(ctx: MessageContext, lang: string, filePaths: string[]): Promise<PdfOperationOutcome> {
     try {
       const merged = await PDFDocument.create();
-      if (filePaths.length > MAX_COLLECT_FILES) return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_many_files') });
+      if (filePaths.length > MAX_COLLECT_FILES) {
+        return { ok: false, message: t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_many_files') }) };
+      }
       let totalBytes = 0;
       for (const fp of filePaths) {
         const info = await stat(fp).catch(() => null);
         if (info && info.size > MAX_PDF_BYTES) throw new Error(t(lang, 'pdf.merge_invalid'));
         totalBytes += info?.size ?? 0;
         if (totalBytes > MAX_MERGE_TOTAL_BYTES) {
-          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') });
+          return { ok: false, message: t(lang, 'pdf.error', { msg: t(lang, 'pdf.merge_too_large') }) };
         }
         const bytes = await readFile(fp);
         if (bytes.byteLength > MAX_PDF_BYTES || !hasPdfSignature(bytes)) throw new Error(t(lang, 'pdf.merge_invalid'));
@@ -635,21 +651,23 @@ export class PDFTool extends BaseTool<PDFArgs> {
       if (merged.getPageCount() < 1) throw new Error(t(lang, 'pdf.merge_empty'));
       const mergedBytes = await merged.save();
       await this.sendPdf(ctx, mergedBytes, 'merged.pdf');
-      return t(lang, 'pdf.merge_done', { pages: String(merged.getPageCount()) });
+      return { ok: true, message: t(lang, 'pdf.merge_done', { pages: String(merged.getPageCount()) }) };
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'PDF merge failed');
-      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
+      return { ok: false, message: t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) }) };
     }
   }
 
-  private async imgToPdf(ctx: MessageContext, lang: string): Promise<string> {
+  private async imgToPdf(ctx: MessageContext, lang: string, attachmentId?: string): Promise<string> {
     if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-    const media = await resolveTargetMedia(ctx);
+    const media = attachmentId
+      ? await resolveTargetMedia(ctx, { attachmentId, prefer: undefined })
+      : await resolveTargetMedia(ctx);
 
     const isImageInput = !!media && media.path !== undefined && isImage(media.mime, media.path);
 
     if (isImageInput && media?.path) {
-      return this.doImgToPdf(ctx, lang, [media.path]);
+      return (await this.doImgToPdf(ctx, lang, [media.path])).message;
     }
 
     await FlowHandler.setSession(
@@ -668,7 +686,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
     lang: string,
     filePaths: string[],
     mimeTypes?: string[],
-  ): Promise<string> {
+  ): Promise<PdfOperationOutcome> {
     try {
       const doc = await PDFDocument.create();
       let totalBytes = 0;
@@ -676,12 +694,12 @@ export class PDFTool extends BaseTool<PDFArgs> {
         const info = await stat(filePaths[i]).catch(() => null);
         if (!info || info.size > MAX_IMAGE_BYTES) {
           log.warn({ path: filePaths[i], size: info?.size }, 'pdf img_to_pdf rejected an oversized image');
-          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') });
+          return { ok: false, message: t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') }) };
         }
         totalBytes += info.size;
         if (totalBytes > MAX_IMAGES_TOTAL_BYTES) {
           log.warn({ totalBytes, count: filePaths.length }, 'pdf img_to_pdf exceeded the total image budget');
-          return t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') });
+          return { ok: false, message: t(lang, 'pdf.error', { msg: t(lang, 'pdf.too_large') }) };
         }
         const imgBytes = await readFile(filePaths[i]);
         const mime = mimeTypes?.[i] || '';
@@ -692,10 +710,10 @@ export class PDFTool extends BaseTool<PDFArgs> {
       }
       const pdfBytes = await doc.save();
       await this.sendPdf(ctx, pdfBytes, 'images.pdf');
-      return t(lang, 'pdf.img_to_pdf_done', { pages: String(filePaths.length) });
+      return { ok: true, message: t(lang, 'pdf.img_to_pdf_done', { pages: String(filePaths.length) }) };
     } catch (error: unknown) {
       log.error({ err: error, chatId: ctx.chatId }, 'img_to_pdf failed');
-      return t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) });
+      return { ok: false, message: t(lang, 'pdf.error', { msg: safeErrorMessage(error, 200) }) };
     }
   }
 }
@@ -731,9 +749,9 @@ export const pdfImgCollectFlowProcessor: FlowProcessor = async (ctx, flowData, f
     // collection (clear ran first), forcing a re-collect. Keep the session so
     // the done-word can be retried; clear only on success.
     const tool = new PDFTool();
-    const result = await tool['doImgToPdf'](ctx, lang, files, mimes);
-    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await FlowHandler.notify(ctx, result);
+    const outcome = await tool['doImgToPdf'](ctx, lang, files, mimes);
+    if (outcome.ok) await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
+    await FlowHandler.notify(ctx, outcome.message);
     return;
   }
 
@@ -782,9 +800,9 @@ export const pdfMergeCollectFlowProcessor: FlowProcessor = async (ctx, flowData,
     // Same ordering as the image collector: run before clearing so a failure
     // keeps the collection retryable instead of destroying it.
     const tool = new PDFTool();
-    const result = await tool['doMerge'](ctx, lang, files);
-    await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
-    await FlowHandler.notify(ctx, result);
+    const outcome = await tool['doMerge'](ctx, lang, files);
+    if (outcome.ok) await FlowHandler.clearSession(ctx.senderId, flowId, ctx.platform, ctx.chatId);
+    await FlowHandler.notify(ctx, outcome.message);
     return;
   }
 

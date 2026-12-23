@@ -11,6 +11,7 @@ import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { t, normalizeLocale } from '../utils/i18n';
 import { bindingPlatformMismatch } from '../utils/toolAccess';
+import { clampTextEnd } from '../utils/textUtils';
 
 const log = logger.child({ module: 'MediaLibraryTool' });
 
@@ -188,7 +189,7 @@ export class MediaLibraryTool extends BaseTool {
             t(lang, 'media_library.info_type', { type: item.Type }),
             t(lang, 'media_library.info_genres', { genres }),
             item.RunTimeTicks ? t(lang, 'media_library.info_runtime', { runtime: String(Math.round(item.RunTimeTicks / 600_000_000)) }) : t(lang, 'media_library.info_na'),
-            item.Overview ? `\n${t(lang, 'media_library.info_overview', { overview: item.Overview })}` : '',
+            item.Overview ? `\n${t(lang, 'media_library.info_overview', { overview: clampTextEnd(item.Overview, 1_000) })}` : '',
             `\n${t(lang, 'media_library.info_watch_line', { link: jellyfin.getWatchLink(item.Id) })}`,
           ].filter(Boolean).join('\n');
         }

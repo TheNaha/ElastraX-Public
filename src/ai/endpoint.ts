@@ -18,7 +18,12 @@ export function normalizeAiBaseUrl(baseUrl: string): string {
 /** The chat-completions URL for a base URL that may already include the path. */
 export function chatCompletionsUrl(baseUrl: string): string {
   const normalized = normalizeAiBaseUrl(baseUrl);
-  return normalized.endsWith('/chat/completions')
-    ? normalized
-    : `${normalized}/chat/completions`;
+  // A base URL carrying a query string (`…/v1?api-version=…`) had the path
+  // appended after the query, where the upstream ignored it as a parameter.
+  const queryIndex = normalized.indexOf('?');
+  const path = (queryIndex < 0 ? normalized : normalized.slice(0, queryIndex)).replace(/\/+$/, '');
+  const query = queryIndex < 0 ? '' : normalized.slice(queryIndex);
+  return path.endsWith('/chat/completions')
+    ? `${path}${query}`
+    : `${path}/chat/completions${query}`;
 }

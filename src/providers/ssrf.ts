@@ -8,6 +8,7 @@ import { logger } from '../utils/logger';
 const log = logger.child({ module: 'SSRF' });
 
 const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.intranet', '.lan', '.home', '.arpa'];
+const HOP_BY_HOP_HEADERS = ['connection', 'keep-alive', 'transfer-encoding', 'te', 'trailer', 'upgrade'];
 const ALLOWED_PORTS = new Set([80, 443]);
 const DNS_LOOKUP_TIMEOUT_MS = 5_000;
 /** Upper bound on a CONNECT tunnel handshake, so a blackholed host cannot pin sockets. */
@@ -162,6 +163,16 @@ export class SsrfSafeProxy {
     }
     const headers: Record<string, string | string[] | undefined> = { ...request.headers, host: target.url.host };
     delete headers['proxy-connection'];
+    // RFC 7230 hop-by-hop headers describe the client<->proxy connection and
+    // must not reach the destination; Proxy-Authorization would leak proxy
+    // credentials upstream and a conflicting framing header corrupts the body.
+    const connectionTokens = String(headers.connection ?? '')
+      .split(',')
+      .map(token => token.trim().toLowerCase())
+      .filter(Boolean);
+    for (const name of HOP_BY_HOP_HEADERS) delete headers[name];
+    for (const token of connectionTokens) delete headers[token];
+    delete headers['proxy-authorization'];
     const lookup = pinnedLookup(target);
     const requestFactory = target.url.protocol === 'https:' ? https.request : http.request;
     const upstream = requestFactory(target.url, {
@@ -270,7 +281,9 @@ function pinnedLookup(target: SafeNetworkTarget): LookupFunction {
 }
 
 function normalizeHostname(hostname: string): string {
-  return hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  // A trailing dot is a valid FQDN spelling (`localhost.`); leaving it made
+  // the exact and suffix blocklist checks miss.
+  return hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
 }
 
 function isBlockedHostname(hostname: string): boolean {

@@ -239,11 +239,10 @@ export const sqlite: Database = new Proxy({} as Database, {
  * two of them outside a `try`, where a closed proxy would throw.
  */
 export function hasDurableStore(): boolean {
-  try {
-    return typeof (sqlite as unknown as { query?: unknown }).query === 'function';
-  } catch {
-    return false;
-  }
+  // Read module state: touching the `sqlite` proxy called `getDefaultHandle()`
+  // -> `createDatabase()`, so a "probe" from a poller created an unmigrated
+  // database file on a never-initialised path.
+  return defaultHandle !== null && !defaultClosed;
 }
 
 export function closeDatabase(handle?: DatabaseHandle): void {

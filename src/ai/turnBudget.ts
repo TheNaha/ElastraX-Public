@@ -52,7 +52,11 @@ export function estimateToolResultBytes(value: unknown): number {
   if (typeof value === 'string') return Buffer.byteLength(value, 'utf8');
   if (value instanceof Uint8Array) return value.byteLength;
   try {
-    return Buffer.byteLength(JSON.stringify(value), 'utf8');
+    const encoded = JSON.stringify(value);
+    // `JSON.stringify(undefined)` returns undefined (not a string); passing it
+    // to Buffer.byteLength threw into the catch below and reported the budget
+    // as exhausted instead of zero bytes.
+    return typeof encoded === 'string' ? Buffer.byteLength(encoded, 'utf8') : 0;
   } catch {
     return Number.MAX_SAFE_INTEGER;
   }
@@ -129,17 +133,17 @@ export class TurnBudget {
   }
 
   constrainTextResult(value: string): { value: string; bytes: number; truncated: boolean } {
-    const encoded = Buffer.from(value, 'utf8');
+    const byteLength = Buffer.byteLength(value, 'utf8');
     const remainingTotal = this.limits.maxTotalToolResultBytes - this.totalToolResultBytes;
     const allowed = Math.min(this.limits.maxToolResultBytes, remainingTotal);
     if (allowed <= 0) {
       throw new TurnBudgetExceededError(
         'maxTotalToolResultBytes',
-        `Total tool-result bytes exceeded ${this.limits.maxTotalToolResultBytes}.`,
+        `Total tool-result bytes exceeded ${this.limits.maxToolResultBytes}.`,
       );
     }
-    if (encoded.byteLength <= allowed) {
-      const bytes = this.recordToolResult(value, encoded.byteLength);
+    if (byteLength <= allowed) {
+      const bytes = this.recordToolResult(value, byteLength);
       return { value, bytes, truncated: false };
     }
     let truncated = truncateUtf8ToBytes(value, allowed);

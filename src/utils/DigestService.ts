@@ -310,8 +310,8 @@ export function fetchRoomTranscript(
     const r = rows[index]!;
     const text = clampTextEnd((r.content ?? '').trim(), 2_000);
     if (!text) continue;
-    const hh = String(r.created_at.getHours()).padStart(2, '0');
-    const mm = String(r.created_at.getMinutes()).padStart(2, '0');
+    const hh = String(r.created_at.getUTCHours()).padStart(2, '0');
+    const mm = String(r.created_at.getUTCMinutes()).padStart(2, '0');
     // Senders are deliberately anonymised: a digest may be forwarded or shown to
     // other room members, and the transcript is only summarised, never attributed.
     const who = r.role === 'assistant' ? 'Bot' : 'Sender';

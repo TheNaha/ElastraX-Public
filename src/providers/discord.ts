@@ -678,7 +678,9 @@ export class DiscordProvider implements BotProvider {
             const p = options.path;
             registerMedia({ roomKey: toRoomKey('discord', String(msg.channelId ?? '')), direction: 'out', mimeType: options.mimetype ?? 'application/octet-stream', path: p, size: statSync(p).size, senderId: 'bot', providerMessageId: (sent as { id?: string } | null)?.id });
           }
-        } catch { /* non-fatal */ }
+        } catch (err) {
+          log.warn({ err }, '[Discord] Outbound registerMedia failed');
+        }
       },
 
       deleteMessage: async (key?: unknown) => {
@@ -765,6 +767,9 @@ export class DiscordProvider implements BotProvider {
             allowedMentions: { parse: [] },
           });
         } catch (error) {
+          // A typed provider error already carries its code (UNSUPPORTED for a
+          // size-capped body); re-wrapping turned it into OPERATION_FAILED.
+          if (error instanceof ProviderOperationError) throw error;
           throw new ProviderOperationError('discord', 'forwardMessage', `Discord forward failed: ${safeErrorMessage(error)}`, error);
         }
       },

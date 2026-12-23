@@ -94,12 +94,12 @@ export class AdminAuth {
   }
 
   /** The CSRF token to hand out alongside a freshly minted session cookie. */
-  private issue(): { cookieValue: string; csrf: string } {
+  private issue(now: number): { cookieValue: string; csrf: string } {
     const id = randomBytes(24).toString('base64url');
     const csrf = randomBytes(24).toString('base64url');
     // Signed so a forged id cannot be presented as a session.
     const cookieValue = `${id}.${sign(this.config.secret, id)}`;
-    this.sessions.set(id, { id, csrf, expiresAt: Date.now() + SESSION_TTL_MS });
+    this.sessions.set(id, { id, csrf, expiresAt: now + SESSION_TTL_MS });
     // Bounded: evict the oldest so a login flood cannot grow this without limit.
     while (this.sessions.size > MAX_SESSIONS) {
       const oldest = this.sessions.keys().next();
@@ -114,7 +114,7 @@ export class AdminAuth {
     if (!isAdminEnabled(this.config) || !presented) return null;
     if (!safeEqual(presented, this.config.secret)) return null;
     this.prune(now);
-    return this.issue();
+    return this.issue(now);
   }
 
   private prune(now: number): void {

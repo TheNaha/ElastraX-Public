@@ -207,7 +207,7 @@ export function getTurnBudgetConfig(env: RuntimeEnv = process.env) {
 }
 
 export function getToolLoadingMode(env: RuntimeEnv = process.env): 'all' | 'search' {
-  return readStringEnv(env.TOOL_LOADING_MODE, 'search') === 'all' ? 'all' : 'search';
+  return readStringEnv(env.TOOL_LOADING_MODE, 'search').toLowerCase() === 'all' ? 'all' : 'search';
 }
 
 export function getTranscriptionConfig(env: RuntimeEnv = process.env) {

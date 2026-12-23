@@ -309,7 +309,7 @@ export class TelegramProvider implements BotProvider {
         // `ProviderLifecycleError` renders "…connection changed before
         // <operation> completed.", so the operation slot takes a name; the
         // sentence belongs in a `ProviderStartError`.
-        const error = new ProviderStartError('telegram', 'authenticate', 'Timed out authenticating with the Telegram API.');
+        const error = new ProviderStartError('telegram', 'Timed out authenticating with the Telegram API.');
         this.providerStatus = this.desiredRunning ? 'backoff' : 'stopped';
         this.providerError = error;
         this.bot = null;
@@ -421,7 +421,7 @@ export class TelegramProvider implements BotProvider {
     if (this.bootReject) {
       const reject = this.bootReject;
       this.bootReject = null;
-      reject(new ProviderStartError('telegram', 'startup', 'Provider stopped during startup.'));
+      reject(new ProviderStartError('telegram', 'Provider stopped during startup.'));
     }
     // Abort in-flight media downloads: WhatsApp and Discord both do this, and a
     // download that outlives the shutdown keeps writing into the media
@@ -1094,7 +1094,9 @@ export class TelegramProvider implements BotProvider {
           if (options.path) {
             registerMedia({ roomKey: toRoomKey('telegram', String(chatId)), direction: 'out', mimeType: mime, path: options.path, size: fileSize, senderId: 'bot', providerMessageId: messageIdOf(sent) });
           }
-        } catch { /* non-fatal */ }
+        } catch (err) {
+          log.warn({ err }, '[Telegram] Outbound registerMedia failed');
+        }
       },
       sendSticker: async (buffer: Buffer) => {
         const activeBot = ensureCurrent();

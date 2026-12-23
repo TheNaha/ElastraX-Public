@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   ChatCompletionChunk,
   ChatCompletionMessage,
@@ -56,8 +57,16 @@ export function normalizeTokenUsage(value: unknown): TokenUsage | null {
     return raw;
   };
 
-  const promptTokens = read('prompt_tokens');
-  const completionTokens = read('completion_tokens');
+  const has = (key: string): boolean => usage[key] !== undefined && usage[key] !== null;
+  // Responses-API-shaped providers report `input_tokens`/`output_tokens`.
+  // An object carrying none of the recognised fields (e.g. `{}`) used to
+  // return zeros, which callers recorded as a real zero-token request.
+  if (!has('prompt_tokens') && !has('completion_tokens') && !has('total_tokens')
+    && !has('input_tokens') && !has('output_tokens')) {
+    return null;
+  }
+  const promptTokens = has('prompt_tokens') ? read('prompt_tokens') : read('input_tokens');
+  const completionTokens = has('completion_tokens') ? read('completion_tokens') : read('output_tokens');
   const reportedTotal = read('total_tokens');
   return {
     prompt_tokens: promptTokens,
@@ -74,4 +83,24 @@ export function isToolCall(value: unknown): value is ToolCall {
   if (typeof fn !== 'object' || fn === null) return false;
   const typed = fn as Record<string, unknown>;
   return typeof typed.name === 'string' && typeof typed.arguments === 'string';
+}
+
+/**
+ * Shape-check one assistant tool call and repair the optional fields some
+ * OpenAI-compatible providers omit (`type`, `id`). The stream path already
+ * synthesises ids for such providers; the envelope path rejected the whole
+ * response instead, so the same backend worked only when streaming was on.
+ */
+export function normalizeToolCall(value: unknown): ToolCall | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.type !== undefined && candidate.type !== 'function') return null;
+  const fn = candidate.function;
+  if (typeof fn !== 'object' || fn === null) return null;
+  const typed = fn as Record<string, unknown>;
+  if (typeof typed.name !== 'string' || typeof typed.arguments !== 'string') return null;
+  const id = typeof candidate.id === 'string' && candidate.id.length > 0
+    ? candidate.id
+    : `call_${randomUUID()}`;
+  return { id, type: 'function', function: { name: typed.name, arguments: typed.arguments } };
 }

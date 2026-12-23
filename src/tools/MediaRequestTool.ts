@@ -158,7 +158,7 @@ export class MediaRequestTool extends BaseTool {
   }
 
   private async handleRequest(seerr: SeerrClient, args: MediaRequestArgs, ctx: MessageContext, lang: Locale): Promise<ToolResult> {
-    if (!args.media_type) return t(lang, 'media_request.no_media_type');
+    if (args.media_type !== 'movie' && args.media_type !== 'tv') return t(lang, 'media_request.no_media_type');
     const mediaId = args.media_id;
     if (!Number.isInteger(mediaId) || (mediaId ?? 0) <= 0) return t(lang, 'media_request.invalid_media_id');
 

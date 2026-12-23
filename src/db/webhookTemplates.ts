@@ -45,12 +45,11 @@ export function setWebhookTemplate(roomKey: string, template: string): boolean {
 }
 
 export function deleteWebhookTemplate(roomKey: string): boolean {
-  const before = db.select({ roomKey: webhookTemplates.roomKey })
-    .from(webhookTemplates)
+  // One statement: a pre-select then delete could remove a template a
+  // concurrent upsert had just written while reporting the old row gone.
+  const removed = db.delete(webhookTemplates)
     .where(eq(webhookTemplates.roomKey, roomKey))
-    .limit(1)
+    .returning({ roomKey: webhookTemplates.roomKey })
     .all();
-  if (before.length === 0) return false;
-  db.delete(webhookTemplates).where(eq(webhookTemplates.roomKey, roomKey)).run();
-  return true;
+  return removed.length > 0;
 }

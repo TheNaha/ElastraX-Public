@@ -176,9 +176,11 @@ export class ConversationSummaryService {
     );
 
     try {
-      const generated = (await request.callLLM(
+      // Bound the stored summary: it is re-fed as the prompt prefix and
+      // injected into every turn, so a verbose model reply grew without limit.
+      const generated = clampTextEnd((await request.callLLM(
         buildSummaryMessages(summarizedEntries, previous?.summary),
-      )).trim();
+      )).trim(), 4_000);
       if (!generated) throw new Error('Summarizer returned an empty summary.');
       const watermark: SummaryWatermark = {
         version: 1,

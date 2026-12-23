@@ -961,7 +961,9 @@ export class WhatsAppProvider implements BotProvider {
             const { statSync } = await import('node:fs');
             registerMedia({ roomKey: toRoomKey('whatsapp', jid), direction: 'out', mimeType: mime, path: filePath, size: statSync(filePath).size, senderId: 'bot', providerMessageId: sent?.key?.id ?? undefined });
           }
-        } catch { /* non-fatal */ }
+        } catch (err) {
+          logger.warn({ err }, '[WhatsApp] Outbound registerMedia failed');
+        }
       },
 
       reply: async (replyText: string, options?: ReplyOptions) => {

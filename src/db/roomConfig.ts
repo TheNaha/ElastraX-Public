@@ -13,7 +13,6 @@ import { db } from './index';
 import { chatRooms, type ChatRoom } from './schema';
 import { readBooleanEnv } from '../config/runtime';
 import { legacyRoomIdCandidates } from '../messaging/roomKeys';
-import { logger } from '../utils/logger';
 import { t, type Locale } from '../utils/i18n';
 
 export const ROOM_CONFIG_KEYS = ['systemPrompt', 'contextLimit', 'temperature', 'maxTokens', 'allowTools', 'autoReplyAll', 'summarize', 'longTermMemory'] as const;
@@ -81,23 +80,22 @@ export function buildRoomConfigUpdate<K extends RoomConfigKey>(key: K, value: Ex
 }
 
 function updateRoomConfig(roomKey: string, set: RoomConfigUpdate): boolean {
-  try {
-    const byKey = db.update(chatRooms)
+  // A write failure (busy, constraint) used to be caught and reported as
+  // `false`, which callers answered with "No room matched" — a missing room
+  // and a failed write are different answers. Let the error propagate.
+  const byKey = db.update(chatRooms)
+    .set(set)
+    .where(eq(chatRooms.roomKey, roomKey))
+    .returning({ id: chatRooms.id })
+    .all();
+  if (byKey.length > 0) return true;
+  for (const candidate of legacyRoomIdCandidates(roomKey)) {
+    const byId = db.update(chatRooms)
       .set(set)
-      .where(eq(chatRooms.roomKey, roomKey))
+      .where(eq(chatRooms.id, candidate))
       .returning({ id: chatRooms.id })
       .all();
-    if (byKey.length > 0) return true;
-    for (const candidate of legacyRoomIdCandidates(roomKey)) {
-      const byId = db.update(chatRooms)
-        .set(set)
-        .where(eq(chatRooms.id, candidate))
-        .returning({ id: chatRooms.id })
-        .all();
-      if (byId.length > 0) return true;
-    }
-  } catch (error) {
-    logger.warn({ err: error, roomKey }, '[roomConfig] Room config update failed');
+    if (byId.length > 0) return true;
   }
   return false;
 }

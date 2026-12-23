@@ -589,7 +589,11 @@ export function renderWebhookText(
   const language = destination.language ?? (roomKey ? getRoomLanguage(roomKey) : null);
   const template = job.payload && roomKey ? getWebhookTemplate(roomKey) : null;
   if (template && job.payload) {
-    return clampTextEnd(redactSecrets(renderWebhookTemplate(template, job.payload)), WEBHOOK_TEMPLATE_MAX_TEXT);
+    const rendered = clampTextEnd(redactSecrets(renderWebhookTemplate(template, job.payload)), WEBHOOK_TEMPLATE_MAX_TEXT);
+    // A template whose placeholders all resolve to '' renders empty; returning
+    // it enqueued an empty outbox payload that the poller dead-lettered after
+    // the sender already got 202. Fall back to the adapter text instead.
+    if (rendered.trim().length > 0) return rendered;
   }
   return pickWebhookText(job, language);
 }

@@ -2,6 +2,7 @@ import { logger } from '../utils/logger';
 import { isLoopbackHost as isLoopbackHostShared, isPrivateHost } from '../utils/netAddress';
 import { buildCloudflareBaseUrl } from './llm';
 import { parseStrictFloat, parseStrictInteger } from './runtime';
+import { PLUGIN_PERMISSION_LEVELS } from '../plugins/manifest';
 
 type Env = Record<string, string | undefined>;
 
@@ -180,7 +181,7 @@ export function validateEnv(env: Env = process.env): void {
     if (!model) errors.push('AI_MODEL_NAME is required in single-provider mode');
 
     const baseUrl = validateUrl(
-      env.AI_API_BASE_URL || buildCloudflareBaseUrl(env.AI_CF_ACCOUNT_ID),
+      env.AI_API_BASE_URL?.trim() || buildCloudflareBaseUrl(env.AI_CF_ACCOUNT_ID),
       'AI_API_BASE_URL',
       errors,
       { required: true, allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings },
@@ -201,7 +202,7 @@ export function validateEnv(env: Env = process.env): void {
       }
       const upper = provider.toUpperCase();
       const baseUrl = validateUrl(
-        env[`AI_${upper}_BASE_URL`] || buildCloudflareBaseUrl(env[`AI_${upper}_CF_ACCOUNT_ID`]),
+        env[`AI_${upper}_BASE_URL`]?.trim() || buildCloudflareBaseUrl(env[`AI_${upper}_CF_ACCOUNT_ID`]),
         `AI_${upper}_BASE_URL`,
         errors,
         { required: true, allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings },
@@ -233,7 +234,9 @@ export function validateEnv(env: Env = process.env): void {
     errors.push('AI_TIER must be standard, fast, or powerful');
   }
 
-  validateInteger(env.AI_TOOL_TIMEOUT_MS, 'AI_TOOL_TIMEOUT_MS', errors, { min: 1_000, max: 600_000 });
+  // Reader (`getToolTimeoutMs`) caps at 300 000; a larger value passed this
+  // check and was silently ignored (fallback 30 000).
+  validateInteger(env.AI_TOOL_TIMEOUT_MS, 'AI_TOOL_TIMEOUT_MS', errors, { min: 1_000, max: 300_000 });
   validateInteger(env.AI_TIMEOUT_MS, 'AI_TIMEOUT_MS', errors, { min: 1_000, max: 600_000 });
   validateInteger(env.AI_MAX_TOKENS, 'AI_MAX_TOKENS', errors, { min: 1, max: 1_000_000 });
   validateInteger(env.AI_MAX_TOOL_ITERATIONS, 'AI_MAX_TOOL_ITERATIONS', errors, { min: 1, max: 20 });
@@ -431,6 +434,21 @@ export function validateEnv(env: Env = process.env): void {
   const maxTokensParam = env.AI_MAX_TOKENS_PARAM?.trim();
   if (maxTokensParam && maxTokensParam !== 'max_tokens' && maxTokensParam !== 'max_completion_tokens') {
     errors.push('AI_MAX_TOKENS_PARAM must be max_tokens or max_completion_tokens');
+  }
+  const toolLoadingMode = env.TOOL_LOADING_MODE?.trim().toLowerCase();
+  if (toolLoadingMode && toolLoadingMode !== 'all' && toolLoadingMode !== 'search') {
+    errors.push('TOOL_LOADING_MODE must be all or search');
+  }
+  const pluginAllowed = env.PLUGIN_ALLOWED_PERMISSIONS?.trim();
+  if (pluginAllowed) {
+    // `resolveAllowedPluginPermissions` filters unknown tokens and falls back
+    // to the default floor when none remain, so a typo silently disabled the
+    // operator's allowlist instead of reporting it.
+    const tokens = pluginAllowed.split(',').map(token => token.trim().toLowerCase()).filter(Boolean);
+    const known: readonly string[] = PLUGIN_PERMISSION_LEVELS;
+    if (tokens.length === 0 || tokens.some(token => !known.includes(token))) {
+      errors.push(`PLUGIN_ALLOWED_PERMISSIONS must be a comma-separated list of: ${PLUGIN_PERMISSION_LEVELS.join(', ')}`);
+    }
   }
 
   validateUrl(env.TRANSCRIBE_ENDPOINT, 'TRANSCRIBE_ENDPOINT', errors, { allowPlainHttp: allowInsecureHttp, warnings: plainHttpWarnings });
