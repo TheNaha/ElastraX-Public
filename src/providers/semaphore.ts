@@ -28,7 +28,7 @@ export class CancellableSemaphore {
     return this.waiters.length;
   }
 
-  tryAcquire(permits = 1): (() => void) | null {
+  private tryAcquire(permits = 1): (() => void) | null {
     if (!this.isValidPermitCount(permits) || permits > this.available) return null;
     this.available -= permits;
     this.used += permits;

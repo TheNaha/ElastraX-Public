@@ -204,12 +204,15 @@ function advanceCalendarDays(from: Date, days: number, now: number): Date | null
   if (next.getTime() <= now) {
     // More than MAX_CATCHUP_STEPS periods late (a long outage, or a database
     // restored from an old backup). Compare whole UTC calendar days so the
-    // result does not depend on the local offset.
+    // result does not depend on the local offset, then step only while still
+    // in the past: the old `floor(...) + 1` jumped a full period ahead when
+    // `now` was earlier in the day than the fire time.
     const nowDate = new Date(now);
     const fromDay = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
     const nowDay = Date.UTC(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-    const periods = Math.max(1, Math.floor((nowDay - fromDay) / 86_400_000 / days) + 1);
+    const periods = Math.max(0, Math.floor((nowDay - fromDay) / 86_400_000 / days));
     next = addCalendarDays(from, periods * days);
+    while (next.getTime() <= now) next = addCalendarDays(next, days);
   }
   // An out-of-range `days` makes `addCalendarDays` produce an Invalid Date.
   // Returning it would be truthy, so `processReminders` (which only checks for
@@ -406,10 +409,19 @@ export class Scheduler {
   private static runOnce(): void {
     if (this.processing || this.inflight) return;
     this.inflight = (async () => {
-      await this.processReminders();
-      await this.processCalendarDue();
+      // Isolated passes: a throw in the reminder pass used to skip calendar
+      // due notifications for that tick entirely.
+      try {
+        await this.processReminders();
+      } catch (error) {
+        logReminderProcessingError(error);
+      }
+      try {
+        await this.processCalendarDue();
+      } catch (error) {
+        logger.error({ err: error }, 'Calendar due processing failed');
+      }
     })()
-      .catch(logReminderProcessingError)
       .finally(() => { this.inflight = null; });
   }
 
@@ -516,7 +528,7 @@ export class Scheduler {
             // and budget before spending anything.
             await withCancellableTimeout(
               signal => this.taskRunner!({
-                platform: reminder.platform,
+                platform: normalizeRoomPlatform(reminder.platform) ?? reminder.platform,
                 remoteRoomId: target.remoteRoomId,
                 roomKey: target.roomKey,
                 language: normalizeLocale(target.language),

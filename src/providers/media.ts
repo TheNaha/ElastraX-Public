@@ -21,6 +21,7 @@ export const globalMediaIoSlots = new CancellableSemaphore(1);
 export type InlineIneligibleReason =
   | 'not-image'
   | 'too-large'
+  | 'invalid-size'
   | 'dimensions-unavailable'
   | 'dimensions-too-large'
   | 'invalid-dimensions';
@@ -41,7 +42,7 @@ export function evaluateInlineMediaMetadata(metadata: InlineMediaMetadata): Inli
   const base = { sizeBytes: metadata.sizeBytes, mimeType };
   if (!mimeType.startsWith('image/')) return { ...base, eligible: false, reason: 'not-image' };
   if (!Number.isSafeInteger(metadata.sizeBytes) || metadata.sizeBytes < 0) {
-    return { ...base, eligible: false, reason: 'invalid-dimensions' };
+    return { ...base, eligible: false, reason: 'invalid-size' };
   }
   if (metadata.sizeBytes > INLINE_MEDIA_MAX_BYTES) return { ...base, eligible: false, reason: 'too-large' };
 

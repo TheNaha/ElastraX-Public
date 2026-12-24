@@ -207,6 +207,11 @@ export class ToolProgressTracker {
     }
   }
 
+  /** Whether any progress step was started (used to release an adopted bubble). */
+  hasSteps(): boolean {
+    return this.steps.length > 0;
+  }
+
   render(): string {
     const total = Math.max(this.steps.length, this.plannedTotal);
     const lines = this.steps.map((step, i) => {
