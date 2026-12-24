@@ -212,6 +212,11 @@ export class ToolProgressTracker {
     return this.steps.length > 0;
   }
 
+  /** Whether the tracker can still edit the bubble it owns (not disabled by a failed sync). */
+  ownsMessage(): boolean {
+    return !this.disabled && this.statusMessageKey != null;
+  }
+
   render(): string {
     const total = Math.max(this.steps.length, this.plannedTotal);
     const lines = this.steps.map((step, i) => {

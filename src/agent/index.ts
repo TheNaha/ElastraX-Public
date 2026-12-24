@@ -1958,16 +1958,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
               progressTracker,
               accessContext,
             });
-            if (adopted && !progressTracker.hasSteps()) {
-              // The adopted bubble was never edited because no call started a
-              // progress step (all unknown/denied or budget-exhausted); strip
-              // its streaming cursor so it does not stay frozen with "▌".
+            if (adopted && (!progressTracker.hasSteps() || !progressTracker.ownsMessage())) {
+              // The adopted bubble was never edited: no call started a progress
+              // step (all unknown/denied or budget-exhausted), or the tracker's
+              // own sync failed and disabled it. Strip the streaming cursor so
+              // it does not stay frozen with "▌".
               await withCancellableTimeout(
                 () => ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…'),
                 PROVIDER_EDIT_TIMEOUT_MS,
                 'adopted bubble finalise',
                 ctx.signal,
-              ).catch(() => undefined);
+              ).catch((err: unknown) => {
+                log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise an adopted streamed bubble');
+              });
             }
             preferredTier = execution.preferredTier;
             messagesForAI.push(...execution.toolResults);
