@@ -37,7 +37,6 @@ import { logger } from '../utils/logger';
 import { getErrorMessage, safeErrorMessage } from '../utils/errorUtils';
 import { jidBareId } from '../utils/jid';
 import { isPlainObject } from '../utils/typeGuards';
-import { resolveCanonicalRoomKey } from '../messaging/roomKeys';
 import { runWithUsageContext } from '../utils/usageContext';
 import { claimBudgetWarning, getRoomBudgetUsage, getRoomDailyBudget } from '../db/tokenUsage';
 import {
@@ -820,8 +819,10 @@ async function transcribeVoiceIfAny(ctx: MessageContext): Promise<string | null>
  */
 export async function handleIncomingMessage(ctx: MessageContext): Promise<void> {
   try {
+    // Resolve the same identity `handleMessageInternal` uses (canonical, not a
+    // legacy key) so usage accounting and the room row agree.
     await runWithUsageContext(
-      { roomKey: ctx.roomKey ?? resolveCanonicalRoomKey(ctx.platform, ctx.chatId), platform: ctx.platform },
+      { roomKey: resolveRoomIdentity(ctx).roomKey, platform: ctx.platform },
       () => handleMessageInternal(ctx),
     );
   } catch (error) {
@@ -838,10 +839,20 @@ export async function handleIncomingMessage(ctx: MessageContext): Promise<void> 
     // so this only fires for the phases before it.
     log.error({ err: error, chatId: ctx.chatId, platform: ctx.platform }, 'Error handling message (pre-reply)');
     healthMetrics.recordMessageError();
-    await ctx.react?.('❌').catch(err => log.warn({ err, chatId: ctx.chatId }, '[Agent] Reaction failed'));
-    await ctx.reply(t(normalizeLocale(ctx.language), 'agent.internal_error')).catch(err =>
-      log.warn({ err, chatId: ctx.chatId }, '[Agent] Error reply failed'),
-    );
+    // Bounded: a hung provider reaction or reply must not hold the rethrow
+    // that keeps the inbox row retryable.
+    await withCancellableTimeout(
+      () => ctx.react?.('❌') ?? Promise.resolve(undefined),
+      PROVIDER_EDIT_TIMEOUT_MS,
+      'error reaction',
+      ctx.signal,
+    ).catch(err => log.warn({ err, chatId: ctx.chatId }, '[Agent] Reaction failed'));
+    await withCancellableTimeout(
+      () => ctx.reply(t(normalizeLocale(ctx.language), 'agent.internal_error')),
+      PROVIDER_EDIT_TIMEOUT_MS,
+      'error reply',
+      ctx.signal,
+    ).catch(err => log.warn({ err, chatId: ctx.chatId }, '[Agent] Error reply failed'));
     // Rethrow: the caller owns durable delivery state. Swallowing the error made
     // `AppRuntime` mark the inbox row `completed`, so a transient failure (a busy
     // database, a room-config read) was acknowledged and could never be retried.
@@ -1356,11 +1367,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // state — so one participant's private notes became everyone's context.
         // Shared documents are the room-scoped counterpart and are labelled as
         // reference material, never as instructions.
-        if (ctx.roomKey) {
-          const hits = await retrieveRoomKnowledge({ roomKey: ctx.roomKey, query: userContent, limit: MAX_ROOM_KNOWLEDGE_CHUNKS });
-          const rendered = formatRoomKnowledge(hits);
-          if (rendered) roomKnowledgeContext = `\n\n${rendered}`;
-        }
+        // Use the resolved room identity, like the room row, media and summary
+        // writes: reading by the optional `ctx.roomKey` silently skipped
+        // knowledge when a platform did not attach one.
+        const hits = await retrieveRoomKnowledge({ roomKey: roomIdentity.roomKey, query: userContent, limit: MAX_ROOM_KNOWLEDGE_CHUNKS });
+        const rendered = formatRoomKnowledge(hits);
+        if (rendered) roomKnowledgeContext = `\n\n${rendered}`;
       } else {
         const ownerId = ctx.senderId;
         const ranked = await rankMemoriesForInjection(ownerId, userContent);
@@ -1891,6 +1903,19 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
                 return false;
               });
             }
+            if (sentKey && streamingFailed) {
+              // A failed intermediate edit skipped the adoption/finalise branch
+              // above; strip the cursor so the bubble does not keep "▌" while the
+              // final answer arrives as a separate message.
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…'),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'streamed bubble finalise',
+                ctx.signal,
+              ).catch((err: unknown) => {
+                log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise a failed streamed bubble');
+              });
+            }
             streamedResponseSent = false;
             if (adopted || handoffFinalised || streamingFailed) {
               // The bubble is now owned by the tracker or finalised above; a later
@@ -1912,7 +1937,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
 
             messagesForAI.push({
               role: 'assistant' as const,
-              content: accumulated || '',
+              // Match the preview/final paths: the model's own reasoning block
+              // must not be replayed back to it as assistant content.
+              content: stripPartialThinkTags(accumulated) || '',
               tool_calls: toolCalls,
             });
             // Execute tools
@@ -1931,6 +1958,20 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
               progressTracker,
               accessContext,
             });
+            if (adopted && (!progressTracker.hasSteps() || !progressTracker.ownsMessage())) {
+              // The adopted bubble was never edited: no call started a progress
+              // step (all unknown/denied or budget-exhausted), or the tracker's
+              // own sync failed and disabled it. Strip the streaming cursor so
+              // it does not stay frozen with "▌".
+              await withCancellableTimeout(
+                () => ctx.editMessage!(sentKey, stripPartialThinkTags(accumulated) || '…'),
+                PROVIDER_EDIT_TIMEOUT_MS,
+                'adopted bubble finalise',
+                ctx.signal,
+              ).catch((err: unknown) => {
+                log.warn({ err: getErrorMessage(err), chatId }, '[Agent] Failed to finalise an adopted streamed bubble');
+              });
+            }
             preferredTier = execution.preferredTier;
             messagesForAI.push(...execution.toolResults);
             if (execution.failure) throw execution.failure;
@@ -2162,7 +2203,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         // instead of reacting ✅ to a reply that never arrived, and skip the
         // success reaction/log below via the flag.
         try {
-          await ctx.reply(t(ctx.language, 'agent.internal_error'));
+          await withCancellableTimeout(
+            () => ctx.reply(t(ctx.language, 'agent.internal_error')),
+            PROVIDER_EDIT_TIMEOUT_MS,
+            'internal-error reply',
+            ctx.signal,
+          );
         } catch (error) {
           log.warn({ err: error, chatId }, '[Agent] Internal-error reply failed');
         }
@@ -2210,7 +2256,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // the loop's between-iterations check then takes the abort path.)
     // Rollback too — the same reason as the loop path: leaving the row makes
     // the promised retry a no-op duplicate (reviewer finding, pass 28).
-    if (ctx.signal?.aborted && !(error instanceof TurnAbortedError)) {
+    if (ctx.signal?.aborted && !(error instanceof TurnAbortedError) && !deliveredUserVisible) {
       log.info({ chatId, platform }, '[Agent] Turn aborted; rethrowing for retry');
       await ctx.stopTyping?.().catch(() => undefined);
       await rollbackInboundRow();

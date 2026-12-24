@@ -33,6 +33,9 @@ export const DISCORD_TEXT_LIMIT = 2000;
 /** Deadline for one attachment download from the Discord CDN. */
 const DISCORD_MEDIA_TIMEOUT_MS = 60_000;
 
+/** Base Discord upload cap; larger files are refused before the transfer. */
+const DISCORD_UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024;
+
 /**
  * How long a login may sit between "WebSocket open" and "gateway READY".
  *
@@ -672,6 +675,25 @@ export class DiscordProvider implements BotProvider {
         const buffer = Buffer.isBuffer(bufferOrOptions) ? bufferOrOptions : undefined;
         const options = Buffer.isBuffer(bufferOrOptions) ? maybeOptions : bufferOrOptions;
         if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
+        let fileSize: number;
+        try {
+          if (buffer) fileSize = buffer.byteLength;
+          else {
+            const { statSync } = await import('node:fs');
+            fileSize = statSync(options.path!).size;
+          }
+        } catch (error: unknown) {
+          throw new ProviderOperationError('discord', 'sendMedia', `Media file unavailable: ${safeErrorMessage(error)}`, undefined, 'UNSUPPORTED');
+        }
+        if (fileSize > DISCORD_UPLOAD_LIMIT_BYTES) {
+          throw new ProviderOperationError(
+            'discord',
+            'sendMedia',
+            `Discord uploads are limited to ${DISCORD_UPLOAD_LIMIT_BYTES} bytes; this file is ${fileSize}.`,
+            undefined,
+            'UNSUPPORTED',
+          );
+        }
         const filename = safeFilename(options.filename) || defaultMediaFilename(options.mimetype);
         const attachment = options.path
           ? new AttachmentBuilder(options.path, {

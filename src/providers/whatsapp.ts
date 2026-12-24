@@ -96,6 +96,10 @@ export const WHATSAPP_TEXT_LIMIT = 65_536;
  * their downloads; this matches them.
  */
 const WHATSAPP_MEDIA_TIMEOUT_MS = 60_000;
+// WhatsApp caps a media message at 16 MB and a document at 100 MB; sending
+// larger used to upload the whole file only for the API to reject it.
+const WHATSAPP_MEDIA_UPLOAD_LIMIT_BYTES = 16 * 1024 * 1024;
+const WHATSAPP_DOCUMENT_UPLOAD_LIMIT_BYTES = 100 * 1024 * 1024;
 /** WhatsApp caps a media caption at 1024 characters. */
 const WHATSAPP_CAPTION_LIMIT = 1024;
 
@@ -952,9 +956,30 @@ export class WhatsAppProvider implements BotProvider {
         const buffer = Buffer.isBuffer(bufferOrOptions) ? bufferOrOptions : undefined;
         const options = Buffer.isBuffer(bufferOrOptions) ? maybeOptions : bufferOrOptions;
         if (!buffer && !options.path) throw new Error('sendMedia requires a buffer or path');
+        const mime = options.mimetype || 'application/octet-stream';
+        const isDocument = !(options.ptt || mime.startsWith('audio/') || mime.startsWith('video/') || mime.startsWith('image/'));
+        const uploadLimit = isDocument ? WHATSAPP_DOCUMENT_UPLOAD_LIMIT_BYTES : WHATSAPP_MEDIA_UPLOAD_LIMIT_BYTES;
+        let sizeBytes: number;
+        try {
+          if (buffer) sizeBytes = buffer.byteLength;
+          else {
+            const { statSync } = await import('node:fs');
+            sizeBytes = statSync(options.path!).size;
+          }
+        } catch (error: unknown) {
+          throw new ProviderOperationError('whatsapp', 'sendMedia', `Media file unavailable: ${safeErrorMessage(error)}`, undefined, 'UNSUPPORTED');
+        }
+        if (sizeBytes > uploadLimit) {
+          throw new ProviderOperationError(
+            'whatsapp',
+            'sendMedia',
+            `WhatsApp uploads are limited to ${uploadLimit} bytes; this file is ${sizeBytes}.`,
+            undefined,
+            'UNSUPPORTED',
+          );
+        }
         // Baileys accepts Buffer directly or { url } for file paths
         const payload: Buffer | { url: string } = buffer ?? { url: options.path! };
-        const mime = options.mimetype || 'application/octet-stream';
         // WhatsApp rejects the whole upload when the caption exceeds 1024
         // characters; clamp it like Telegram and Discord do.
         const caption = clampCaption(options.caption, WHATSAPP_CAPTION_LIMIT) ?? '';

@@ -60,7 +60,16 @@ const WRAPPER_TYPES = new Set([
   'viewOnceMessageV2Extension',
   'documentWithCaptionMessage',
   'ephemeralMessage',
+  // Wrappers Baileys' normalizeMessageContent also unwraps.
+  'editedMessage',
+  'associatedChildMessage',
+  'groupStatusMessage',
+  'groupStatusMessageV2',
 ]);
+/** Baileys caps unwrapping at 5 levels; an unchecked loop could not recurse
+ * past a nested message tree in a single prototype-free object anyway, but
+ * the cap documents the bound and matches upstream. */
+const MAX_WRAPPER_DEPTH = 5;
 
 function asRecord(value: unknown): MessageRecord | undefined {
   return value && typeof value === 'object' ? (value as MessageRecord) : undefined;
@@ -83,7 +92,9 @@ function unwrapMessage(message: proto.IMessage | null | undefined): { type: stri
   let currentType = (message ? getContentType(message) : null) ?? 'unknown';
   let currentContent = getMessagePart(message, currentType);
 
-  while (WRAPPER_TYPES.has(currentType)) {
+  let depth = 0;
+  while (WRAPPER_TYPES.has(currentType) && depth < MAX_WRAPPER_DEPTH) {
+    depth += 1;
     const innerMessage = getNestedMessage(currentContent);
     if (!innerMessage) break;
 

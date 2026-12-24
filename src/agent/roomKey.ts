@@ -35,6 +35,7 @@ import {
   isRoomKeyFor as isRoomKeyForFormat,
   normalizeRoomId as normalizeRoomIdFormat,
   parseRoomReference,
+  parseCanonicalRoomKey,
   roomIdFromRoomKey as roomIdFromRoomKeyFormat,
   toRoomKey as toRoomKeyFormat,
 } from '../core/roomKeyFormat';
@@ -121,7 +122,10 @@ export function normalizeRoomId(platform: string, room: string): string {
 export function getCanonicalRoomKey(ctx: RoomKeyContext): string {
   const explicit = typeof ctx.roomKey === 'string' ? ctx.roomKey.trim() : '';
   if (explicit.length > 0) {
-    const parsed = parseRoomReference(explicit);
+    // Only the canonical form counts: the permissive pre-migration
+    // `<platform>:<id>` parse let a legacy key be returned verbatim and written
+    // into `room_key` columns that require the canonical shape.
+    const parsed = parseCanonicalRoomKey(explicit);
     if (parsed && parsed.platform === ctx.platform) return explicit;
   }
   return toRoomKey(ctx.platform, ctx.chatId);
