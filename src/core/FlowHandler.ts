@@ -3,13 +3,16 @@ import { MessageContext } from './MessageContext';
 import { logger } from '../utils/logger';
 import { getErrorMessage } from '../utils/errorUtils';
 import { toRoomKey, isRoomKeyFor } from '../core/roomKeyFormat';
-
-const log = logger.child({ module: 'FlowHandler' });
+import { withCancellableTimeout } from '../utils/withTimeout';
 import { t } from '../utils/i18n';
 import { CANCEL_COMMANDS } from './constants';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../db';
 import { flowSessions } from '../db/schema';
+
+const log = logger.child({ module: 'FlowHandler' });
+/** Bound on a flow notice reply; a hung provider must not hold the session lock. */
+const FLOW_NOTIFY_TIMEOUT_MS = 10_000;
 
 type SessionValue = string | number | boolean | null | SessionValue[] | { [key: string]: SessionValue };
 type SessionData = Record<string, SessionValue>;
@@ -534,10 +537,13 @@ export class FlowHandler {
   }
 
   /** Notify without letting a provider failure skip the bookkeeping that must
-   * follow (failure counting, session clearing). */
+   * follow (failure counting, session clearing). Bounded: this runs inside the
+   * per-session lock, so a provider that never settles would stall every
+   * following flow message from that user. No caller signal here on purpose —
+   * an aborted turn should still get its flow notice (bounded by the timeout). */
   static async notify(ctx: MessageContext, text: string): Promise<void> {
     try {
-      await ctx.reply(text);
+      await withCancellableTimeout(() => ctx.reply(text), FLOW_NOTIFY_TIMEOUT_MS, 'flow notification');
     } catch (error: unknown) {
       logger.warn({ err: getErrorMessage(error), senderId: ctx.senderId, platform: ctx.platform }, '[FlowHandler] Flow notification reply failed');
     }

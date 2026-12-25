@@ -340,7 +340,12 @@ export class Scheduler {
   }): Promise<void> {
     const runner = this.taskRunner;
     if (!runner) throw new Error('No scheduled task runner registered');
-    await withCancellableTimeout(signal => runner({ ...request, signal }), this.taskTimeoutMs(), 'scheduled agent task');
+    await withCancellableTimeout(
+      signal => runner({ ...request, signal }),
+      this.taskTimeoutMs(),
+      'scheduled agent task',
+      request.signal,
+    );
   }
 
   /**

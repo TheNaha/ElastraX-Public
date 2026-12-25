@@ -5,27 +5,19 @@ import { logger } from './logger';
 import { getErrorMessage } from './errorUtils';
 import { EmbeddingService, type EmbeddingSpace } from './EmbeddingService';
 import { MAX_INJECTED_MEMORIES, MEMORY_DOCUMENT_CATEGORY } from '../core/constants';
+import { readFloatEnv, readIntegerEnv } from '../config/runtime';
 
 const log = logger.child({ module: 'SemanticMemory' });
 
-function positiveEnvNumber(
-  value: string | undefined,
-  fallback: number,
-  max: number,
-  integer = true,
-): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
-  return Math.min(integer ? Math.floor(parsed) : parsed, max);
+// Shared strict readers (warn-once on junk, strict decimal syntax): `Number()`
+// accepted hex (`0x10` → 16) and fell back silently on junk. The clamps are the
+// same ones the old helper applied.
+const CANDIDATE_POOL = Math.min(readIntegerEnv(process.env.EMBEDDING_CANDIDATES, 400, { min: 1 }), 10_000);
+function readDedupeThreshold(raw: string | undefined): number {
+  const parsed = readFloatEnv(raw, 0.93);
+  return parsed > 0 ? Math.min(parsed, 1) : 0.93;
 }
-
-const CANDIDATE_POOL = positiveEnvNumber(process.env.EMBEDDING_CANDIDATES, 400, 10_000);
-export const DEDUPE_SIMILARITY_THRESHOLD = positiveEnvNumber(
-  process.env.EMBEDDING_DEDUPE_THRESHOLD,
-  0.93,
-  1,
-  false,
-);
+export const DEDUPE_SIMILARITY_THRESHOLD = readDedupeThreshold(process.env.EMBEDDING_DEDUPE_THRESHOLD);
 
 export interface RankedMemory {
   id: string;

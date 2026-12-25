@@ -273,6 +273,27 @@ async function deliverDurableText(ctx: MessageContext, text: string, source: str
   }
 }
 
+/**
+ * Await one best-effort provider feedback call (`react`, `sendTyping`,
+ * `stopTyping`, a short status reply) under {@link PROVIDER_EDIT_TIMEOUT_MS}.
+ * A missing callback is a no-op; a rejection or timeout degrades to a warning,
+ * like every other feedback site. Without the bound a provider that never
+ * settles holds the turn — and its per-room queue slot — open indefinitely.
+ */
+async function notifyProvider(
+  ctx: MessageContext,
+  label: string,
+  operation: () => Promise<unknown> | undefined,
+): Promise<void> {
+  const pending = operation();
+  if (!pending) return;
+  try {
+    await withCancellableTimeout(() => pending, PROVIDER_EDIT_TIMEOUT_MS, label, ctx.signal);
+  } catch (err) {
+    log.warn({ err, chatId: ctx.chatId, label }, '[Agent] Provider feedback failed');
+  }
+}
+
 function parseToolArgs(rawArgs: string, toolName: string, logMalformed: boolean): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(rawArgs || '{}');
@@ -996,7 +1017,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // mutation-admission, and execution pipeline.
     const tool = await getAuthorizedTool(command, ctx);
     if (tool) {
-      await ctx.react?.('🔧').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
+      await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('🔧'));
       try {
         const result = await executeAuthorizedCommand(command, queryStr, ctx, tool);
         if (result === undefined) throw new Error('Command access denied');
@@ -1011,14 +1032,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           slashDelivered = await deliverDurableText(ctx, slashText, `command:${command}`);
         }
         if (!slashDelivered && slashText.trim()) {
-          try {
-            await ctx.reply(t(ctx.language, 'agent.internal_error'));
-          } catch (error) {
-            log.warn({ err: error, command, chatId }, '[Agent] Internal-error reply failed');
-          }
+          await notifyProvider(ctx, 'slash error reply', () => ctx.reply(t(ctx.language, 'agent.internal_error')));
           log.error({ command }, '[Agent] Slash reply enqueue failed; user notified');
         } else if (slashDelivered || slashText.trim()) {
-          await ctx.react?.('✅').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
+          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('✅'));
         }
         log.debug(
           { command, toolName: tool.name },
@@ -1036,7 +1053,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         if (err instanceof ToolAdmissionError) {
           log.info({ err, command, toolName: tool.name }, 'Slash command refused by tool admission');
           await deliverDurableText(ctx, t(ctx.language, 'tool.rate_limited'), `command:${command}:limited`);
-          await ctx.react?.('❌').catch(reactErr => log.warn({ err: reactErr, command, chatId }, '[Agent] Reaction failed'));
+          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'));
           return;
         }
         // The registry raises `CommandUsageError` for a malformed command. The
@@ -1053,7 +1070,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           log.error({ err, command, toolName: tool.name }, 'Slash command execution failed');
           await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), `command:${command}:error`);
         }
-        await ctx.react?.('❌').catch(err => log.warn({ err, command, chatId }, '[Agent] Reaction failed'));
+        await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'));
       }
       return;
     }
@@ -1232,7 +1249,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
 
       if (shouldTriggerAI) {
         // Block execution so AI can see the media in context
-        await ctx.react?.('📥').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
+        await notifyProvider(ctx, 'media reaction', () => ctx.react?.('📥'));
         // A rejected `mediaReady` aborts the turn on purpose: the user asked about
         // media the bot could not read, and an explicit "internal error" is
         // clearer than an answer produced without it (test/agent.test.ts pins
@@ -1297,8 +1314,8 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     }
 
     // Immediately signal that we are processing (prevents perceived delays if summarization runs)
-    await ctx.react?.('⏳').catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
-    await ctx.sendTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing indicator failed'));
+    await notifyProvider(ctx, 'turn reaction', () => ctx.react?.('⏳'));
+    await notifyProvider(ctx, 'typing indicator', () => ctx.sendTyping?.());
 
     // 2. Retrieve Context (Now guaranteed to have mediaPath if we awaited it above)
     //
@@ -1754,7 +1771,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       let finalizeStreamedBubble: (() => Promise<void>) | null = null;
       try {
         // Show typing indicator before each LLM call
-        await ctx.sendTyping?.().catch(err => log.warn({ err, chatId, iteration }, '[Agent] Typing indicator failed'));
+        await notifyProvider(ctx, 'typing indicator', () => ctx.sendTyping?.());
 
         // ── Streaming path ──────────────────────────────────────────────────
         // Stream the LLM response and do rate-limited edits of the live message.
@@ -2128,7 +2145,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // The loop is done (or aborted into the fallback below): clear the
     // typing indicator so WhatsApp does not keep showing "typing…" after
     // the answer lands. Discord/Telegram expire it themselves.
-    await ctx.stopTyping?.().catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
+    await notifyProvider(ctx, 'typing clear', () => ctx.stopTyping?.());
 
     if (turnAborted) {
       // Nothing was answered, so there is no turn to save. Throwing leaves the
