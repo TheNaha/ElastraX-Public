@@ -284,13 +284,22 @@ async function notifyProvider(
   ctx: MessageContext,
   label: string,
   operation: () => Promise<unknown> | undefined,
+  options: { ignoreAbort?: boolean; context?: Record<string, unknown> } = {},
 ): Promise<void> {
-  const pending = operation();
-  if (!pending) return;
+  const signal = options.ignoreAbort ? undefined : ctx.signal;
   try {
-    await withCancellableTimeout(() => pending, PROVIDER_EDIT_TIMEOUT_MS, label, ctx.signal);
+    // `operation` runs inside the helper: when the caller signal is already
+    // aborted, `withCancellableTimeout` rejects before invoking it, and a
+    // promise created outside would have no handler attached (an unhandled
+    // rejection at shutdown).
+    await withCancellableTimeout(async () => {
+      const pending = operation();
+      if (pending) await pending;
+    }, PROVIDER_EDIT_TIMEOUT_MS, label, signal);
   } catch (err) {
-    log.warn({ err, chatId: ctx.chatId, label }, '[Agent] Provider feedback failed');
+    // A caller teardown is expected, not a provider failure.
+    if (signal?.aborted) return;
+    log.warn({ err, chatId: ctx.chatId, label, ...options.context }, '[Agent] Provider feedback failed');
   }
 }
 
@@ -995,12 +1004,12 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       );
       // Guarded + bounded: a stuck provider must not stall the turn here, and
       // a throw must not escape to the pre-reply handler for a second reply.
-      await withCancellableTimeout(
-        () => ctx.reply(t(ctx.language, 'agent.rate_limited', { seconds: String(rl.waitSeconds || 1) })),
-        PROVIDER_EDIT_TIMEOUT_MS,
+      await notifyProvider(
+        ctx,
         'rate-limit reply',
-        ctx.signal,
-      ).catch(err => log.warn({ err, chatId }, '[Agent] Rate-limit reply failed'));
+        () => ctx.reply(t(ctx.language, 'agent.rate_limited', { seconds: String(rl.waitSeconds || 1) })),
+        { context: { limit: privileges.maxMessagesPerWindow } },
+      );
       return;
     }
   }
@@ -1017,7 +1026,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // mutation-admission, and execution pipeline.
     const tool = await getAuthorizedTool(command, ctx);
     if (tool) {
-      await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('🔧'));
+      await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('🔧'), { context: { command } });
       try {
         const result = await executeAuthorizedCommand(command, queryStr, ctx, tool);
         if (result === undefined) throw new Error('Command access denied');
@@ -1032,10 +1041,10 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           slashDelivered = await deliverDurableText(ctx, slashText, `command:${command}`);
         }
         if (!slashDelivered && slashText.trim()) {
-          await notifyProvider(ctx, 'slash error reply', () => ctx.reply(t(ctx.language, 'agent.internal_error')));
+          await notifyProvider(ctx, 'slash error reply', () => ctx.reply(t(ctx.language, 'agent.internal_error')), { context: { command } });
           log.error({ command }, '[Agent] Slash reply enqueue failed; user notified');
         } else if (slashDelivered || slashText.trim()) {
-          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('✅'));
+          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('✅'), { context: { command } });
         }
         log.debug(
           { command, toolName: tool.name },
@@ -1053,7 +1062,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
         if (err instanceof ToolAdmissionError) {
           log.info({ err, command, toolName: tool.name }, 'Slash command refused by tool admission');
           await deliverDurableText(ctx, t(ctx.language, 'tool.rate_limited'), `command:${command}:limited`);
-          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'));
+          await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'), { context: { command } });
           return;
         }
         // The registry raises `CommandUsageError` for a malformed command. The
@@ -1070,7 +1079,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
           log.error({ err, command, toolName: tool.name }, 'Slash command execution failed');
           await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), `command:${command}:error`);
         }
-        await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'));
+        await notifyProvider(ctx, 'slash reaction', () => ctx.react?.('❌'), { context: { command } });
       }
       return;
     }
@@ -1771,7 +1780,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       let finalizeStreamedBubble: (() => Promise<void>) | null = null;
       try {
         // Show typing indicator before each LLM call
-        await notifyProvider(ctx, 'typing indicator', () => ctx.sendTyping?.());
+        await notifyProvider(ctx, 'typing indicator', () => ctx.sendTyping?.(), { context: { iteration } });
 
         // ── Streaming path ──────────────────────────────────────────────────
         // Stream the LLM response and do rate-limited edits of the live message.
@@ -2275,7 +2284,9 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
     // the promised retry a no-op duplicate (reviewer finding, pass 28).
     if (ctx.signal?.aborted && !(error instanceof TurnAbortedError) && !deliveredUserVisible) {
       log.info({ chatId, platform }, '[Agent] Turn aborted; rethrowing for retry');
-      await ctx.stopTyping?.().catch(() => undefined);
+      // Bounded without the (already aborted) caller signal: the helper would
+      // skip the call entirely and a hung provider would hold the rollback.
+      await notifyProvider(ctx, 'typing clear', () => ctx.stopTyping?.(), { ignoreAbort: true });
       await rollbackInboundRow();
       throw new TurnAbortedError(ctx.chatId);
     }
@@ -2283,7 +2294,7 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       // Shutdown cancelled this turn. It is not an error, and it is not an
       // answer either: rethrow so the caller leaves the inbox row retryable.
       log.info({ chatId, platform }, '[Agent] Turn aborted before it produced an answer');
-      await ctx.stopTyping?.().catch(() => undefined);
+      await notifyProvider(ctx, 'typing clear', () => ctx.stopTyping?.(), { ignoreAbort: true });
       throw error;
     }
     log.error(error, 'Error handling message');

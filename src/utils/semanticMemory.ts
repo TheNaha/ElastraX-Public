@@ -13,9 +13,10 @@ const log = logger.child({ module: 'SemanticMemory' });
 // accepted hex (`0x10` → 16) and fell back silently on junk. The clamps are the
 // same ones the old helper applied.
 const CANDIDATE_POOL = Math.min(readIntegerEnv(process.env.EMBEDDING_CANDIDATES, 400, { min: 1 }), 10_000);
+const DEDUPE_FALLBACK = 0.93;
 function readDedupeThreshold(raw: string | undefined): number {
-  const parsed = readFloatEnv(raw, 0.93);
-  return parsed > 0 ? Math.min(parsed, 1) : 0.93;
+  const parsed = readFloatEnv(raw, DEDUPE_FALLBACK);
+  return parsed > 0 ? Math.min(parsed, 1) : DEDUPE_FALLBACK;
 }
 export const DEDUPE_SIMILARITY_THRESHOLD = readDedupeThreshold(process.env.EMBEDDING_DEDUPE_THRESHOLD);
 
