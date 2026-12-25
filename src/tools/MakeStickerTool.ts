@@ -80,7 +80,7 @@ export class MakeStickerTool extends BaseTool<StickerArgs> {
       const canDownload = typeof ctx.downloadMedia === 'function';
       const media = await resolveTargetMedia(ctx, {
         useDownloader: canDownload,
-        beforeDownload: () => ctx.react?.('\u23F3'),
+        beforeDownload: () => ctx.react?.('\u23F3').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed')),
         attachmentId: typeof args.attachment_id === 'string' ? args.attachment_id : undefined,
       });
       if (!media) {

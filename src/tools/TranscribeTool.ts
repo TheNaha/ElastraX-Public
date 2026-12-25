@@ -43,7 +43,7 @@ export class TranscribeTool extends BaseTool<TranscribeArgs> {
     }
 
     try {
-      await ctx.react?.('⏳');
+      await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       await ctx.reply(t(ctx.language, 'transcribe.starting'));
 
       log.debug({ chatId: ctx.chatId, mimeType: ctx.mimeType }, 'Transcription started');

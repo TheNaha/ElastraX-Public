@@ -153,7 +153,7 @@ export class TranslateTool extends BaseTool<TranslateArgs> {
     }
 
     try {
-      await ctx.react?.('🌐');
+      await ctx.react?.('🌐').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
 
       log.debug({ targetLang, sourceLength: sourceText.length, chatId: ctx.chatId }, 'Translation requested');
 

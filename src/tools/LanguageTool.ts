@@ -75,7 +75,7 @@ export class LanguageTool extends BaseTool<LanguageToolArgs> {
     }
 
     try {
-      await ctx.react?.('⏳');
+      await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       // Update the database for the active chat room, addressed by the canonical
       // room key (legacy id still accepted) and writing that key.
       const roomIdentity = resolveRoomIdentity(ctx);

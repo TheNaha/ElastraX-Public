@@ -438,7 +438,7 @@ export class DownloadTool extends BaseTool<DownloadArgs> {
       const privileges = await AuthService.getEffectivePrivileges(roles);
       const maxMb = privileges.maxDownloadMb === -1 ? Infinity : privileges.maxDownloadMb || getDownloadMaxMb();
       effectiveMaxMb = maxMb;
-      await ctx.react?.('⬇️');
+      await ctx.react?.('⬇️').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       await ctx.reply(t(language, 'download.starting'));
       log.info({ url: redactUrl(url), format, max_resolution: args.max_resolution, max_fps: args.max_fps, audio_quality: args.audio_quality, chatId: ctx.chatId, senderId: ctx.senderId }, 'Download started');
       const timeoutSignal = AbortSignal.timeout(310_000);
@@ -449,7 +449,7 @@ export class DownloadTool extends BaseTool<DownloadArgs> {
         max_fps: args.max_fps,
         audio_quality: args.audio_quality,
       });
-      await ctx.react?.('📤');
+      await ctx.react?.('📤').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       await ctx.sendMedia(buffer, {
         mimetype: FORMAT_MIME[format],
         filename: `download.${format}`,

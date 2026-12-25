@@ -239,7 +239,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
     try {
       media = await resolveTargetMedia(ctx, {
         useDownloader: Boolean(ctx.downloadMedia),
-        beforeDownload: () => ctx.react?.('📥'),
+        beforeDownload: () => ctx.react?.('📥').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed')),
         attachmentId: typeof args.attachment_id === 'string' ? args.attachment_id : undefined,
       });
     } catch (error: unknown) {
@@ -249,7 +249,7 @@ export class MediaConvertTool extends BaseTool<MediaConvertArgs> {
     if (!media) return t(lang, 'convert.no_media');
 
     try {
-      await ctx.react?.('⚙️');
+      await ctx.react?.('⚙️').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       await ctx.reply(t(lang, 'convert.starting'));
 
       const extIn = extensionFor(media.mime || 'video/mp4');
