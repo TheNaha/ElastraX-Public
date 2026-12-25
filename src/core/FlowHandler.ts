@@ -6,7 +6,7 @@ import { toRoomKey, isRoomKeyFor } from '../core/roomKeyFormat';
 import { withCancellableTimeout } from '../utils/withTimeout';
 import { t } from '../utils/i18n';
 import { CANCEL_COMMANDS } from './constants';
-import { eq, inArray } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '../db';
 import { flowSessions } from '../db/schema';
 
@@ -126,13 +126,15 @@ export class FlowHandler {
       const rawRows = typeof query.all === 'function' ? await query.all() : await query;
       const rows = Array.isArray(rawRows) ? rawRows : [];
       const now = Date.now();
-      const expiredIds: string[] = [];
+      let pruned = 0;
       for (const row of rows) {
         try {
           // Sweep under the row's own lock with a re-read, like `pruneAllExpired`:
           // the boot read ran unlocked, so a concurrent `setSession` could have
-          // written a newer copy that this stale pruned copy would overwrite, and
-          // an `expiredIds` delete could remove a row re-created in between.
+          // written a newer copy that this stale pruned copy would overwrite.
+          // The malformed-row delete also runs under this lock: collecting ids
+          // here and batch-deleting after the loop could remove a row
+          // re-created by a `setSession` in between.
           await this.withLock(row.id, async () => {
             const latestRows = await db.select().from(flowSessions).where(eq(flowSessions.id, row.id));
             const latestRow = Array.isArray(latestRows) ? latestRows[0] : undefined;
@@ -142,7 +144,9 @@ export class FlowHandler {
               session = JSON.parse(latestRow.data) as UserSession;
               if (!session || typeof session !== 'object' || !session.flows || typeof session.flows !== 'object' || Array.isArray(session.flows)) throw new Error('invalid flow session');
             } catch {
-              expiredIds.push(row.id);
+              await this.safeDeleteSession(row.id, 'Malformed session deletion failed');
+              this.memorySessions.delete(row.id);
+              pruned += 1;
               return;
             }
             const changed = this.pruneExpiredFlows(session, now);
@@ -150,18 +154,21 @@ export class FlowHandler {
               // Delete under the same lock so a row re-created between the boot
               // read and this delete cannot be removed mid-flow.
               await this.safeDeleteSession(row.id, 'Expired session deletion failed');
+              this.memorySessions.delete(row.id);
+              pruned += 1;
             } else if (changed) {
               await db.update(flowSessions).set({ data: JSON.stringify(session), updated_at: new Date() }).where(eq(flowSessions.id, row.id)).run();
             }
           });
-        } catch {
-          expiredIds.push(row.id);
+        } catch (error: unknown) {
+          // A transient lock/read failure: leave the row for the next sweep
+          // rather than deleting it unlocked.
+          logger.warn({ err: error, key: row.id }, '[FlowHandler] Boot sweep failed for a session row');
         }
       }
-      if (expiredIds.length > 0) await db.delete(flowSessions).where(inArray(flowSessions.id, expiredIds)).run();
       // Also clean up process-local memory sessions that have no DB counterpart
       this._cleanupLocalSessions(now);
-      logger.debug({ expiredPruned: expiredIds.length }, '[FlowHandler] Initialized and pruned sessions');
+      logger.debug({ expiredPruned: pruned }, '[FlowHandler] Initialized and pruned sessions');
     } catch (error: unknown) {
       logger.warn({ err: error }, '[FlowHandler] Failed to initialize from DB (non-fatal)');
     }
