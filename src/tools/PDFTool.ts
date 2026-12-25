@@ -256,7 +256,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'compress': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const mode = args.mode ?? 'lossless';
           const quality = Math.min(95, Math.max(30, args.quality ?? 60));
           if (mode === 'raster') {
@@ -287,7 +287,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
           const range = validatePdfPageRange(total, args.start_page, args.end_page);
           if (!range) return t(lang, 'pdf.invalid_pages');
           const { start, end } = range;
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const newDoc = await PDFDocument.create();
           const indices = Array.from({ length: end - start + 1 }, (_, i) => start - 1 + i);
           const pages = await newDoc.copyPages(doc, indices);
@@ -305,7 +305,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
           const deg = Number(args.degrees);
           if (![90, 180, 270].includes(deg)) return t(lang, 'pdf.invalid_degrees');
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           for (const page of doc.getPages()) {
             page.setRotation(degreesOf(page.getRotation().angle + deg));
@@ -322,7 +322,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
           const toRemove = parsePdfPageList(args.pages, total);
           if (!toRemove) return t(lang, 'pdf.invalid_pages');
           if (toRemove.length >= total) return t(lang, 'pdf.cannot_remove_all');
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const sorted = [...toRemove].sort((a, b) => b - a);
           for (const pageNum of sorted) doc.removePage(pageNum - 1);
           const result = await doc.save();
@@ -335,7 +335,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'add_page_numbers': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.Helvetica);
           const pages = doc.getPages();
@@ -360,7 +360,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
         case 'add_watermark': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
           const requested = clampTextEnd(String(args.watermark_text || 'WATERMARK'), 200);
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const font = await doc.embedFont(StandardFonts.HelveticaBold);
           const wmText = encodableText(font, requested);
@@ -386,7 +386,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
         }
 
         case 'to_text': {
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const maxPages = Math.min(args.max_pages ?? 10, 50);
           const text = await extractPdfText(pdfBytes);
           if (text) {
@@ -397,7 +397,7 @@ export class PDFTool extends BaseTool<PDFArgs> {
 
         case 'flatten': {
           if (!ctx.sendMedia) return t(lang, 'pdf.not_supported');
-          await ctx.react?.('⏳');
+          await ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
           const doc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
           const form = doc.getForm();
           const fields = form.getFields();

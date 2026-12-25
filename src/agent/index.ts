@@ -2307,18 +2307,8 @@ async function handleMessageInternal(ctx: MessageContext): Promise<void> {
       return;
     }
     // Bounded: the error path must not hang on a stuck provider either.
-    await withCancellableTimeout(
-      () => ctx.react?.('❌') ?? Promise.resolve(undefined), // show error
-      PROVIDER_EDIT_TIMEOUT_MS,
-      'error reaction',
-      ctx.signal,
-    ).catch(err => log.warn({ err, chatId }, '[Agent] Reaction failed'));
-    await withCancellableTimeout(
-      () => ctx.stopTyping?.() ?? Promise.resolve(undefined),
-      PROVIDER_EDIT_TIMEOUT_MS,
-      'typing clear',
-      ctx.signal,
-    ).catch(err => log.warn({ err, chatId }, '[Agent] Typing clear failed'));
+    await notifyProvider(ctx, 'error reaction', () => ctx.react?.('❌'));
+    await notifyProvider(ctx, 'typing clear', () => ctx.stopTyping?.());
     await deliverDurableText(ctx, t(ctx.language, 'agent.internal_error'), 'agent:fatal');
   }
 }

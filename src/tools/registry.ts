@@ -181,6 +181,14 @@ interface ToolAdmission {
   reason?: string;
 }
 
+/**
+ * `mutability: 'read'` is the admission contract: a read tool changes no state,
+ * so it is exempt from `TOOL_MUTATION_COST_LIMIT` and from the per-user
+ * mutation queue in {@link runMutatingTool}. A tool that writes anything — to
+ * the database, the room, a provider or the filesystem — must declare a
+ * non-read mutability (or be added to `MUTABILITY_OVERRIDES`), otherwise it is
+ * never rate limited and two concurrent calls are not serialized.
+ */
 function checkToolAdmission(tool: BaseTool, context: ToolAccessContext & { userId?: string } = {}, now = Date.now()): ToolAdmission {
   if (getToolMutability(tool) === 'read') return { allowed: true, cost: 0, remaining: Number.POSITIVE_INFINITY };
   const limit = readIntegerEnv(process.env.TOOL_MUTATION_COST_LIMIT, 100, { min: 1 });

@@ -141,7 +141,7 @@ export class KnowledgeTool extends BaseTool<KnowledgeArgs> {
     const canDownload = typeof ctx.downloadMedia === 'function';
     const media = await resolveTargetMedia(ctx, {
       useDownloader: canDownload,
-      beforeDownload: () => ctx.react?.('⏳'),
+      beforeDownload: () => ctx.react?.('⏳').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed')),
     });
     if (!media) return t(ctx.language, canDownload ? 'kb.download_failed' : 'kb.download_not_supported');
 

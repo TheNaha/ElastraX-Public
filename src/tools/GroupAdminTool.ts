@@ -144,7 +144,7 @@ export class GroupAdminTool extends BaseTool<GroupAdminArgs> {
     try {
       if (!ctx.updateGroupParticipants) return t(lang, 'group.not_supported');
 
-      await ctx.react?.('\u23F3');
+      await ctx.react?.('\u23F3').catch(err => log.warn({ err, chatId: ctx.chatId }, 'Reaction failed'));
       await ctx.updateGroupParticipants(action, [userJid]);
 
       if (action === 'add' || action === 'remove') {

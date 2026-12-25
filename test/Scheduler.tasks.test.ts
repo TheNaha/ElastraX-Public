@@ -186,3 +186,34 @@ describe('Scheduler agent task routing', () => {
     expect(rows[0]!.recurrence).toBe('daily');
   });
 });
+
+describe('Scheduler.runTask', () => {
+  test('passes a caller abort through to the runner and rejects with its reason', async () => {
+    const runnerStarted = Promise.withResolvers<void>();
+    let observedSignal: AbortSignal | undefined;
+    Scheduler.registerTaskRunner(async request => {
+      observedSignal = request.signal;
+      runnerStarted.resolve();
+      const aborted = Promise.withResolvers<void>();
+      request.signal?.addEventListener('abort', () => aborted.resolve(), { once: true });
+      await aborted.promise;
+    });
+
+    const controller = new AbortController();
+    const pending = Scheduler.runTask({
+      platform: 'whatsapp',
+      remoteRoomId: ROOM,
+      roomKey: `room:whatsapp:${ROOM}`,
+      language: 'en',
+      instruction: 'test task',
+      signal: controller.signal,
+    });
+
+    await runnerStarted.promise;
+    const reason = new Error('caller aborted');
+    controller.abort(reason);
+
+    await expect(pending).rejects.toBe(reason);
+    expect(observedSignal?.aborted).toBe(true);
+  });
+});
